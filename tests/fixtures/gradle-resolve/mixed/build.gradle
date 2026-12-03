@@ -1,0 +1,19 @@
+// A configuration that fails for two reasons: first a variant selection (skippable on its own), then a
+// download from -PfixtureRepo. The download failure must still fail the task. The validation script
+// resolves this project only in its own stage, against a repository that refuses connections.
+repositories {
+  maven {
+    url = providers.gradleProperty('fixtureRepo').get()
+    allowInsecureProtocol = true
+  }
+}
+
+def mixedDependencies = configurations.dependencyScope('mixed')
+configurations.resolvable('mixedClasspath') {
+  extendsFrom(mixedDependencies.get())
+}
+
+dependencies {
+  mixed project(':novariants')
+  mixed 'org.example.fixture:lib:1.0'
+}

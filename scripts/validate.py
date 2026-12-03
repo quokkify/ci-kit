@@ -730,8 +730,8 @@ def validate_toolkit_workflow_errors(
             ]
             require(
                 len(java_steps) == 1
-                and java_steps[0].get("env") == {"REQUIRE_MAVEN": "1"},
-                "java CI validation must require Maven",
+                and java_steps[0].get("env") == {"REQUIRE_MAVEN": "1", "REQUIRE_GRADLE": "1"},
+                "java CI validation must require Maven and Gradle",
             )
         other_commands = {
             value["command"]
