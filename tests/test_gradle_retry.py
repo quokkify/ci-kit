@@ -12,6 +12,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "actions/gradle-retry/gradle-retry.sh"
 ACTION = ROOT / "actions/gradle-retry/action.yml"
+RESOLVE_INIT_SCRIPT = ROOT / "actions/setup-java-gradle/resolve-dependencies.init.gradle"
+RESOLVE_SKIP_LINE = "ci-kit: :tools skipped configurations that are not meant to be resolved: project:lintToolClasspath, buildscript:classpath"
 
 
 class GradleRetryTests(unittest.TestCase):
@@ -72,6 +74,9 @@ class GradleRetryTests(unittest.TestCase):
                 "  compile-error-and-rate-limit) echo \"Execution failed for task ':compileJava'.\"; echo '> Compilation failed; see the compiler output below.'; echo \"            > Could not GET 'https://repo.maven.apache.org/maven2/org/example/a/1.0/a-1.0.pom'.\"; echo '               > Received status code 429 from server: Too Many Requests'; exit 1;;\n"
                 "  checkstyle-and-plugin-unresolved) echo \"Execution failed for task ':checkstyleMain'.\"; echo '> Checkstyle rule violations were found. See the report at: file:///w/build/reports/checkstyle/main.html'; plugin_unresolved; exit 1;;\n"
                 "  persistent-access-denied) echo \"Could not GET 'https://repo.example.invalid/missing'. Received status code 403 from server: Forbidden\"; exit 15;;\n"
+                "  resolve-skip-report) echo '> Task :tools:ciKitResolveDependencies'; echo \"$SKIP_LINE\"; echo 'BUILD SUCCESSFUL in 3s'; exit 0;;\n"
+                "  resolve-skip-report-and-failure) echo '> Task :tools:ciKitResolveDependencies'; echo \"$SKIP_LINE\"; echo 'compilation failed'; exit 9;;\n"
+                "  resolve-download-failure) [[ $n -lt 2 ]] && { echo \"Execution failed for task ':app:ciKitResolveDependencies' (registered in initialization script '/w/resolve-dependencies.init.gradle').\"; echo \"> Could not resolve all artifacts for configuration ':app:compileClasspath'.\"; echo '   > Could not resolve org.example.fixture:lib:1.0.'; echo \"      > Could not get resource 'https://repo.maven.apache.org/maven2/org/example/fixture/lib/1.0/lib-1.0.pom'.\"; echo \"         > Could not GET 'https://repo.maven.apache.org/maven2/org/example/fixture/lib/1.0/lib-1.0.pom'.\"; echo '            > Received status code 429 from server: Too Many Requests'; exit 1; }; echo success; exit 0;;\n"
                 "esac\n"
             )
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
@@ -93,6 +98,7 @@ class GradleRetryTests(unittest.TestCase):
                 env["GRADLE_RETRY_MAX_ATTEMPTS"] = max_attempts
             if mode == "not-found" and persistent:
                 env["PERSISTENT"] = "1"
+            env["SKIP_LINE"] = RESOLVE_SKIP_LINE
             result = subprocess.run(["bash", str(SCRIPT)], env=env, text=True, capture_output=True, check=False)
             leftovers = list(root.glob("gradle-retry.*"))
             self.calls_args = args_log.read_text().splitlines() if args_log.exists() else []
@@ -192,6 +198,29 @@ class GradleRetryTests(unittest.TestCase):
         result, calls, _ = self.run_case("non-adjacent-status")
         self.assertEqual(result.returncode, 17)
         self.assertEqual(calls, 1)
+
+    def test_skip_report_is_not_a_retryable_failure(self) -> None:
+        """The resolve task's skip report must not look like a repository failure to the classifier."""
+        self.assertIn(
+            '"ci-kit: ${project.path} skipped configurations that are not meant to be resolved: ${skipped.join(\', \')}"',
+            RESOLVE_INIT_SCRIPT.read_text(),
+        )
+        result, calls, _ = self.run_case("resolve-skip-report")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, 1)
+        self.assertIn(RESOLVE_SKIP_LINE, result.stdout)
+        result, calls, _ = self.run_case("resolve-skip-report-and-failure")
+        self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
+        self.assertEqual(calls, 1)
+        self.assertNotIn("::warning::", result.stdout)
+        self.assertNotIn("refresh-dependencies", result.stdout)
+
+    def test_resolve_download_failure_is_retried(self) -> None:
+        """A download failure of the resolve task keeps Gradle's text, so it is retried like any other."""
+        result, calls, _ = self.run_case("resolve-download-failure", max_attempts="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, 2)
+        self.assertIn("HTTP 429", result.stdout)
 
     def test_plugin_resolution_failure_is_retried(self) -> None:
         """Regression guard: a plugin portal outage surfaces as UnknownPluginException without an HTTP status."""

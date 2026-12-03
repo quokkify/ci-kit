@@ -256,6 +256,7 @@ jobs:
       - name: Compile, test, and package Java fixture
         env:
           REQUIRE_MAVEN: "1"
+          REQUIRE_GRADLE: "1"
         run: bash scripts/validate_java_fixture.sh
 
   modules:

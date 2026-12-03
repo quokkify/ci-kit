@@ -1,0 +1,15 @@
+// Resolves its dependency from the local Maven repository passed as -PfixtureRepo=<url>.
+plugins {
+  id 'java'
+}
+
+repositories {
+  maven {
+    url = providers.gradleProperty('fixtureRepo').get()
+    allowInsecureProtocol = true
+  }
+}
+
+dependencies {
+  implementation 'org.example.fixture:lib:1.0'
+}

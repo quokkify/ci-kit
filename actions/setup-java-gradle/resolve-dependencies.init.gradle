@@ -1,0 +1,51 @@
+// Registers ciKitResolveDependencies in every project of the build. Run from the root project, it
+// resolves the buildscript classpath and every resolvable configuration of every project, so that
+// one job can download all dependencies into the Gradle cache that other jobs restore.
+//
+// A download failure fails the task unchanged, so that nothing incomplete is saved and gradle-retry
+// still recognises Gradle's own error text. A configuration is skipped only when its failure matches
+// a known cause unrelated to downloading, for example a variant selection on a configuration that no
+// task consumes or a configuration without repositories. Skipped configurations are reported by name;
+// their error text is not printed, so the report cannot look like a failure to gradle-retry.
+
+def downloadFailurePattern = ~/(?i)Could not (GET|HEAD|download|find|get resource)|Received status code|Read timed out|Connect(ion)? (timed out|refused|reset)|UnknownHost|No cached version|offline mode/
+def nonDownloadFailurePattern = ~/(?i)No matching variant|Cannot choose between|no variants? (of|exist)|Unable to find a (matching )?variant|is not allowed|has been deprecated for resolution|cannot be resolved|Resolving dependency configuration|no repositories are defined/
+def maximumCauseDepth = 30
+
+def isNonDownloadFailure = { Throwable failure ->
+  def messages = []
+  for (Throwable cause = failure; cause != null && messages.size() < maximumCauseDepth; cause = cause.cause) {
+    messages << "${cause.class.name}: ${cause.message}".toString()
+  }
+  def text = messages.join('\n')
+  return !(text =~ downloadFailurePattern).find() && (text =~ nonDownloadFailurePattern).find()
+}
+
+gradle.allprojects { project ->
+  project.tasks.register('ciKitResolveDependencies') { task ->
+    task.group = 'ci-kit'
+    task.description = 'Resolves the buildscript classpath and every resolvable configuration of this project.'
+    task.notCompatibleWithConfigurationCache('Resolves the configurations of its project while it runs.')
+    task.doLast {
+      def skipped = []
+      def resolve = { String owner, configuration ->
+        if (!configuration.canBeResolved) {
+          return
+        }
+        try {
+          configuration.resolvedConfiguration.resolvedArtifacts.each { it.file }
+        } catch (Exception failure) {
+          if (!isNonDownloadFailure(failure)) {
+            throw failure
+          }
+          skipped << "${owner}:${configuration.name}".toString()
+        }
+      }
+      project.buildscript.configurations.each { resolve('buildscript', it) }
+      project.configurations.each { resolve('project', it) }
+      if (!skipped.isEmpty()) {
+        task.logger.lifecycle("ci-kit: ${project.path} skipped configurations that are not meant to be resolved: ${skipped.join(', ')}")
+      }
+    }
+  }
+}

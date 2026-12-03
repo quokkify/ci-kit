@@ -1,0 +1,10 @@
+// A resolvable configuration with a dependency and no repositories: no task consumes it, so the
+// init script must skip it and report it by name instead of failing.
+def lintToolDependencies = configurations.dependencyScope('lintTool')
+configurations.resolvable('lintToolClasspath') {
+  extendsFrom(lintToolDependencies.get())
+}
+
+dependencies {
+  lintTool 'org.example.fixture:lint-tool:1.0'
+}
