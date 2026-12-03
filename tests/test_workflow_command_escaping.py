@@ -48,9 +48,13 @@ class SetupActionCommandEscapingTests(unittest.TestCase):
             "setup-node": {"CACHE_DEPENDENCIES": "true", "INSTALL_DEPENDENCIES": "true", "PACKAGE_MANAGER": hostile},
             "setup-java-gradle": {"CACHE_DEPENDENCIES": "true", "CACHE_JDK": hostile, "VALIDATE_WRAPPERS": "true"},
         }
+        java_valid = {"CACHE_DEPENDENCIES": "true", "CACHE_JDK": "true", "VALIDATE_WRAPPERS": "true",
+                      "DEPENDENCY_CACHE_MODE": "shared", "DEPENDENCY_CACHE_SAVE": "default-branch", "DEPENDENCY_CACHE_GENERATION": "1"}
+        for variable in ("DEPENDENCY_CACHE_MODE", "DEPENDENCY_CACHE_SAVE", "DEPENDENCY_CACHE_GENERATION"):
+            cases[f"setup-java-gradle:{variable}"] = {**java_valid, variable: hostile}
         for name, values in cases.items():
             with self.subTest(name=name):
-                first = action(name)["runs"]["steps"][0]
+                first = action(name.split(":")[0])["runs"]["steps"][0]
                 result = subprocess.run(["bash", "-c", first["run"]], env={**os.environ, **values}, text=True, capture_output=True, check=False)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertNotIn("\n::", "\n" + result.stdout + result.stderr)

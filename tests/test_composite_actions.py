@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -91,9 +92,12 @@ class SetupActionTests(unittest.TestCase):
     def test_java_cache_is_delegated_to_setup_java_v6(self) -> None:
         steps = action("setup-java-gradle")["runs"]["steps"]
         setup = next(step for step in steps if step.get("name") == "Set up Java")
-        self.assertEqual(setup["with"]["cache"], "${{ inputs.cache-dependencies == 'true' && 'gradle' || '' }}")
+        self.assertEqual(setup["with"]["cache"], "${{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode == 'shared' && 'gradle' || '' }}")
         self.assertEqual(setup["with"]["cache-jdk"], "${{ inputs.cache-jdk }}")
-        self.assertFalse(any(step.get("uses", "").startswith("actions/cache@") for step in steps))
+        # Only the opt-in warm and restore modes manage the dependency cache outside actions/setup-java.
+        managed = [step for step in steps if step.get("uses", "").startswith("actions/cache")]
+        self.assertEqual(len(managed), 2)
+        self.assertTrue(all("inputs.dependency-cache-mode ==" in step["if"] and "'shared'" not in step["if"] for step in managed))
 
     def test_gradle_cache_includes_version_catalogs(self) -> None:
         setup = next(step for step in action("setup-java-gradle")["runs"]["steps"] if step.get("name") == "Set up Java")
@@ -153,7 +157,8 @@ class SetupActionTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "-c", resolve["run"]],
                 cwd=root,
-                env={**os.environ, "GITHUB_OUTPUT": str(output), "WORKING_DIRECTORY": "backend"},
+                env={**os.environ, "GITHUB_OUTPUT": str(output), "WORKING_DIRECTORY": "backend",
+                     "GITHUB_ACTION_PATH": str(ROOT / "actions/setup-java-gradle")},
                 text=True,
                 capture_output=True,
                 check=False,
@@ -320,6 +325,261 @@ esac
                     capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "custom-install")
+
+
+GRADLE_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
+GRADLE_DEFAULT_BRANCH_REF = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+
+
+def evaluate_expression(expression: str, inputs: dict[str, str], on_default_branch: bool) -> object:
+    """Evaluate the small subset of GitHub expression syntax used by the Gradle cache conditions."""
+    body = re.fullmatch(r"\$\{\{ (.*) \}\}", expression)
+    assert body is not None, expression
+    text = body.group(1)
+    text = text.replace(GRADLE_DEFAULT_BRANCH_REF, f"({on_default_branch})")
+    text = text.replace(GRADLE_DEFAULT_BRANCH_REF.replace("==", "!="), f"({not on_default_branch})")
+    text = re.sub(r"inputs\.([a-z-]+)", lambda match: f"inputs[{match.group(1)!r}]", text)
+    text = text.replace("&&", " and ").replace("||", " or ")
+
+    def walk(node: ast.AST) -> object:
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "inputs":
+            return inputs[walk(node.slice)]
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+            equal = walk(node.left) == walk(node.comparators[0])
+            return equal if isinstance(node.ops[0], ast.Eq) else not equal
+        if isinstance(node, ast.BoolOp):
+            value = walk(node.values[0])
+            for operand in node.values[1:]:
+                if isinstance(node.op, ast.And) and not value or isinstance(node.op, ast.Or) and value:
+                    return value
+                value = walk(operand)
+            return value
+        raise AssertionError(f"unsupported expression syntax: {ast.dump(node)}")
+
+    return walk(ast.parse(text, mode="eval"))
+
+
+class GradleDependencyCacheTests(unittest.TestCase):
+    MODES = ("shared", "warm", "restore")
+    SAVE_POLICIES = ("default-branch", "always")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.data = action("setup-java-gradle")
+        cls.steps = cls.data["runs"]["steps"]
+
+    def step(self, name: str) -> dict:
+        return next(step for step in self.steps if step.get("name") == name)
+
+    def combinations(self):
+        for mode in self.MODES:
+            for save in self.SAVE_POLICIES:
+                for cache_dependencies in ("true", "false"):
+                    for on_default_branch in (True, False):
+                        inputs = {
+                            "cache-dependencies": cache_dependencies,
+                            "dependency-cache-mode": mode,
+                            "dependency-cache-save": save,
+                        }
+                        yield inputs, on_default_branch
+
+    def run_validation(self, **overrides: str) -> subprocess.CompletedProcess[str]:
+        values = {
+            "CACHE_DEPENDENCIES": "true",
+            "CACHE_JDK": "true",
+            "VALIDATE_WRAPPERS": "true",
+            "DEPENDENCY_CACHE_MODE": "shared",
+            "DEPENDENCY_CACHE_SAVE": "default-branch",
+            "DEPENDENCY_CACHE_GENERATION": "1",
+            **overrides,
+        }
+        return subprocess.run(["bash", "-c", self.steps[0]["run"]], env={**os.environ, **values}, text=True, capture_output=True, check=False)
+
+    def test_dependency_cache_defaults_keep_shared_behaviour(self) -> None:
+        inputs = self.data["inputs"]
+        self.assertEqual(inputs["dependency-cache-mode"]["default"], "shared")
+        self.assertEqual(inputs["dependency-cache-save"]["default"], "default-branch")
+        self.assertEqual(inputs["dependency-cache-generation"]["default"], "1")
+        setup = self.step("Set up Java")
+        self.assertEqual(
+            setup["with"]["cache"],
+            "${{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode == 'shared' && 'gradle' || '' }}",
+        )
+        for values, on_default_branch in self.combinations():
+            with self.subTest(**values, on_default_branch=on_default_branch):
+                expected = "gradle" if values["cache-dependencies"] == "true" and values["dependency-cache-mode"] == "shared" else ""
+                self.assertEqual(evaluate_expression(setup["with"]["cache"], values, on_default_branch), expected)
+        self.assertEqual(
+            setup["with"]["cache-dependency-path"],
+            "${{ inputs.working-directory }}/**/gradle-wrapper.properties\n"
+            "${{ inputs.working-directory }}/**/*.gradle*\n"
+            "${{ inputs.working-directory }}/**/gradle.properties\n"
+            "${{ inputs.working-directory }}/**/*.versions.toml\n",
+        )
+        self.assertEqual(setup["with"]["cache-jdk"], "${{ inputs.cache-jdk }}")
+        validation = self.run_validation()
+        self.assertEqual(validation.returncode, 0, validation.stderr)
+
+    def test_dependency_cache_mode_and_save_are_validated_first(self) -> None:
+        first = self.steps[0]
+        self.assertEqual(first["name"], "Validate inputs")
+        self.assertEqual(first["env"]["DEPENDENCY_CACHE_MODE"], "${{ inputs.dependency-cache-mode }}")
+        self.assertEqual(first["env"]["DEPENDENCY_CACHE_SAVE"], "${{ inputs.dependency-cache-save }}")
+        self.assertEqual(first["env"]["DEPENDENCY_CACHE_GENERATION"], "${{ inputs.dependency-cache-generation }}")
+        cases = {
+            "dependency-cache-mode": {"DEPENDENCY_CACHE_MODE": "maybe"},
+            "dependency-cache-save": {"DEPENDENCY_CACHE_SAVE": "maybe"},
+            "dependency-cache-generation": {"DEPENDENCY_CACHE_GENERATION": "a b"},
+        }
+        for name, overrides in cases.items():
+            with self.subTest(name=name):
+                result = self.run_validation(**overrides)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(name, result.stderr)
+        for generation in ("", "x" * 33, "1/2", "v1\n2"):
+            with self.subTest(generation=generation):
+                self.assertEqual(self.run_validation(DEPENDENCY_CACHE_GENERATION=generation).returncode, 2)
+        for mode in self.MODES:
+            for save in self.SAVE_POLICIES:
+                with self.subTest(mode=mode, save=save):
+                    result = self.run_validation(DEPENDENCY_CACHE_MODE=mode, DEPENDENCY_CACHE_SAVE=save, DEPENDENCY_CACHE_GENERATION="v2.Run_1-a")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_warm_mode_saves_only_when_policy_allows(self) -> None:
+        save = self.step("Restore and save Gradle dependency cache")
+        restore = self.step("Restore Gradle dependency cache")
+        save_allowed = f"(inputs.dependency-cache-save == 'always' || {GRADLE_DEFAULT_BRANCH_REF})"
+        self.assertEqual(
+            save["if"],
+            f"${{{{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode == 'warm' && {save_allowed} }}}}",
+        )
+        self.assertEqual(
+            restore["if"],
+            "${{ inputs.cache-dependencies == 'true' && (inputs.dependency-cache-mode == 'restore' || "
+            "(inputs.dependency-cache-mode == 'warm' && inputs.dependency-cache-save != 'always' && "
+            f"{GRADLE_DEFAULT_BRANCH_REF.replace('==', '!=')})) }}}}",
+        )
+        for values, on_default_branch in self.combinations():
+            with self.subTest(**values, on_default_branch=on_default_branch):
+                saves = evaluate_expression(save["if"], values, on_default_branch)
+                restores = evaluate_expression(restore["if"], values, on_default_branch)
+                managed = values["cache-dependencies"] == "true" and values["dependency-cache-mode"] != "shared"
+                self.assertEqual(bool(saves) + bool(restores), 1 if managed else 0)
+                expected_save = managed and values["dependency-cache-mode"] == "warm" and (
+                    values["dependency-cache-save"] == "always" or on_default_branch
+                )
+                self.assertEqual(bool(saves), expected_save)
+        pull_request = {"cache-dependencies": "true", "dependency-cache-mode": "warm", "dependency-cache-save": "default-branch"}
+        self.assertFalse(evaluate_expression(save["if"], pull_request, False))
+        self.assertTrue(evaluate_expression(restore["if"], pull_request, False))
+
+    def test_cache_dependencies_false_disables_every_mode(self) -> None:
+        save = self.step("Restore and save Gradle dependency cache")
+        restore = self.step("Restore Gradle dependency cache")
+        setup = self.step("Set up Java")
+        for values, on_default_branch in self.combinations():
+            if values["cache-dependencies"] != "false":
+                continue
+            with self.subTest(**values, on_default_branch=on_default_branch):
+                self.assertFalse(evaluate_expression(save["if"], values, on_default_branch))
+                self.assertFalse(evaluate_expression(restore["if"], values, on_default_branch))
+                self.assertEqual(evaluate_expression(setup["with"]["cache"], values, on_default_branch), "")
+
+    def test_dependency_cache_key_paths_and_pins(self) -> None:
+        save = self.step("Restore and save Gradle dependency cache")
+        restore = self.step("Restore Gradle dependency cache")
+        self.assertEqual(save["uses"], f"actions/cache@{GRADLE_CACHE_PIN.split(' ')[0]}")
+        self.assertEqual(restore["uses"], f"actions/cache/restore@{GRADLE_CACHE_PIN.split(' ')[0]}")
+        source = (ROOT / "actions/setup-java-gradle/action.yml").read_text()
+        self.assertIn(f"uses: actions/cache@{GRADLE_CACHE_PIN}\n", source)
+        self.assertIn(f"uses: actions/cache/restore@{GRADLE_CACHE_PIN}\n", source)
+        python_pin = next(step["uses"] for step in action("setup-python")["runs"]["steps"] if step.get("uses", "").startswith("actions/cache@"))
+        self.assertEqual(save["uses"], python_pin)
+        prefix = "gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-"
+        files = ", ".join(
+            f"format('{{0}}/{pattern}', inputs.working-directory)"
+            for pattern in ("**/gradle-wrapper.properties", "**/*.gradle*", "**/gradle.properties", "**/*.versions.toml")
+        )
+        for step in (save, restore):
+            with self.subTest(step=step["name"]):
+                self.assertEqual(step["with"]["key"], f"{prefix}${{{{ hashFiles({files}) }}}}")
+                self.assertEqual(step["with"]["restore-keys"], f"{prefix}\n")
+                self.assertEqual(step["with"]["path"], "~/.gradle/caches\n~/.gradle/wrapper\n")
+                self.assertNotIn("lookup-only", step["with"])
+
+    def test_dependency_cache_hit_output_follows_the_step_that_ran(self) -> None:
+        outputs = self.data["outputs"]
+        report = self.step("Report Gradle dependency cache hit")
+        self.assertEqual(outputs["dependency-cache-hit"]["value"], f"${{{{ steps.{report['id']}.outputs.cache-hit }}}}")
+        self.assertEqual(report["if"], "${{ inputs.dependency-cache-mode != 'shared' }}")
+        save_id = self.step("Restore and save Gradle dependency cache")["id"]
+        restore_id = self.step("Restore Gradle dependency cache")["id"]
+        self.assertEqual(report["env"]["SAVE_CACHE_HIT"], f"${{{{ steps.{save_id}.outputs.cache-hit }}}}")
+        self.assertEqual(report["env"]["RESTORE_CACHE_HIT"], f"${{{{ steps.{restore_id}.outputs.cache-hit }}}}")
+        names = [step.get("name") for step in self.steps]
+        self.assertLess(names.index("Set up Java"), names.index("Restore and save Gradle dependency cache"))
+        self.assertLess(names.index("Restore Gradle dependency cache"), names.index(report["name"]))
+        for save_hit, restore_hit, expected in (("true", "", "true"), ("", "true", "true"), ("false", "", "false"), ("", "false", "false"), ("", "", "false")):
+            with self.subTest(save_hit=save_hit, restore_hit=restore_hit), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                result = subprocess.run(
+                    ["bash", "-c", report["run"]],
+                    env={**os.environ, "SAVE_CACHE_HIT": save_hit, "RESTORE_CACHE_HIT": restore_hit, "GITHUB_OUTPUT": str(output)},
+                    text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), f"cache-hit={expected}\n")
+
+    def test_key_and_command_follow_working_directory(self) -> None:
+        resolve = self.steps[-1]
+        self.assertEqual(resolve["name"], "Resolve Gradle wrapper command")
+        self.assertEqual(
+            self.data["outputs"]["resolve-dependencies-command"]["value"],
+            "${{ steps.resolve.outputs.resolve-dependencies-command }}",
+        )
+        for with_wrapper in (True, False):
+            with self.subTest(with_wrapper=with_wrapper), tempfile.TemporaryDirectory(prefix="gradle resolve ") as tmp:
+                root = Path(tmp).resolve()
+                project = root / "nested project"
+                project.mkdir()
+                action_path = root / "action dir"
+                action_path.mkdir()
+                init_script = action_path / "resolve-dependencies.init.gradle"
+                init_script.write_text("")
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                recorder = '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n'
+                if with_wrapper:
+                    (project / "gradlew").write_text(recorder)
+                else:
+                    (bin_dir / "gradle").write_text(recorder)
+                    (bin_dir / "gradle").chmod(0o755)
+                output = root / "output"
+                env = {**os.environ, "GITHUB_OUTPUT": str(output), "WORKING_DIRECTORY": "nested project",
+                       "GITHUB_ACTION_PATH": str(action_path)}
+                result = subprocess.run(["bash", "-c", resolve["run"]], cwd=root, env=env, text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                command = outputs["resolve-dependencies-command"]
+                self.assertTrue(command.startswith(outputs["gradle-project-command"] + " "))
+                self.assertEqual(
+                    shlex.split(command)[len(shlex.split(outputs["gradle-project-command"])):],
+                    ["--init-script", str(init_script), "ciKitResolveDependencies"],
+                )
+                args_file = root / "args"
+                invocation = subprocess.run(
+                    ["bash", "-c", command], cwd="/", text=True, capture_output=True, check=False,
+                    env={**os.environ, "ARGS_FILE": str(args_file), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+                )
+                self.assertEqual(invocation.returncode, 0, invocation.stderr)
+                self.assertEqual(
+                    args_file.read_text().splitlines(),
+                    ["--project-dir", str(project), "--init-script", str(init_script), "ciKitResolveDependencies"],
+                )
 
 
 class JUnitStepSummaryTests(unittest.TestCase):
