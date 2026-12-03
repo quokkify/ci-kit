@@ -50,7 +50,7 @@ outputs:
     description: "'true' when the warm or restore mode restored the exact dependency cache key, otherwise 'false'; empty in shared mode."
     value: ${{ steps.dependency-cache-hit.outputs.cache-hit }}
   resolve-dependencies-command:
-    description: gradle-project-command plus the shipped init script and its ciKitResolveDependencies task, which resolves every dependency of the build; run through Bash, for example with gradle-retry.
+    description: gradle-project-command plus --no-daemon and the shipped init script with its ciKitResolveDependencies task, which resolves every dependency of the build; run through Bash, for example with gradle-retry.
     value: ${{ steps.resolve.outputs.resolve-dependencies-command }}
 
 runs:
@@ -113,26 +113,42 @@ runs:
           ${{ inputs.working-directory }}/**/*.versions.toml
     # warm and restore manage one entry for the Gradle caches and wrapper distributions. A changed
     # build file restores the latest entry through the restore key and downloads only the difference.
+    # Without build files the hash is empty and the key would equal the restore prefix, which would be
+    # saved once and then hit forever, so that case fails before any cache step.
+    - name: Hash Gradle build files
+      id: dependency-cache-key
+      if: ${{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode != 'shared' }}
+      shell: bash
+      env:
+        BUILD_FILES_HASH: ${{ hashFiles(format('{0}/**/gradle-wrapper.properties', inputs.working-directory), format('{0}/**/*.gradle*', inputs.working-directory), format('{0}/**/gradle.properties', inputs.working-directory), format('{0}/**/*.versions.toml', inputs.working-directory)) }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$BUILD_FILES_HASH" ]]; then
+          echo "dependency-cache-mode warm and restore need Gradle build files under working-directory, but no Gradle build files (gradle-wrapper.properties, *.gradle*, gradle.properties or *.versions.toml) were found." >&2
+          exit 2
+        fi
+        echo "hash=$BUILD_FILES_HASH" >> "$GITHUB_OUTPUT"
+    # pull_request_target runs on the default-branch ref, so it never saves into that scope.
     - name: Restore and save Gradle dependency cache
       id: dependency-cache-save
-      if: ${{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode == 'warm' && (inputs.dependency-cache-save == 'always' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+      if: ${{ inputs.cache-dependencies == 'true' && inputs.dependency-cache-mode == 'warm' && github.event_name != 'pull_request_target' && (inputs.dependency-cache-save == 'always' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper
-        key: gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/**/gradle-wrapper.properties', inputs.working-directory), format('{0}/**/*.gradle*', inputs.working-directory), format('{0}/**/gradle.properties', inputs.working-directory), format('{0}/**/*.versions.toml', inputs.working-directory)) }}
+        key: gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-cache-key.outputs.hash }}
         restore-keys: |
           gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore Gradle dependency cache
       id: dependency-cache-restore
-      if: ${{ inputs.cache-dependencies == 'true' && (inputs.dependency-cache-mode == 'restore' || (inputs.dependency-cache-mode == 'warm' && inputs.dependency-cache-save != 'always' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch))) }}
+      if: ${{ inputs.cache-dependencies == 'true' && (inputs.dependency-cache-mode == 'restore' || (inputs.dependency-cache-mode == 'warm' && (github.event_name == 'pull_request_target' || (inputs.dependency-cache-save != 'always' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch))))) }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.gradle/caches
           ~/.gradle/wrapper
-        key: gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/**/gradle-wrapper.properties', inputs.working-directory), format('{0}/**/*.gradle*', inputs.working-directory), format('{0}/**/gradle.properties', inputs.working-directory), format('{0}/**/*.versions.toml', inputs.working-directory)) }}
+        key: gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.dependency-cache-key.outputs.hash }}
         restore-keys: |
           gradle-deps-v${{ inputs.dependency-cache-generation }}-${{ runner.os }}-${{ runner.arch }}-
     - name: Report Gradle dependency cache hit
@@ -169,5 +185,5 @@ runs:
         printf -v command '%q --project-dir %q' "$runner" "$project_directory"
         echo "gradle-project-command=$command" >> "$GITHUB_OUTPUT"
         action_directory="$(cd "$GITHUB_ACTION_PATH" && pwd -P)"
-        printf -v resolve_command '%s --init-script %q ciKitResolveDependencies' "$command" "$action_directory/resolve-dependencies.init.gradle"
+        printf -v resolve_command '%s --no-daemon --init-script %q ciKitResolveDependencies' "$command" "$action_directory/resolve-dependencies.init.gradle"
         echo "resolve-dependencies-command=$resolve_command" >> "$GITHUB_OUTPUT"
