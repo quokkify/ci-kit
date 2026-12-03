@@ -3,22 +3,57 @@
 // one job can download all dependencies into the Gradle cache that other jobs restore.
 //
 // A download failure fails the task unchanged, so that nothing incomplete is saved and gradle-retry
-// still recognises Gradle's own error text. A configuration is skipped only when its failure matches
-// a known cause unrelated to downloading, for example a variant selection on a configuration that no
-// task consumes or a configuration without repositories. Skipped configurations are reported by name;
-// their error text is not printed, so the report cannot look like a failure to gradle-retry.
+// still recognises Gradle's own error text. A configuration is skipped only when every one of its
+// failures matches a known cause unrelated to downloading, for example a variant selection on a
+// configuration that no task consumes or a configuration without repositories. Skipped
+// configurations are reported by name; their error text is not printed, so the report cannot look
+// like a failure to gradle-retry.
+
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 
 def downloadFailurePattern = ~/(?i)Could not (GET|HEAD|download|find|get resource)|Received status code|Read timed out|Connect(ion)? (timed out|refused|reset)|UnknownHost|No cached version|offline mode/
 def nonDownloadFailurePattern = ~/(?i)No matching variant|Cannot choose between|no variants? (of|exist)|Unable to find a (matching )?variant|is not allowed|has been deprecated for resolution|cannot be resolved|Resolving dependency configuration|no repositories are defined/
-def maximumCauseDepth = 30
+def maximumFailureNodes = 200
 
-def isNonDownloadFailure = { Throwable failure ->
+// Gradle reports several failures of one resolution as one exception whose getCauses() lists them all,
+// while getCause() returns only the first, so the whole tree is read. A tree too large to read in full
+// is treated as a download failure.
+def isNonDownloadFailure = { Throwable root ->
   def messages = []
-  for (Throwable cause = failure; cause != null && messages.size() < maximumCauseDepth; cause = cause.cause) {
-    messages << "${cause.class.name}: ${cause.message}".toString()
+  def seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>())
+  def pending = new ArrayDeque<Throwable>([root])
+  while (!pending.isEmpty()) {
+    Throwable failure = pending.removeFirst()
+    if (!seen.add(failure)) {
+      continue
+    }
+    if (messages.size() >= maximumFailureNodes) {
+      return false
+    }
+    messages << "${failure.class.name}: ${failure.message}".toString()
+    if (failure.respondsTo('getCauses')) {
+      failure.causes.findAll { it != null }.each { pending.addLast(it) }
+    }
+    if (failure.cause != null) {
+      pending.addLast(failure.cause)
+    }
   }
   def text = messages.join('\n')
   return !(text =~ downloadFailurePattern).find() && (text =~ nonDownloadFailurePattern).find()
+}
+
+// Each unresolved dependency and each artifact failure of an already resolved configuration, read
+// without throwing. An empty list means the failures could not be listed, which never allows a skip.
+def individualFailures = { configuration ->
+  try {
+    def failures = configuration.incoming.resolutionResult.allDependencies
+      .findAll { it instanceof UnresolvedDependencyResult }
+      .collect { it.failure }
+    failures.addAll(configuration.incoming.artifactView { it.lenient(true) }.artifacts.failures)
+    return failures
+  } catch (Exception ignored) {
+    return []
+  }
 }
 
 gradle.allprojects { project ->
@@ -35,7 +70,9 @@ gradle.allprojects { project ->
         try {
           configuration.resolvedConfiguration.resolvedArtifacts.each { it.file }
         } catch (Exception failure) {
-          if (!isNonDownloadFailure(failure)) {
+          def failures = individualFailures(configuration)
+          def skippable = isNonDownloadFailure(failure) && !failures.isEmpty() && failures.every { isNonDownloadFailure(it) }
+          if (!skippable) {
             throw failure
           }
           skipped << "${owner}:${configuration.name}".toString()

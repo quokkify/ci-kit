@@ -17,7 +17,7 @@ cleanup() {
   stop_server
   rm -rf -- "$temporary_root"
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 fixture="$temporary_root/java"
 cp -R -- "$root/tests/fixtures/java" "$fixture"
 cd -- "$fixture"
@@ -108,7 +108,9 @@ run_gradle() {
 }
 
 resolve_log="$temporary_root/resolve.log"
-if ! run_gradle "$temporary_root/gradle-home" "$resolve_log" --init-script "$init_script" ciKitResolveDependencies; then
+# :mixed has its own stage below, against an unreachable repository.
+if ! run_gradle "$temporary_root/gradle-home" "$resolve_log" --init-script "$init_script" ciKitResolveDependencies \
+  --exclude-task :mixed:ciKitResolveDependencies; then
   cat -- "$resolve_log" >&2
   echo "gradle fixture: resolving the dependencies failed" >&2
   exit 1
@@ -117,6 +119,12 @@ expected_skip="ci-kit: :tools skipped configurations that are not meant to be re
 if ! grep -qxF -- "$expected_skip" "$resolve_log"; then
   cat -- "$resolve_log" >&2
   echo "gradle fixture: the unresolvable configuration of :tools was not reported" >&2
+  exit 1
+fi
+expected_selection_skip="ci-kit: :selection skipped configurations that are not meant to be resolved: project:variantProbeClasspath"
+if ! grep -qxF -- "$expected_selection_skip" "$resolve_log"; then
+  cat -- "$resolve_log" >&2
+  echo "gradle fixture: the variant selection failure of :selection was not skipped and reported" >&2
   exit 1
 fi
 if grep -q "Could not" "$resolve_log"; then
@@ -139,9 +147,28 @@ if run_gradle "$temporary_root/gradle-home-unreachable" "$unreachable_log" --ini
   echo "gradle fixture: resolving from an unreachable repository succeeded" >&2
   exit 1
 fi
-if ! grep -q "Could not" "$unreachable_log"; then
+unreachable_request="Could not GET '${repository_url}org/example/fixture/lib/1.0/lib-1.0.pom'"
+if ! grep -qF -- "$unreachable_request" "$unreachable_log" || ! grep -qF -- "Connection refused" "$unreachable_log"; then
   cat -- "$unreachable_log" >&2
-  echo "gradle fixture: the unreachable repository failure lost Gradle's own error text" >&2
+  echo "gradle fixture: the unreachable repository failure lost Gradle's own request and connection text" >&2
+  exit 1
+fi
+
+# A download failure must fail the task even when a skippable failure of the same configuration comes first.
+mixed_log="$temporary_root/mixed.log"
+if run_gradle "$temporary_root/gradle-home-mixed" "$mixed_log" --init-script "$init_script" :mixed:ciKitResolveDependencies; then
+  cat -- "$mixed_log" >&2
+  echo "gradle fixture: a download failure behind a variant selection failure was skipped" >&2
+  exit 1
+fi
+if ! grep -qF -- "$unreachable_request" "$mixed_log"; then
+  cat -- "$mixed_log" >&2
+  echo "gradle fixture: the mixed configuration failure lost Gradle's own request text" >&2
+  exit 1
+fi
+if grep -q "^ci-kit: :mixed skipped" "$mixed_log"; then
+  cat -- "$mixed_log" >&2
+  echo "gradle fixture: the mixed configuration was reported as skipped" >&2
   exit 1
 fi
 

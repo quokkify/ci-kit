@@ -1,0 +1,10 @@
+// A resolvable configuration whose only problem is variant selection: the project it depends on has
+// no variants. No task consumes it, so the init script must skip it and report it by name.
+def variantProbeDependencies = configurations.dependencyScope('variantProbe')
+configurations.resolvable('variantProbeClasspath') {
+  extendsFrom(variantProbeDependencies.get())
+}
+
+dependencies {
+  variantProbe project(':novariants')
+}
