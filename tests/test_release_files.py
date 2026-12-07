@@ -142,6 +142,20 @@ class ReleaseFilesTest(unittest.TestCase):
             with self.subTest(function=function.__name__), self.assertRaisesRegex(ReleaseError, "must be X.Y.Z"):
                 function(root, cfg(("version.txt", "plain")), "v0.4.0")
 
+    def test_nothing_is_written_when_a_later_entry_fails(self):
+        # Regression guard: a failing second entry used to leave the first file already rewritten.
+        root = self.write({"a.txt": "0.1.0\n", "README.md": "no marker 1.2.3\n"})
+        with self.assertRaisesRegex(ReleaseError, "has no x-release-please marker"):
+            update_version_files(root, cfg(("a.txt", "plain"), ("README.md", "annotated")), "0.2.0")
+        self.assertEqual((root / "a.txt").read_text(), "0.1.0\n")
+
+    def test_tracked_file_missing_from_the_working_tree_is_refused(self):
+        root = self.write({"version.txt": "0.3.0\n"})
+        (root / "version.txt").unlink()
+        for function in (update_version_files, check_version_files):
+            with self.subTest(function=function.__name__), self.assertRaisesRegex(ReleaseError, "version.txt"):
+                function(root, cfg(("version.txt", "plain")), "0.4.0")
+
     def test_release_please_goldens(self):
         for name in ("archgate-0.4.0", "q4j-0.17.0"):
             with self.subTest(name):
