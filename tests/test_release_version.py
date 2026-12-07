@@ -36,7 +36,7 @@ CASES = [  # (name, last, subjects (newest first), config, expected)
     ("hidden breaking releases", "v1.2.3", ["docs!: a"], cfg(), "2.0.0"),
     ("footer breaking", "v1.2.3", [("fix: a", "BREAKING CHANGE: b")], cfg(), "2.0.0"),
     ("docs visible in q4j", "v1.2.3", ["docs: a"], cfg(Q4J), "1.2.4"),
-    ("feature alias", "v1.2.3", ["feature: a"], cfg(), "1.3.0"),
+    ("feature releases when configured as a type", "v1.2.3", ["feature: a"], cfg((*DEFAULT_RELEASE_TYPES, "feature")), "1.3.0"),
     ("capitalised Feat releases but bumps patch", "v1.2.3", ["Feat: a"], cfg(), "1.2.4"),
     ("release-as", "v1.2.3", [("fix: a", "Release-As: 3.0.0")], cfg(), "3.0.0"),
     ("newest release-as wins", "v1.2.3", [("fix: a", "Release-As: 3.0.0"), ("fix: b", "Release-As: 2.5.0")], cfg(), "3.0.0"),
@@ -44,7 +44,9 @@ CASES = [  # (name, last, subjects (newest first), config, expected)
     ("first release with breaking", None, ["feat!: a"], cfg(), "0.1.0"),
 ]
 NOTHING = [("v1.2.3", ["docs: a"], cfg()), ("v1.2.3", ["chore: a"], cfg(Q4J)), ("v1.2.3", ["Merge branch 'x'"], cfg()),
-           ("v1.2.3", [], cfg()), (None, [], cfg()), ("v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg())]
+           ("v1.2.3", [], cfg()), (None, [], cfg()),
+           # regression guard: "feature" is not an alias of "feat" for release-please 17.6.0 (parity differential)
+           ("v1.2.3", ["feature: a"], cfg()), ("v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg())]
 
 
 def build(subjects):

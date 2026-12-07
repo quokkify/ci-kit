@@ -72,8 +72,6 @@ def next_version(
         return FIRST_VERSION if last_parts is None else _increment(last_parts, bump)
 
     release_types = {item.casefold() for item in config.release_types}
-    if "feat" in release_types:
-        release_types.add("feature")  # Release Please treats "feature" as an alias of "feat"
     releasable = any(
         commit.breaking or (commit.type is not None and commit.type.casefold() in release_types)
         for commit in commits
