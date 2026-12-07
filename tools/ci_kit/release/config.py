@@ -42,7 +42,11 @@ def load_config(repo_root: Path) -> ReleaseConfig:
     if not path.is_file():
         raise ReleaseError(f"{DECLARATION} not found: install the release module")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ReleaseError(f"{DECLARATION}: cannot read: {error}") from error
+    try:
+        data = yaml.safe_load(text)
     except (yaml.YAMLError, UnicodeDecodeError) as error:
         raise ReleaseError(f"{DECLARATION}: cannot parse: {error}") from error
     if not isinstance(data, dict):

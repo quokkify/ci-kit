@@ -151,5 +151,19 @@ class ReleaseGhTest(unittest.TestCase):
         self.assertEqual(repo.git("rev-parse", "refs/remotes/origin/main").strip(), merge)
 
 
+class ReleaseGhDecodingTest(unittest.TestCase):
+    def test_regression_guard_a_non_ascii_answer_is_read_as_utf8_under_an_ascii_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "gh"
+            answer = '{"title": "caf\u00e9"}'.encode()
+            fake.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write({answer!r})\n", encoding="utf-8")
+            fake.chmod(0o755)
+            code = (f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                    "from ci_kit.release.gh import Gh\nprint(ascii(Gh('acme/widget').api('GET', 'repos/acme/widget')))")
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "LC_ALL": "C", "PYTHONUTF8": "0"}
+            result = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "{'title': 'caf\\xe9'}"), result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

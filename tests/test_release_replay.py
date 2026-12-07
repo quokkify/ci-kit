@@ -135,6 +135,13 @@ class ReleaseReplayTest(unittest.TestCase):
         self.assertEqual(capture.release_config_at(repo.root, "HEAD"),
                          {"bump_minor_pre_major": False, "release_types": ["feat", "fix", "perf", "revert"]})
 
+    def test_regression_guard_the_capture_reads_a_record_separator_in_a_body_as_text(self):
+        repo = GitRepo(Path(self.tmp))
+        first = repo.commit("feat: init")
+        second = repo.commit("fix: x (#2)", body="line one\x1e\nline two")
+        self.assertEqual(capture._records(repo.root, f"{first}..HEAD"),
+                         [(second, [first], "fix: x (#2)", "line one\x1e\nline two\n")])
+
 
 if __name__ == "__main__":
     unittest.main()

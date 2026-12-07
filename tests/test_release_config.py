@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import MappingProxyType
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -54,6 +55,12 @@ class LoadConfigTest(unittest.TestCase):
     def test_missing_declaration(self):
         with self.assertRaisesRegex(ReleaseError, r"\.ci/modules/release\.yml not found: install the release module"):
             load_config(Path(self.tmp))
+
+    def test_regression_guard_an_unreadable_declaration_is_a_release_error(self):
+        root = self.declare("schema_version: 1\n")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+                self.assertRaisesRegex(ReleaseError, r"^\.ci/modules/release\.yml: cannot read: denied"):
+            load_config(root)
 
     def test_unparseable_or_non_mapping_declaration(self):
         for text in ("a: [", "- 1\n"):

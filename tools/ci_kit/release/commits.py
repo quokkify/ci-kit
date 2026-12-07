@@ -27,6 +27,7 @@ _BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s*(.*)$")
 _FOOTER_LINE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s| #)")
 _CHERRY_PICK_TRAILER = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,40})\)")
 _TAG_RE = re.compile(TAG_PATTERN)
+_LOG_FIELDS = 4
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
 OVERRIDE_BEGIN = "BEGIN_COMMIT_OVERRIDE"
 OVERRIDE_END = "END_COMMIT_OVERRIDE"
@@ -154,7 +155,11 @@ def to_render_json(commits: Sequence[Commit]) -> list[dict[str, Any]]:
 
 
 def _run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True, check=False)
+    try:
+        return subprocess.run(["git", *args], cwd=repo, encoding="utf-8", errors="replace", capture_output=True,
+                              check=False)
+    except OSError as error:
+        raise ReleaseError(f"cannot run git in {repo}: {error}") from error
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -188,15 +193,16 @@ def previous_tag(repo: Path, tag: str) -> str | None:
 
 
 def _log_records(repo: Path, *args: str) -> list[tuple[str, list[str], str, str]]:
-    out = _git(repo, "log", *args, "--format=%H%x00%P%x00%s%x00%b%x1e")
-    records = []
-    for chunk in out.split("\x1e"):
-        chunk = chunk.lstrip("\n")
-        if not chunk:
-            continue
-        sha, parents, subject, body = chunk.split("\x00", 3)
-        records.append((sha, parents.split(), subject, body.strip()))
-    return records
+    """(sha, parents, subject, raw body) per commit. With `-z` every field and every record ends in NUL, a byte that
+    a commit message cannot contain, so any other byte in a subject or body is read as text."""
+    out = _git(repo, "log", "-z", *args, "--format=%H%x00%P%x00%s%x00%b")
+    if not out:
+        return []
+    fields = out.removesuffix("\x00").split("\x00")
+    if not out.endswith("\x00") or len(fields) % _LOG_FIELDS:
+        raise ReleaseError(f"git log {' '.join(args)}: unexpected output framing")
+    return [(fields[index], fields[index + 1].split(), fields[index + 2], fields[index + 3])
+            for index in range(0, len(fields), _LOG_FIELDS)]
 
 
 def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool:
@@ -208,10 +214,15 @@ def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool
 
 def _merge_entry(sha: str, subject: str, body: str, gh: Gh, pulls_by_number: dict[int, Any]) -> Commit:
     pulls = gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")
+    if not isinstance(pulls, list) or not all(isinstance(pull, dict) for pull in pulls):
+        raise ReleaseError(f"merge commit {sha[:12]}: expected a JSON list of pull request objects from the API")
     for pull in pulls:
         if pull.get("merge_commit_sha") == sha:
-            pulls_by_number[pull["number"]] = pull
-            return parse_commit(sha, f"{pull['title']} (#{pull['number']})", "")
+            number, title = pull.get("number"), pull.get("title")
+            if type(number) is not int or not isinstance(title, str):
+                raise ReleaseError(f"merge commit {sha[:12]}: its pull request has no integer number and string title")
+            pulls_by_number[number] = pull
+            return parse_commit(sha, f"{title} (#{number})", "")
     sys.stderr.write(f"::warning::merge commit {sha[:12]} has no pull request; using its own subject\n")
     return parse_commit(sha, subject, body)
 
@@ -264,7 +275,8 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     trailers: dict[str, set[str]] = {}
     pulls_by_number: dict[int, Any] = {}
     records = _log_records(repo, "--first-parent", span)
-    for sha, parents, subject, body in records:
+    for sha, parents, subject, raw_body in records:
+        body = raw_body.strip()
         if len(parents) >= 2 and _is_back_merge(repo, parents, last):
             continue
         trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -231,6 +233,39 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.switch("dev"); self.repo.commit("feat: c (#60)")
         commits = release_range(self.repo.root, "v1.5.2", "dev", FakeGh(missing_pulls=True))
         self.assertEqual([c.subject for c in commits], ["feat: c (#60)", "feat: b (#43)"])
+
+    def test_regression_guard_a_record_separator_in_a_body_is_read_as_text(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        self.repo.commit("fix: x (#2)", body="line one\x1e\nline two"); self.repo.commit("feat: y (#3)")
+        commits = release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh(missing_pulls=True))
+        self.assertEqual([(c.subject, c.body) for c in commits],
+                         [("feat: y (#3)", ""), ("fix: x (#2)", "line one\x1e\nline two")])
+
+    def test_regression_guard_a_body_that_is_not_utf8_is_decoded_with_replacement(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        tree = self.repo.git("rev-parse", "HEAD^{tree}").strip(); parent = self.repo.git("rev-parse", "HEAD").strip()
+        raw = (f"tree {tree}\nparent {parent}\nauthor t <test@example.invalid> 1700000000 +0000\n"
+               f"committer t <test@example.invalid> 1700000000 +0000\n\nfix: y (#3)\n\n").encode() + b"caf\xe9 \xff\n"
+        sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], input=raw, cwd=self.repo.root,
+                             capture_output=True, check=True).stdout.decode().strip()
+        self.repo.git("update-ref", "refs/heads/main", sha)
+        commits = release_range(self.repo.root, "v0.1.0", "main", FakeGh(missing_pulls=True))
+        self.assertEqual([(c.subject, c.body) for c in commits], [("fix: y (#3)", "caf\ufffd \ufffd")])
+
+    def test_regression_guard_a_missing_git_is_a_release_error(self):
+        with mock.patch("ci_kit.release.commits.subprocess.run", side_effect=FileNotFoundError("git")), \
+                self.assertRaisesRegex(ReleaseError, "cannot run git"):
+            last_tag(self.repo.root)
+
+    def test_regression_guard_a_malformed_merge_pull_request_answer_stops(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
+        self.repo.switch("x", start="main"); self.repo.commit("wip")
+        self.repo.switch("main"); merge = self.repo.merge("x", "Merge x")
+        for answer in (None, {"message": "x"}, ["not an object"], [{"merge_commit_sha": merge, "number": 5}],
+                       [{"merge_commit_sha": merge, "title": "feat: a"}], [{"merge_commit_sha": merge, "number": "5", "title": "feat: a"}]):
+            gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"): answer})
+            with self.subTest(answer=answer), self.assertRaisesRegex(ReleaseError, f"merge commit {merge[:12]}"):
+                release_range(self.repo.root, "v0.1.0", "HEAD", gh)
 
     def test_first_release_range_is_the_whole_history(self):
         self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.commit("docs: c (#1)")

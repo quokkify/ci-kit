@@ -15,7 +15,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from ci_kit.release.commits import TAG_PATTERN, previous_tag, release_range, resolve_commit, to_render_json  # noqa: E402
+from ci_kit.release.commits import (TAG_PATTERN, _log_records, previous_tag, release_range,  # noqa: E402
+                                    resolve_commit, to_render_json)
 from ci_kit.release.errors import ReleaseError  # noqa: E402
 from ci_kit.release.gh import Gh  # noqa: E402
 
@@ -105,14 +106,7 @@ def release_tags(clone: Path, branch: str, pattern: str) -> list[tuple[str, str]
 
 
 def _records(clone: Path, span: str) -> list[tuple[str, list[str], str, str]]:
-    out = _git(clone, "log", "--first-parent", "--format=%H%x00%P%x00%s%x00%b%x1e", span)
-    records = []
-    for chunk in out.split("\x1e"):
-        chunk = chunk.lstrip("\n")
-        if chunk:
-            sha, parents, subject, body = chunk.split("\x00", 3)
-            records.append((sha, parents.split(), subject, body))
-    return records
+    return _log_records(clone, "--first-parent", span)
 
 
 def _commit_entries(gh: Gh, sha: str, parents: list[str], subject: str, body: str,

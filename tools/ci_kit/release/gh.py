@@ -40,7 +40,7 @@ class Gh:
             body = json.dumps(payload)
         label = f"gh api {method} {path}"
         try:
-            result = subprocess.run(argv, input=body, text=True, capture_output=True,
+            result = subprocess.run(argv, input=body, encoding="utf-8", errors="replace", capture_output=True,
                                     timeout=TIMEOUT_SECONDS, env=env)
         except subprocess.TimeoutExpired as error:
             raise ReleaseError(f"{label} timed out after {TIMEOUT_SECONDS}s") from error
