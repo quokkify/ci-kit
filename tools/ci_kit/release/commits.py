@@ -30,6 +30,7 @@ _TAG_RE = re.compile(TAG_PATTERN)
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
 OVERRIDE_BEGIN = "BEGIN_COMMIT_OVERRIDE"
 OVERRIDE_END = "END_COMMIT_OVERRIDE"
+NESTED_COMMIT = "BEGIN_NESTED_COMMIT"
 # The characters JavaScript's String.prototype.trim removes (release-please trims the override with it).
 _JS_WHITESPACE = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
                  "\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -115,6 +116,24 @@ def apply_override(commit: Commit, override: str) -> list[Commit]:
     return commits
 
 
+def merged_shas(sha: str, body: str) -> set[str]:
+    """The commit's own SHA and the SHAs its cherry-pick trailers name: the commits a pull request may have merged."""
+    return {sha, *_CHERRY_PICK_TRAILER.findall(body)}
+
+
+def pull_request_override(pull: Any, number: int, shas: set[str]) -> str | None:
+    """The override of pull request `number`, taken only when that pull request merged one of `shas`."""
+    if not isinstance(pull, dict):
+        raise ReleaseError(f"pull request #{number}: expected a JSON object from the API")
+    merge_sha = pull.get("merge_commit_sha") or ""
+    if not pull.get("merged_at") or not any(len(sha) >= 7 and merge_sha.startswith(sha) for sha in shas):
+        return None
+    override = commit_override(pull.get("body"))
+    if override is not None and NESTED_COMMIT in override:
+        raise ReleaseError(f"pull request #{number}: {NESTED_COMMIT} inside {OVERRIDE_BEGIN} is not supported")
+    return override
+
+
 def is_generated(subject: str) -> bool:
     return subject.startswith(GENERATED_SUBJECT_PREFIX) or bool(_RELEASE_PLEASE_COMMIT.match(subject))
 
@@ -187,34 +206,29 @@ def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool
     return not fresh.strip()
 
 
-def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh,
-                 pr_bodies: dict[int, str | None]) -> Commit:
+def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh, pulls_by_number: dict[int, Any]) -> Commit:
     pulls = gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")
     for pull in pulls:
         if pull.get("merge_commit_sha") == sha:
-            pr_bodies[pull["number"]] = pull.get("body")
+            pulls_by_number[pull["number"]] = pull
             return parse_commit(sha, f"{pull['title']} (#{pull['number']})", "")
     sys.stderr.write(f"::warning::merge commit {sha[:12]} has no pull request; using its own subject\n")
     return parse_commit(sha, subject, body)
 
 
-def _pull_request_body(gh: Gh, number: int, pr_bodies: dict[int, str | None]) -> str | None:
-    if number not in pr_bodies:
+def _with_override(commit: Commit, shas: set[str], gh: Gh, pulls_by_number: dict[int, Any]) -> list[Commit]:
+    """The commit as release-please sees it: replaced by the override of the pull request that merged it, if any."""
+    if commit.pr is None:
+        return [commit]
+    if commit.pr not in pulls_by_number:
         try:
-            pull = gh.api("GET", f"repos/{gh.repository}/pulls/{number}")
+            pulls_by_number[commit.pr] = gh.api("GET", f"repos/{gh.repository}/pulls/{commit.pr}")
         except ReleaseError as error:
             if error.status != 404:
                 raise
-            pull = None
-        pr_bodies[number] = pull.get("body") if isinstance(pull, dict) else None
-    return pr_bodies[number]
-
-
-def _with_override(commit: Commit, gh: Gh, pr_bodies: dict[int, str | None]) -> list[Commit]:
-    """The commit as release-please sees it: replaced by its pull request's BEGIN_COMMIT_OVERRIDE block, if any."""
-    if commit.pr is None:
-        return [commit]
-    override = commit_override(_pull_request_body(gh, commit.pr, pr_bodies))
+            pulls_by_number[commit.pr] = None
+    pull = pulls_by_number[commit.pr]
+    override = None if pull is None else pull_request_override(pull, commit.pr, shas)
     return apply_override(commit, override) if override else [commit]
 
 
@@ -236,16 +250,17 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     span = f"{last}..{head}" if last else head
     commits: list[Commit] = []
     trailers: dict[str, set[str]] = {}
-    pr_bodies: dict[int, str | None] = {}
+    pulls_by_number: dict[int, Any] = {}
     for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
         if len(parents) >= 2:
             if _is_back_merge(repo, parents, last):
                 continue
-            commit = _merge_entry(repo, sha, subject, body, gh, pr_bodies)
+            commit = _merge_entry(repo, sha, subject, body, gh, pulls_by_number)
         else:
             commit = parse_commit(sha, subject, body)
         trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))
-        commits.extend(entry for entry in _with_override(commit, gh, pr_bodies) if not is_generated(entry.subject))
+        entries = _with_override(commit, merged_shas(sha, body), gh, pulls_by_number)
+        commits.extend(entry for entry in entries if not is_generated(entry.subject))
     if last is None:
         return commits
     numbers, shas = _released_identity(repo, last)
