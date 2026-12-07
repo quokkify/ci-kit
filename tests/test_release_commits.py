@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
-from ci_kit.release.commits import Commit, is_generated, parse_commit, to_render_json
+from ci_kit.release.commits import Commit, is_generated, last_tag, parse_commit, previous_tag, release_range, to_render_json
+from release_test_support import FakeGh, GitRepo
 
 S = "a" * 40
 
@@ -72,6 +77,97 @@ class RenderJsonTest(unittest.TestCase):
         self.assertEqual(to_render_json([parse_commit(S, "feat(api)!: drop v1 (#12)", "BREAKING CHANGE: gone")]),
             [{"sha": S, "subject": "feat(api)!: drop v1 (#12)", "type": "feat", "scope": "api",
               "breaking": True, "breaking_notes": ["gone"], "pr": 12}])
+
+
+class ReleaseRangeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = GitRepo(Path(tmp.name))
+
+    def test_last_tag_follows_the_first_parent_and_the_strict_pattern(self):
+        self.repo.commit("feat: a"); self.repo.tag("v0.1.0")
+        self.repo.commit("fix: b"); self.repo.tag("v0.2.0")
+        self.repo.switch("side", start="main"); self.repo.commit("fix: side"); self.repo.tag("v1.1.1")
+        self.repo.switch("main"); self.repo.merge("side", "Merge side")
+        self.repo.tag("assets-v0.3.0"); self.repo.tag("v0.3.0-rc.1"); self.repo.set_origin_main()
+        self.assertEqual(last_tag(self.repo.root), "v0.2.0")
+
+    def test_last_tag_none_without_tags(self):
+        self.repo.commit("feat: a"); self.repo.set_origin_main()
+        self.assertIsNone(last_tag(self.repo.root))
+
+    def test_two_strict_tags_on_one_commit_pick_the_highest(self):
+        self.repo.commit("feat: a"); self.repo.tag("v0.2.0"); self.repo.tag("v0.10.0"); self.repo.set_origin_main()
+        self.assertEqual(last_tag(self.repo.root), "v0.10.0")
+
+    def test_previous_tag_of_a_release_merge_walks_the_first_parent(self):
+        self.repo.commit("feat: a (#1)"); self.repo.tag("v1.4.0")
+        self.repo.switch("release/1.5.0", start="main"); self.repo.commit("feat: b (#2)"); self.repo.commit("chore(release): 1.5.0")
+        self.repo.switch("main"); self.repo.merge("release/1.5.0", "Release 1.5.0 (#3)"); self.repo.tag("v1.5.0")
+        self.assertEqual(previous_tag(self.repo.root, "v1.5.0"), "v1.4.0")
+        self.assertIsNone(previous_tag(self.repo.root, "v1.4.0"))
+
+    def test_range_drops_generated_commits_and_is_newest_first(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        self.repo.commit("fix: a (#2)"); self.repo.commit("chore(release): 0.2.0"); self.repo.commit("feat: b (#3)")
+        self.repo.set_origin_main()
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh())],
+                         ["feat: b (#3)", "fix: a (#2)"])
+
+    def test_back_merge_is_dropped(self):
+        self.repo.commit("feat: init"); self.repo.tag("v1.0.0")
+        self.repo.switch("dev", start="main"); self.repo.commit("feat: d (#5)")
+        self.repo.switch("main"); self.repo.commit("fix: hotfix (#6)"); self.repo.tag("v1.0.1"); self.repo.set_origin_main()
+        self.repo.switch("dev"); self.repo.merge("main", "Back-merge release 1.0.1 (#7)"); self.repo.commit("feat: e (#8)")
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh())],
+                         ["feat: e (#8)", "feat: d (#5)"])
+
+    def test_merge_committed_pr_is_one_entry_under_its_title(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
+        self.repo.switch("feature", start="main"); self.repo.commit("wip one"); self.repo.commit("wip two")
+        self.repo.switch("main"); merge = self.repo.merge("feature", "Merge pull request #21 from acme/feature")
+        gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"):
+            [{"number": 20, "title": "docs: other", "merge_commit_sha": "f" * 40},
+             {"number": 21, "title": "feat(ui): add dark mode", "merge_commit_sha": merge}]})
+        commits = release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.type, c.pr, c.body) for c in commits],
+                         [("feat(ui): add dark mode (#21)", "feat", 21, "")])
+
+    def test_merge_without_a_pull_request_falls_back_to_its_subject(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
+        self.repo.switch("x", start="main"); self.repo.commit("wip")
+        self.repo.switch("main"); merge = self.repo.merge("x", "Merge branch 'x'")
+        gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"): []})
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            commits = release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.type) for c in commits], [("Merge branch 'x'", None)])
+        self.assertIn("::warning::", err.getvalue())
+
+    def build_cherry_pick_history(self, fix_subject: str) -> None:
+        self.repo.commit("feat: init"); self.repo.tag("v1.4.0")
+        self.repo.switch("dev", start="main"); self.repo.commit("feat: a (#10)")
+        self.repo.switch("release/1.5.0", start="dev")
+        self.repo.switch("dev"); fix = self.repo.commit(fix_subject)
+        self.repo.switch("release/1.5.0"); self.repo.cherry_pick(fix); self.repo.commit("chore(release): 1.5.0")
+        self.repo.switch("main"); self.repo.merge("release/1.5.0", "Release 1.5.0 (#44)")
+        self.repo.tag("v1.5.0"); self.repo.set_origin_main()
+        self.repo.switch("dev"); self.repo.merge("main", "Back-merge release 1.5.0 (#45)"); self.repo.commit("feat: b (#43)")
+
+    def test_cherry_pick_is_not_released_twice(self):
+        self.build_cherry_pick_history("fix: x (#42)")
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())],
+                         ["feat: b (#43)"])
+
+    def test_cherry_pick_without_pr_number_is_caught_by_its_trailer(self):
+        self.build_cherry_pick_history("fix: x")
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())],
+                         ["feat: b (#43)"])
+
+    def test_first_release_range_is_the_whole_history(self):
+        self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.set_origin_main()
+        self.assertEqual([c.subject for c in release_range(self.repo.root, None, "HEAD", FakeGh())],
+                         ["fix: b (#2)", "feat: a (#1)"])
 
 
 if __name__ == "__main__":

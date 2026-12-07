@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ci_kit.release.errors import ReleaseError
+
+if TYPE_CHECKING:
+    from ci_kit.release.gh import Gh
 
 TAG_PATTERN = r"^v\d+\.\d+\.\d+$"
 GENERATED_SUBJECT_PREFIX = "chore(release):"
@@ -17,6 +25,8 @@ _SUBJECT = re.compile(
 _PR_SUFFIX = re.compile(r"\(#(\d+)\)$")
 _BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s*(.*)$")
 _FOOTER_LINE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s| #)")
+_CHERRY_PICK_TRAILER = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,40})\)")
+_TAG_RE = re.compile(TAG_PATTERN)
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
 _RELEASE_PLEASE_COMMIT = re.compile(
     r"^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$"
@@ -89,4 +99,109 @@ def to_render_json(commits: Sequence[Commit]) -> list[dict[str, Any]]:
             "pr": commit.pr,
         }
         for commit in commits
+    ]
+
+
+def _run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True, check=False)
+
+
+def _git(repo: Path, *args: str) -> str:
+    result = _run_git(repo, *args)
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines()
+        raise ReleaseError(f"git {' '.join(args)} failed: {lines[-1] if lines else 'no output'}")
+    return result.stdout
+
+
+def _version_key(tag: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in tag[1:].split("."))
+
+
+def last_tag(repo: Path, ref: str = MAIN_REF) -> str | None:
+    log = _git(repo, "log", "--first-parent", "--decorate-refs=refs/tags/", "--format=%H%x00%D", ref)
+    for line in log.splitlines():
+        _, _, decoration = line.partition("\x00")
+        tags = [item[len("tag: "):] for item in decoration.split(", ") if item.startswith("tag: ")]
+        strict = [tag for tag in tags if _TAG_RE.match(tag)]
+        if strict:
+            return max(strict, key=_version_key)
+    return None
+
+
+def previous_tag(repo: Path, tag: str) -> str | None:
+    parents = _git(repo, "rev-list", "--parents", "-n", "1", tag).split()[1:]
+    if not parents:
+        return None
+    return last_tag(repo, f"{tag}^1")
+
+
+def _log_records(repo: Path, *args: str) -> list[tuple[str, list[str], str, str]]:
+    out = _git(repo, "log", *args, "--format=%H%x00%P%x00%s%x00%b%x1e")
+    records = []
+    for chunk in out.split("\x1e"):
+        chunk = chunk.lstrip("\n")
+        if not chunk:
+            continue
+        sha, parents, subject, body = chunk.split("\x00", 3)
+        records.append((sha, parents.split(), subject, body.strip()))
+    return records
+
+
+def _is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
+    result = _run_git(repo, "merge-base", "--is-ancestor", ancestor, descendant)
+    if result.returncode not in (0, 1):
+        lines = result.stderr.strip().splitlines()
+        raise ReleaseError(f"git merge-base --is-ancestor failed: {lines[-1] if lines else 'no output'}")
+    return result.returncode == 0
+
+
+def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh) -> Commit:
+    pulls = gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")
+    for pull in pulls:
+        if pull.get("merge_commit_sha") == sha:
+            return parse_commit(sha, f"{pull['title']} (#{pull['number']})", "")
+    sys.stderr.write(f"::warning::merge commit {sha[:12]} has no pull request; using its own subject\n")
+    return parse_commit(sha, subject, body)
+
+
+def _released_identity(repo: Path, last: str) -> tuple[set[int], set[str]]:
+    before = previous_tag(repo, last)
+    span = f"{before}..{last}" if before else last
+    numbers: set[int] = set()
+    shas: set[str] = set()
+    for sha, _, subject, body in _log_records(repo, span):
+        shas.add(sha)
+        pr = _PR_SUFFIX.search(subject)
+        if pr:
+            numbers.add(int(pr.group(1)))
+        shas.update(_CHERRY_PICK_TRAILER.findall(body))
+    return numbers, shas
+
+
+def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commit]:
+    span = f"{last}..{head}" if last else head
+    commits: list[Commit] = []
+    trailers: dict[str, set[str]] = {}
+    for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
+        if len(parents) >= 2:
+            if _is_ancestor(repo, parents[1], MAIN_REF):
+                continue
+            commit = _merge_entry(repo, sha, subject, body, gh)
+        else:
+            commit = parse_commit(sha, subject, body)
+        if is_generated(commit.subject):
+            continue
+        trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))
+        commits.append(commit)
+    if last is None:
+        return commits
+    numbers, shas = _released_identity(repo, last)
+    return [
+        commit for commit in commits
+        if not (
+            (commit.pr is not None and commit.pr in numbers)
+            or commit.sha in shas
+            or trailers[commit.sha] & shas
+        )
     ]
