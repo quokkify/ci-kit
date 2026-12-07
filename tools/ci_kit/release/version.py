@@ -15,8 +15,8 @@ Bump = Literal["auto", "patch", "minor", "major"]
 BUMPS = ("auto", "patch", "minor", "major")
 FIRST_VERSION = "0.1.0"
 FEATURE_TYPES = ("feat", "feature")
-_SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
-_TAG = re.compile(r"^v?(\d+\.\d+\.\d+)$")
+_SEMVER = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+_TAG = re.compile(r"v?([0-9]+\.[0-9]+\.[0-9]+)")
 
 
 def _parts(version: str) -> tuple[int, int, int]:
@@ -25,7 +25,7 @@ def _parts(version: str) -> tuple[int, int, int]:
 
 
 def _checked_override(value: str, label: str, last: tuple[int, int, int] | None) -> str:
-    if not _SEMVER.match(value):
+    if not _SEMVER.fullmatch(value):
         raise ReleaseError(f"{label} must be X.Y.Z")
     if last is not None and _parts(value) <= last:
         raise ReleaseError(f"{label} must be greater than the last release {'.'.join(map(str, last))}")
@@ -61,7 +61,7 @@ def next_version(
         raise ReleaseError(f"bump must be one of {', '.join(BUMPS)}")
     last_parts: tuple[int, int, int] | None = None
     if last is not None:
-        match = _TAG.match(last)
+        match = _TAG.fullmatch(last)
         if not match:
             raise ReleaseError(f"{last} is not a release tag (expected vX.Y.Z)")
         last_parts = _parts(match.group(1))
@@ -87,7 +87,7 @@ def next_version(
 
     release_as = next((commit.release_as for commit in commits if commit.release_as), None)
     if release_as is not None:
-        if not _SEMVER.match(release_as):
+        if not _SEMVER.fullmatch(release_as):
             raise ReleaseError(f"Release-As: {release_as} is not X.Y.Z")
         return _checked_override(release_as, f"Release-As: {release_as}", last_parts)
     if last_parts is None:

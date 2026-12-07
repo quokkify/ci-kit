@@ -85,6 +85,12 @@ class ReleaseVersionTest(unittest.TestCase):
             ("v1.2", [c("fix: a")], {}, "is not a release tag"),
             ("v1.2.3", [c("fix: a", "Release-As: 3.0")], {}, "Release-As: 3.0 is not X.Y.Z"),
             ("v1.2.3", [c("fix: a", "Release-As: 1.0.0")], {}, "must be greater than the last release 1.2.3"),
+            # regression guards: strict ASCII full matches, no leading zeros
+            ("v1.2.3", [], {"version": "2.0.0\n"}, "must be X.Y.Z"),
+            ("v1.2.3", [], {"version": "\u0662.0.0"}, "must be X.Y.Z"),
+            ("v1.2.3", [], {"version": "02.0.0"}, "must be X.Y.Z"),
+            ("v1.2.3\n", [c("fix: a")], {}, "is not a release tag"),
+            ("v1.2.3", [c("fix: a", "Release-As: 03.0.0")], {}, "Release-As: 03.0.0 is not X.Y.Z"),
         ):
             with self.subTest(kwargs=kwargs, last=last), self.assertRaisesRegex(ReleaseError, re.escape(fragment)) as caught:
                 next_version(last, commits, cfg(), **kwargs)
