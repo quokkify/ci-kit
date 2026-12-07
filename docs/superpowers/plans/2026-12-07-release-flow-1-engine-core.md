@@ -786,7 +786,7 @@ def test_breaking_comes_from_the_commit(self):
 
 def test_one_entry_per_pull_request(self):
     _, rendered = render([commit("b" * 40, "fix: x (#12)", "fix", None, 12), commit("c" * 40, "fix: x (#12)", "fix", None, 12)])
-    self.assertEqual(rendered.count("[#12]("), 1)
+    self.assertEqual(rendered.count("/pull/12)"), 1)
 
 def test_unattributed_commit_text_is_neutralized(self):
     heading, rendered = render([commit("b" * 40, "fix: x <!-- y", "fix", None, None),
