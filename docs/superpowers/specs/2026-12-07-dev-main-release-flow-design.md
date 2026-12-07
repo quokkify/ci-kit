@@ -1,6 +1,6 @@
 # Release flow `dev → release/X.Y.Z → main` for the quokkify org
 
-Date: 2026-12-07. Status: draft, waiting for owner approval. Evidence was read from
+Date: 2026-12-07. Status: approved by the owner. Evidence was read from
 `origin/main` of each repository (ci-kit at `5dfe365`, v4.4.0).
 
 ## 1. Intent and why
@@ -540,7 +540,8 @@ dependency update stays one `deps(...)` commit with its `(#N)`: `automergeStrate
 Template edits: `validate.yml.jinja`, `codeql.yml.jinja`, `gitleaks.yml.jinja`,
 `labels.yml.jinja` render `branches: [dev, main]` unconditionally (a filter naming a branch
 that does not exist is inert, so this ships before any repository has `dev`).
-`docs/ci-kit.md.jinja`: `git switch main` → `dev`. Tooling edits: `verify_ci_gate.py` (5.2;
+`docs/ci-kit.md.jinja`: `git switch main` → the repository's default branch (the template
+is also rendered for repositories that stay on `main` only). Tooling edits: `verify_ci_gate.py` (5.2;
 `workflows_ready(release=True)` takes the branch as a parameter), `update_copier_fleet.py`
 (wording "CI on `main`" → "CI on the default branch"; feature key `release_please` keeps its
 path, label becomes "release"; PR body text), `fleet_health.py` (new signals: default
