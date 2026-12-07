@@ -23,6 +23,14 @@ class ParseCommitTest(unittest.TestCase):
         self.assertTrue(parse_commit(S, "fix: x", "BREAKING-CHANGE: y").breaking)
         self.assertEqual(parse_commit(S, "fix: x", "release-as: 1.2.3").release_as, "1.2.3")
 
+    def test_a_breaking_note_ends_at_the_next_footer_line(self):
+        c = parse_commit(S, "fix: x", "BREAKING CHANGE: a\nBREAKING CHANGE: b\nRelease-As: 2.0.0")
+        self.assertEqual((c.breaking_notes, c.release_as), (("a", "b"), "2.0.0"))
+
+    def test_crlf_body_joins_the_continuation_and_stops_at_the_blank_line(self):
+        c = parse_commit(S, "fix: x", "BREAKING CHANGE: a\r\nmore\r\n\r\nrelease-as: 1.0.0")
+        self.assertEqual((c.breaking_notes, c.release_as), (("a more",), "1.0.0"))
+
     def test_types_and_scopes(self):
         for subject, expected in (("deps(github-actions): update x (#7)", ("deps", "github-actions", 7)),
                                   ("chore(deps): y", ("chore", "deps", None)), ("Feat: a", ("Feat", None, None))):

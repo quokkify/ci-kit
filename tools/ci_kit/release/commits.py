@@ -16,6 +16,7 @@ _SUBJECT = re.compile(
 )
 _PR_SUFFIX = re.compile(r"\(#(\d+)\)$")
 _BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s*(.*)$")
+_FOOTER_LINE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s| #)")
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
 _RELEASE_PLEASE_COMMIT = re.compile(
     r"^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$"
@@ -44,7 +45,7 @@ def _breaking_notes(body: str) -> tuple[str, ...]:
             continue
         parts = [match.group(1).strip()]
         for following in lines[index + 1:]:
-            if not following.strip():
+            if not following.strip() or _FOOTER_LINE.match(following):
                 break
             parts.append(following.strip())
         notes.append(" ".join(part for part in parts if part))
