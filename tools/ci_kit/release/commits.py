@@ -206,7 +206,7 @@ def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool
     return not fresh.strip()
 
 
-def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh, pulls_by_number: dict[int, Any]) -> Commit:
+def _merge_entry(sha: str, subject: str, body: str, gh: Gh, pulls_by_number: dict[int, Any]) -> Commit:
     pulls = gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")
     for pull in pulls:
         if pull.get("merge_commit_sha") == sha:
@@ -232,6 +232,17 @@ def _with_override(commit: Commit, shas: set[str], gh: Gh, pulls_by_number: dict
     return apply_override(commit, override) if override else [commit]
 
 
+def resolve_commit(sha: str, parents: Sequence[str], subject: str, body: str, gh: Gh,
+                   pulls_by_number: dict[int, Any]) -> list[Commit]:
+    """A first-parent commit as release-please sees it: a merge under its pull request's title, then the override of
+    the pull request that merged it applied. `pulls_by_number` caches pull requests across the commits of one range."""
+    if len(parents) >= 2:
+        commit = _merge_entry(sha, subject, body, gh, pulls_by_number)
+    else:
+        commit = parse_commit(sha, subject, body)
+    return _with_override(commit, merged_shas(sha, body), gh, pulls_by_number)
+
+
 def _released_identity(repo: Path, last: str) -> tuple[set[int], set[str]]:
     before = previous_tag(repo, last)
     span = f"{before}..{last}" if before else last
@@ -252,14 +263,10 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     trailers: dict[str, set[str]] = {}
     pulls_by_number: dict[int, Any] = {}
     for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
-        if len(parents) >= 2:
-            if _is_back_merge(repo, parents, last):
-                continue
-            commit = _merge_entry(repo, sha, subject, body, gh, pulls_by_number)
-        else:
-            commit = parse_commit(sha, subject, body)
+        if len(parents) >= 2 and _is_back_merge(repo, parents, last):
+            continue
         trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))
-        entries = _with_override(commit, merged_shas(sha, body), gh, pulls_by_number)
+        entries = resolve_commit(sha, parents, subject, body, gh, pulls_by_number)
         commits.extend(entry for entry in entries if not is_generated(entry.subject))
     if last is None:
         return commits

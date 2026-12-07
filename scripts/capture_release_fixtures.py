@@ -14,9 +14,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from ci_kit.release.commits import (  # noqa: E402
-    TAG_PATTERN, apply_override, merged_shas, parse_commit, pull_request_override,
-)
+from ci_kit.release.commits import TAG_PATTERN, resolve_commit  # noqa: E402
 from ci_kit.release.errors import ReleaseError  # noqa: E402
 from ci_kit.release.gh import Gh  # noqa: E402
 
@@ -97,34 +95,11 @@ def _records(clone: Path, span: str) -> list[tuple[str, list[str], str, str]]:
     return records
 
 
-def _pull(gh: Gh, number: int, pulls: dict[int, Any]) -> Any:
-    if number not in pulls:
-        try:
-            pulls[number] = gh.api("GET", f"repos/{gh.repository}/pulls/{number}")
-        except ReleaseError as error:
-            if error.status != 404:
-                raise
-            pulls[number] = None
-    return pulls[number]
-
-
 def _commit_entries(gh: Gh, sha: str, parents: list[str], subject: str, body: str,
                     pulls: dict[int, Any]) -> list[dict]:
-    """The commit as Release Please saw it: merges under their PR title, the merging PR's override applied."""
-    shas = merged_shas(sha, body)
-    if len(parents) >= 2:
-        for pull in gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls") or ():
-            if pull.get("merge_commit_sha") == sha:
-                pulls[pull["number"]] = pull
-                subject, body = f"{pull['title']} (#{pull['number']})", ""
-                break
-        else:
-            sys.stderr.write(f"merge commit {sha[:12]} has no pull request; keeping its own subject\n")
-    commit = parse_commit(sha, subject, sanitize_body(body).strip())
-    pull = _pull(gh, commit.pr, pulls) if commit.pr is not None else None
-    override = pull_request_override(pull, commit.pr, shas) if pull is not None else None
-    commits = apply_override(commit, sanitize_body(override)) if override else [commit]
-    return [{"sha": c.sha, "subject": c.subject, "body": c.body} for c in commits]
+    """The commit as the engine resolves it, release commits included; bodies sanitized for publication."""
+    return [{"sha": commit.sha, "subject": commit.subject, "body": sanitize_body(commit.body).strip()}
+            for commit in resolve_commit(sha, parents, subject, body, gh, pulls)]
 
 
 def capture_history(repository: str, clone: Path, pattern: str, captured: str) -> dict:
