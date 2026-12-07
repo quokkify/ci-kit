@@ -25,7 +25,7 @@ CONFIG_PATHS = (".github/release-please/config.json", "release-please-config.jso
 DEFAULT_SECTION_TYPES = ["feat", "fix", "perf", "revert"]
 DROPPED_TRAILERS = re.compile(r"^\s*(?:co-authored-by|signed-off-by):", re.IGNORECASE)
 EMAIL = re.compile(r"\S+@\S+\.\S+")
-VERSION = re.compile(r"(\d+\.\d+\.\d+)$")
+VERSION = re.compile(r"(\d+\.\d+\.\d+)$", re.ASCII)
 HEADING_DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})\)$")
 RICH_HEADING_TITLES = {
     "release note": "Release note", "highlight": "Highlight", "usage example": "Usage example", "migration": "Migration",
@@ -93,7 +93,7 @@ def release_config_at(clone: Path, ref: str) -> dict:
 
 def release_tags(clone: Path, branch: str, pattern: str) -> list[tuple[str, str]]:
     """(tag, version) for every matching tag on the first-parent history of origin/<branch>, oldest first."""
-    matcher = re.compile(pattern)
+    matcher = re.compile(pattern, re.ASCII)
     log = _git(clone, "log", "--first-parent", "--reverse", "--decorate-refs=refs/tags/",
                "--format=%H%x00%D", f"origin/{branch}")
     tags: list[tuple[str, str]] = []

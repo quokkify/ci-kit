@@ -47,6 +47,24 @@ class ReleaseFilesTest(unittest.TestCase):
                 self.assertEqual(update_version_files(root, cfg(("version.txt", "plain")), "0.4.0"), [Path("version.txt")])
                 self.assertEqual((root / "version.txt").read_text(), "0.4.0\n")
 
+    def test_regression_guard_plain_refuses_a_file_that_is_not_one_version_line(self):
+        for content in ("# Title\n\nlong text\n", "1.3.0\nextra\n", "", "v1.3.0\n", "1.3.0 1.4.0\n"):
+            root = self.write({"version.txt": content})
+            for function in (update_version_files, check_version_files):
+                with self.subTest(content=content, function=function.__name__), \
+                        self.assertRaisesRegex(ReleaseError, r"^version\.txt: .*single X\.Y\.Z line"):
+                    function(root, cfg(("version.txt", "plain")), "1.4.0")
+            self.assertEqual((root / "version.txt").read_text(), content)
+
+    def test_regression_guard_plain_check_reports_exactly_what_the_update_would_change(self):
+        for content in ("1.4.0\n", "1.4.0", "1.4.0\r\n", "1.3.0\n", "1.3.0"):
+            with self.subTest(content=content):
+                root = self.write({"version.txt": content})
+                problems = check_version_files(root, cfg(("version.txt", "plain")), "1.4.0")
+                changed = update_version_files(root, cfg(("version.txt", "plain")), "1.4.0")
+                self.assertEqual(bool(problems), bool(changed))
+                self.assertEqual(check_version_files(root, cfg(("version.txt", "plain")), "1.4.0"), [])
+
     def test_inline_marker_replaces_the_first_semver(self):
         root = self.write({"a.md": "a 1.2.3 b 2.3.4 # x-release-please-version\n", "b.md": "v1.2.3-rc.1+b7 x-release-please-version"})
         update_version_files(root, cfg(("a.md", "annotated"), ("b.md", "annotated")), "1.4.0")
@@ -79,6 +97,8 @@ class ReleaseFilesTest(unittest.TestCase):
             ("common-utils/**/README.md", [Path("common-utils/core/README.md"), Path("common-utils/jackson/json/README.md")]),
             ("**/README.md", [Path("README.md"), Path("common-utils/core/README.md"), Path("common-utils/jackson/json/README.md"), Path("docs/README.md")]),
             ("docs/*.md", [Path("docs/README.md")]),
+            ("docs/**", [Path("docs/README.md"), Path("docs/a/b.md")]),
+            ("**", [Path(p) for p in sorted(files)]),
         ):
             with self.subTest(pattern=pattern):
                 root = self.write(files)

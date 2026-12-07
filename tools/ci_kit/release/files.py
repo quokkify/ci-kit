@@ -17,6 +17,8 @@ _START = re.compile(rf"x-release-please-start-{_SCOPES}")
 _END = re.compile(r"x-release-please-end")
 _SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9_.]+)?(\+[A-Za-z0-9_.-]+)?")
 _LINES = re.compile(r"[^\n]*\n|[^\n]+")
+# A plain file holds one X.Y.Z line; release-please's DefaultUpdater writes it as `f"{version}\n"`.
+_PLAIN = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)(?:\r?\n)?")
 
 
 def update_version_files(repo: Path, config: ReleaseConfig, version: str) -> list[Path]:
@@ -63,9 +65,11 @@ def check_version_files(repo: Path, config: ReleaseConfig, version: str) -> list
         for relative in _matches(repo, entry, tracked, read):
             text = _decode(relative, read(relative))
             if entry.kind == "plain":
-                first = text.split("\n", 1)[0].rstrip("\r")
-                if first != version:
-                    problems.append((relative, 0, f"{relative}: expected {version}, found {first}"))
+                found = _plain_version(relative, text)
+                if found != version:
+                    problems.append((relative, 0, f"{relative}: expected {version}, found {found}"))
+                elif text != _plain_content(version):
+                    problems.append((relative, 0, f"{relative}: expected {version} ending in a single LF"))
                 continue
             for number, found in _annotated(relative, text, version)[1]:
                 if found != version:
@@ -97,9 +101,21 @@ def _decode(relative: str, data: bytes) -> str:
         raise ReleaseError(f"{relative}: not valid UTF-8: {error}") from error
 
 
+def _plain_version(relative: str, text: str) -> str:
+    match = _PLAIN.fullmatch(text)
+    if match is None:
+        raise ReleaseError(f"{relative}: a plain version file must hold a single X.Y.Z line")
+    return match.group(1)
+
+
+def _plain_content(version: str) -> str:
+    return f"{version}\n"
+
+
 def _rewritten(entry: VersionFile, relative: str, data: bytes, version: str) -> bytes:
     if entry.kind == "plain":
-        return f"{version}\n".encode()
+        _plain_version(relative, _decode(relative, data))
+        return _plain_content(version).encode()
     return _annotated(relative, _decode(relative, data), version)[0].encode()
 
 
@@ -156,13 +172,18 @@ def _tracked(repo: Path) -> list[str]:
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
-    """`**/` matches zero or more directories; `*` and `?` never cross `/`; everything else is literal."""
+    """`**/` matches zero or more directories and a final `**` segment every file below; `*` and `?` never cross `/`;
+    everything else is literal. A `**` inside a segment is two `*`, as in minimatch."""
     parts: list[str] = []
     index = 0
     while index < len(pattern):
-        if pattern.startswith("**/", index):
+        at_segment_start = index == 0 or pattern[index - 1] == "/"
+        if at_segment_start and pattern.startswith("**/", index):
             parts.append("(?:[^/]+/)*")
             index += 3
+        elif at_segment_start and pattern[index:] == "**":
+            parts.append("(?:[^/]+/)*[^/]+")
+            index += 2
         elif pattern[index] == "*":
             parts.append("[^/]*")
             index += 1

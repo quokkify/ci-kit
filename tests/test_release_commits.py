@@ -123,6 +123,11 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.commit("feat: a"); self.repo.set_origin_main()
         self.assertIsNone(last_tag(self.repo.root))
 
+    def test_regression_guard_a_tag_with_non_ascii_digits_is_not_a_release_tag(self):
+        self.repo.commit("feat: a"); self.repo.tag("v1.0.0")
+        self.repo.commit("fix: b"); self.repo.tag("v1.\u0661.0"); self.repo.set_origin_main()
+        self.assertEqual(last_tag(self.repo.root), "v1.0.0")
+
     def test_two_strict_tags_on_one_commit_pick_the_highest(self):
         self.repo.commit("feat: a"); self.repo.tag("v0.2.0"); self.repo.tag("v0.10.0"); self.repo.set_origin_main()
         self.assertEqual(last_tag(self.repo.root), "v0.10.0")

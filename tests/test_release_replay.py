@@ -28,11 +28,12 @@ spec.loader.exec_module(capture)
 
 HISTORY = ROOT / "tests/fixtures/release-history"
 NOTES_REPLAY = ROOT / "tests/fixtures/release-notes-replay"
+VERSION_FILES = ROOT / "tests/fixtures/release-version-files"
 REPOSITORIES = {"ci-kit", "q4j", "archgate", "marketdesk", "path-of-exile-starter", "allure-report-action",
                 "gh-pages-subdir-action", "compose-health-check-action", "skills", "renovate-presets",
                 "java-test-automation-template", "car-service-platform"}
 CATEGORIES = {"manual-version", "missing-tag", "deliberate-deviation", "unported-feature"}
-FEATURES = {"multi-message-body", "begin-commit-override", "bump-patch-for-minor-pre-major"}
+FEATURES = {"multi-message-body", "bump-patch-for-minor-pre-major"}
 EMAIL = re.compile(r"\S+@\S+\.\S+")
 
 
@@ -90,8 +91,10 @@ class ReleaseReplayTest(unittest.TestCase):
                     self.assertLess(index, len(transitions) - 10)
 
     def test_fixtures_carry_no_email_addresses(self):
-        paths = [*HISTORY.glob("*.json"), *(path for path in NOTES_REPLAY.rglob("*") if path.is_file())]
+        paths = [*HISTORY.glob("*.json"), *(path for path in NOTES_REPLAY.rglob("*") if path.is_file()),
+                 *(path for path in VERSION_FILES.rglob("*") if path.is_file())]
         self.assertTrue(any(path.name == "expected-section.md" for path in paths))
+        self.assertTrue(any(path.name.endswith(".golden") for path in paths))
         for path in paths:
             with self.subTest(str(path.relative_to(ROOT))):
                 self.assertIsNone(EMAIL.search(path.read_text(encoding="utf-8")))
@@ -134,6 +137,11 @@ class ReleaseReplayTest(unittest.TestCase):
         repo.commit("d", files={".github/release-please/config.json": "{}"})
         self.assertEqual(capture.release_config_at(repo.root, "HEAD"),
                          {"bump_minor_pre_major": False, "release_types": ["feat", "fix", "perf", "revert"]})
+
+    def test_regression_guard_the_capture_ignores_a_tag_with_non_ascii_digits(self):
+        repo = GitRepo(Path(self.tmp))
+        repo.commit("feat: a"); repo.tag("v1.0.0"); repo.commit("fix: b"); repo.tag("v1.\u0661.0"); repo.set_origin_main()
+        self.assertEqual(capture.release_tags(repo.root, "main", capture.TAG_PATTERN), [("v1.0.0", "1.0.0")])
 
     def test_regression_guard_the_capture_reads_a_record_separator_in_a_body_as_text(self):
         repo = GitRepo(Path(self.tmp))

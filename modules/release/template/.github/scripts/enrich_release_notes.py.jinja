@@ -1569,11 +1569,11 @@ def sync_component_releases(
 def _render_release_command(args: argparse.Namespace) -> None:
     if not REPOSITORY_PATTERN.fullmatch(args.repository):
         raise EnrichmentError("repository must be OWNER/NAME")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version, re.ASCII):
         raise EnrichmentError("version must be X.Y.Z")
-    if args.previous_tag is not None and not re.fullmatch(r"v\d+\.\d+\.\d+", args.previous_tag):
+    if args.previous_tag is not None and not re.fullmatch(r"v\d+\.\d+\.\d+", args.previous_tag, re.ASCII):
         raise EnrichmentError("previous tag must be vX.Y.Z")
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date, re.ASCII):
         raise EnrichmentError("date must be YYYY-MM-DD")
     try:
         datetime.date.fromisoformat(args.date)

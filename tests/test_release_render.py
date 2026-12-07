@@ -267,7 +267,8 @@ class RenderReleaseCliTests(unittest.TestCase):
         self.assertTrue(self.notes_out.read_text(encoding="utf-8").startswith("## 1.5.0 (2026-12-07)\n\n"))
 
     def test_cli_rejects_bad_input(self):
-        for extra in (("--version", "1.5"), ("--previous-tag", "1.4.0"), ("--date", "2026-13-01"), ("--source-sha", "abc")):
+        for extra in (("--version", "1.5"), ("--previous-tag", "1.4.0"), ("--date", "2026-13-01"), ("--source-sha", "abc"),
+                      ("--version", "1.\u0665.0"), ("--previous-tag", "v1.\u0664.0"), ("--date", "\u0662\u0660\u0662\u0666-12-07")):
             with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "^enrich_release_notes: "):
                 self.run_cli_main_wrapper("--source-sha", SHA, *extra)
         for payload in ({}, [{key: value for key, value in self.commit_rows[0].items() if key != "pr"}]):
