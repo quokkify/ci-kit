@@ -148,12 +148,11 @@ def _log_records(repo: Path, *args: str) -> list[tuple[str, list[str], str, str]
     return records
 
 
-def _is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
-    result = _run_git(repo, "merge-base", "--is-ancestor", ancestor, descendant)
-    if result.returncode not in (0, 1):
-        lines = result.stderr.strip().splitlines()
-        raise ReleaseError(f"git merge-base --is-ancestor failed: {lines[-1] if lines else 'no output'}")
-    return result.returncode == 0
+def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool:
+    """A merge is a back-merge when its second parent adds no non-merge commit that is new."""
+    excluded = [parents[0], *([last] if last else [])]
+    fresh = _git(repo, "rev-list", "--no-merges", "--max-count=1", parents[1], "--not", *excluded)
+    return not fresh.strip()
 
 
 def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh) -> Commit:
@@ -185,7 +184,7 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     trailers: dict[str, set[str]] = {}
     for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
         if len(parents) >= 2:
-            if _is_ancestor(repo, parents[1], MAIN_REF):
+            if _is_back_merge(repo, parents, last):
                 continue
             commit = _merge_entry(repo, sha, subject, body, gh)
         else:

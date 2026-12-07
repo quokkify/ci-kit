@@ -134,6 +134,27 @@ class ReleaseRangeTest(unittest.TestCase):
         self.assertEqual([(c.subject, c.type, c.pr, c.body) for c in commits],
                          [("feat(ui): add dark mode (#21)", "feat", 21, "")])
 
+    def test_merge_committed_pr_already_on_origin_main_is_kept(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        self.repo.switch("feature", start="main"); self.repo.commit("wip one"); self.repo.commit("wip two")
+        self.repo.switch("main"); merge = self.repo.merge("feature", "Merge pull request #21 from acme/feature")
+        self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"):
+            [{"number": 21, "title": "feat(ui): add dark mode", "merge_commit_sha": merge}]})
+        commits = release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.type, c.pr, c.body) for c in commits],
+                         [("feat(ui): add dark mode (#21)", "feat", 21, "")])
+
+    def test_back_merge_whose_branch_carries_a_conflict_resolution_merge_is_dropped(self):
+        self.repo.commit("feat: init"); self.repo.tag("v1.0.0")
+        self.repo.switch("dev", start="main"); self.repo.commit("feat: d (#5)")
+        self.repo.switch("main"); self.repo.commit("fix: hotfix (#6)"); self.repo.tag("v1.0.1"); self.repo.set_origin_main()
+        self.repo.switch("back-merge/v1.0.1", start="main"); self.repo.merge("dev", "Merge dev into back-merge")
+        self.repo.switch("dev"); self.repo.merge("back-merge/v1.0.1", "Back-merge release 1.0.1 (#7)")
+        self.repo.commit("feat: e (#8)")
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh())],
+                         ["feat: e (#8)", "feat: d (#5)"])
+
     def test_merge_without_a_pull_request_falls_back_to_its_subject(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
         self.repo.switch("x", start="main"); self.repo.commit("wip")
