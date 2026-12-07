@@ -25,10 +25,15 @@ const quiet = {warn() {}, error() {}, info() {}, debug() {}, trace() {}};
 
 // Mirrors BaseStrategy.buildReleasePullRequest: no parsed commits or an empty changelog means no release.
 async function decide(testCase) {
+  // A case may give each message the body of its pull request; preprocessCommitMessage reads only the body.
+  const bodies = testCase.prBodies || [];
   const raw = testCase.messages.map((message, index) => ({
     sha: index.toString(16).padStart(40, '0'),
     message,
     files: [],
+    pullRequest: typeof bodies[index] === 'string'
+      ? {headBranchName: 'x', baseBranchName: 'main', number: index + 1, title: '', body: bodies[index], labels: [], files: []}
+      : undefined,
   }));
   const commits = parseConventionalCommits(raw, quiet);
   if (commits.length === 0) {

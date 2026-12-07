@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +28,15 @@ _FOOTER_LINE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s|
 _CHERRY_PICK_TRAILER = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,40})\)")
 _TAG_RE = re.compile(TAG_PATTERN)
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
+OVERRIDE_BEGIN = "BEGIN_COMMIT_OVERRIDE"
+OVERRIDE_END = "END_COMMIT_OVERRIDE"
+# The characters JavaScript's String.prototype.trim removes (release-please trims the override with it).
+_JS_WHITESPACE = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
+                 "\u2028\u2029\u202f\u205f\u3000\ufeff"
+# release-please 17.6.0 splitMessages: a blank line followed by one of these conventional headers starts a new message.
+_MESSAGE_BOUNDARY = re.compile(
+    r"\r?\n\r?\n(?=(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\(.*?\))?: )"
+)
 _RELEASE_PLEASE_COMMIT = re.compile(
     r"^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$"
 )
@@ -81,6 +90,29 @@ def parse_commit(sha: str, subject: str, body: str) -> Commit:
     notes = _breaking_notes(body)
     breaking = bool(match.group("bang")) or bool(notes)
     return Commit(sha, subject, body, match.group("type"), match.group("scope"), breaking, notes, pr, release_as)
+
+
+def commit_override(pr_body: str | None) -> str | None:
+    """The BEGIN_COMMIT_OVERRIDE block of a pull request body, as release-please preprocessCommitMessage reads it."""
+    if not pr_body:
+        return None
+    parts = pr_body.split(OVERRIDE_BEGIN)
+    if len(parts) < 2:
+        return None
+    text = parts[1].split(OVERRIDE_END)[0].strip(_JS_WHITESPACE)
+    return text or None
+
+
+def apply_override(commit: Commit, override: str) -> list[Commit]:
+    """Replace a commit's message by an override; a block may hold several conventional messages."""
+    commits = []
+    for message in _MESSAGE_BOUNDARY.split(override):
+        if not message:
+            continue
+        subject, _, body = message.replace("\r\n", "\n").partition("\n")
+        parsed = parse_commit(commit.sha, subject, body.strip("\n"))
+        commits.append(parsed if parsed.pr is not None else replace(parsed, pr=commit.pr))
+    return commits
 
 
 def is_generated(subject: str) -> bool:
@@ -155,13 +187,35 @@ def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool
     return not fresh.strip()
 
 
-def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh) -> Commit:
+def _merge_entry(repo: Path, sha: str, subject: str, body: str, gh: Gh,
+                 pr_bodies: dict[int, str | None]) -> Commit:
     pulls = gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")
     for pull in pulls:
         if pull.get("merge_commit_sha") == sha:
+            pr_bodies[pull["number"]] = pull.get("body")
             return parse_commit(sha, f"{pull['title']} (#{pull['number']})", "")
     sys.stderr.write(f"::warning::merge commit {sha[:12]} has no pull request; using its own subject\n")
     return parse_commit(sha, subject, body)
+
+
+def _pull_request_body(gh: Gh, number: int, pr_bodies: dict[int, str | None]) -> str | None:
+    if number not in pr_bodies:
+        try:
+            pull = gh.api("GET", f"repos/{gh.repository}/pulls/{number}")
+        except ReleaseError as error:
+            if error.status != 404:
+                raise
+            pull = None
+        pr_bodies[number] = pull.get("body") if isinstance(pull, dict) else None
+    return pr_bodies[number]
+
+
+def _with_override(commit: Commit, gh: Gh, pr_bodies: dict[int, str | None]) -> list[Commit]:
+    """The commit as release-please sees it: replaced by its pull request's BEGIN_COMMIT_OVERRIDE block, if any."""
+    if commit.pr is None:
+        return [commit]
+    override = commit_override(_pull_request_body(gh, commit.pr, pr_bodies))
+    return apply_override(commit, override) if override else [commit]
 
 
 def _released_identity(repo: Path, last: str) -> tuple[set[int], set[str]]:
@@ -182,17 +236,16 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     span = f"{last}..{head}" if last else head
     commits: list[Commit] = []
     trailers: dict[str, set[str]] = {}
+    pr_bodies: dict[int, str | None] = {}
     for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
         if len(parents) >= 2:
             if _is_back_merge(repo, parents, last):
                 continue
-            commit = _merge_entry(repo, sha, subject, body, gh)
+            commit = _merge_entry(repo, sha, subject, body, gh, pr_bodies)
         else:
             commit = parse_commit(sha, subject, body)
-        if is_generated(commit.subject):
-            continue
         trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))
-        commits.append(commit)
+        commits.extend(entry for entry in _with_override(commit, gh, pr_bodies) if not is_generated(entry.subject))
     if last is None:
         return commits
     numbers, shas = _released_identity(repo, last)

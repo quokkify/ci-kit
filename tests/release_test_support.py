@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,15 +14,20 @@ _run = subprocess.run
 
 class FakeGh:
     def __init__(self, repository: str = "acme/widget",
-                 responses: Mapping[tuple[str, str], Any] | None = None) -> None:
+                 responses: Mapping[tuple[str, str], Any] | None = None, *, missing_pulls: bool = False) -> None:
         self.repository = repository
         self.responses = dict(responses or {})
+        # When set, a pull request lookup without a listed response answers 404 instead of failing the test.
+        self.missing_pulls = missing_pulls
         self.calls: list[tuple[str, str, Any]] = []
 
     def api(self, method: str, path: str, payload: Mapping[str, Any] | None = None) -> Any:
         path = path.replace("{repository}", self.repository)
         self.calls.append((method, path, payload))
         key = (method, path)
+        if key not in self.responses and self.missing_pulls and method == "GET" \
+                and re.fullmatch(rf"repos/{re.escape(self.repository)}/pulls/\d+", path):
+            raise ReleaseError(f"gh api GET {path} failed: HTTP 404", status=404)
         if key not in self.responses:
             raise AssertionError(f"unexpected gh call {method} {path}")
         response = self.responses[key]

@@ -11,10 +11,20 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from ci_kit.release.commits import Commit, is_generated, last_tag, parse_commit, previous_tag, release_range, to_render_json
+from ci_kit.release.commits import (Commit, apply_override, commit_override, is_generated, last_tag, parse_commit,
+                                    previous_tag, release_range, to_render_json)
+from ci_kit.release.errors import ReleaseError
 from release_test_support import FakeGh, GitRepo
 
 S = "a" * 40
+
+
+def pulls(*numbers: int) -> list[tuple[str, str, None]]:
+    return [("GET", f"repos/acme/widget/pulls/{number}", None) for number in numbers]
+
+
+def block(text: str) -> str:
+    return f"Why this PR.\n\nBEGIN_COMMIT_OVERRIDE\n{text}\nEND_COMMIT_OVERRIDE\n"
 
 
 class ParseCommitTest(unittest.TestCase):
@@ -112,16 +122,20 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
         self.repo.commit("fix: a (#2)"); self.repo.commit("chore(release): 0.2.0"); self.repo.commit("feat: b (#3)")
         self.repo.set_origin_main()
-        self.assertEqual([c.subject for c in release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh())],
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v0.1.0", "HEAD", gh)],
                          ["feat: b (#3)", "fix: a (#2)"])
+        self.assertEqual(gh.calls, pulls(3, 2))
 
     def test_back_merge_is_dropped(self):
         self.repo.commit("feat: init"); self.repo.tag("v1.0.0")
         self.repo.switch("dev", start="main"); self.repo.commit("feat: d (#5)")
         self.repo.switch("main"); self.repo.commit("fix: hotfix (#6)"); self.repo.tag("v1.0.1"); self.repo.set_origin_main()
         self.repo.switch("dev"); self.repo.merge("main", "Back-merge release 1.0.1 (#7)"); self.repo.commit("feat: e (#8)")
-        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh())],
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", gh)],
                          ["feat: e (#8)", "feat: d (#5)"])
+        self.assertEqual(gh.calls, pulls(8, 5))
 
     def test_merge_committed_pr_is_one_entry_under_its_title(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
@@ -152,8 +166,10 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.switch("back-merge/v1.0.1", start="main"); self.repo.merge("dev", "Merge dev into back-merge")
         self.repo.switch("dev"); self.repo.merge("back-merge/v1.0.1", "Back-merge release 1.0.1 (#7)")
         self.repo.commit("feat: e (#8)")
-        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh())],
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", gh)],
                          ["feat: e (#8)", "feat: d (#5)"])
+        self.assertEqual(gh.calls, pulls(8, 5))
 
     def test_merge_without_a_pull_request_falls_back_to_its_subject(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
@@ -177,18 +193,113 @@ class ReleaseRangeTest(unittest.TestCase):
 
     def test_cherry_pick_is_not_released_twice(self):
         self.build_cherry_pick_history("fix: x (#42)")
-        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())],
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", gh)],
                          ["feat: b (#43)"])
+        self.assertEqual(gh.calls, pulls(43, 42))
 
     def test_cherry_pick_without_pr_number_is_caught_by_its_trailer(self):
         self.build_cherry_pick_history("fix: x")
-        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())],
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", gh)],
                          ["feat: b (#43)"])
+        self.assertEqual(gh.calls, pulls(43))
 
     def test_first_release_range_is_the_whole_history(self):
-        self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.set_origin_main()
-        self.assertEqual([c.subject for c in release_range(self.repo.root, None, "HEAD", FakeGh())],
-                         ["fix: b (#2)", "feat: a (#1)"])
+        self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.commit("docs: c (#1)")
+        self.repo.set_origin_main()
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, None, "HEAD", gh)],
+                         ["docs: c (#1)", "fix: b (#2)", "feat: a (#1)"])
+        self.assertEqual(gh.calls, pulls(1, 2))
+
+    def test_override_in_the_pull_request_body_replaces_a_squash_commit(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.14.1")
+        squash = self.repo.commit("test(selenide): tidy (#869)"); self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/869"):
+            {"number": 869, "body": block("feat(selenide)!: remove dropdown component layer (#869)")}})
+        commits = release_range(self.repo.root, "v0.14.1", "HEAD", gh)
+        self.assertEqual([(c.sha, c.subject, c.type, c.breaking, c.pr) for c in commits],
+                         [(squash, "feat(selenide)!: remove dropdown component layer (#869)", "feat", True, 869)])
+        self.assertEqual(gh.calls, pulls(869))
+
+    def test_a_404_pull_request_lookup_leaves_the_commit_as_it_is(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        self.repo.commit("test(selenide): tidy (#869)"); self.repo.set_origin_main()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            commits = release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh(missing_pulls=True))
+        self.assertEqual([(c.subject, c.type) for c in commits], [("test(selenide): tidy (#869)", "test")])
+        self.assertEqual(err.getvalue(), "")
+
+    def test_any_other_pull_request_lookup_failure_propagates(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        self.repo.commit("test(selenide): tidy (#869)"); self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/869"): ReleaseError("boom", status=500)})
+        with self.assertRaises(ReleaseError) as raised:
+            release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual(raised.exception.status, 500)
+
+    def test_merge_committed_pr_reuses_its_body_for_the_override(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
+        self.repo.switch("feature", start="main"); self.repo.commit("wip one")
+        self.repo.switch("main"); merge = self.repo.merge("feature", "Merge pull request #21 from acme/feature")
+        gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"):
+            [{"number": 21, "title": "chore: tidy", "merge_commit_sha": merge, "body": block("fix(ui): contrast")}]})
+        commits = release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.sha, c.subject, c.type, c.pr) for c in commits], [(merge, "fix(ui): contrast", "fix", 21)])
+        self.assertEqual(gh.calls, [("GET", f"repos/acme/widget/commits/{merge}/pulls", None)])
+
+
+class CommitOverrideTest(unittest.TestCase):
+    def test_no_block_or_no_body(self):
+        self.assertIsNone(commit_override(None))
+        self.assertIsNone(commit_override(""))
+        self.assertIsNone(commit_override("feat: not in a block"))
+
+    def test_empty_block(self):
+        self.assertIsNone(commit_override("BEGIN_COMMIT_OVERRIDE\n  \nEND_COMMIT_OVERRIDE"))
+
+    def test_text_around_the_block_is_ignored(self):
+        self.assertEqual(commit_override("intro\nBEGIN_COMMIT_OVERRIDE\n feat: a \nEND_COMMIT_OVERRIDE\noutro"), "feat: a")
+
+    def test_first_of_two_blocks_wins(self):
+        body = "BEGIN_COMMIT_OVERRIDE\nfix: a\nEND_COMMIT_OVERRIDE\nBEGIN_COMMIT_OVERRIDE\nfeat: b\nEND_COMMIT_OVERRIDE"
+        self.assertEqual(commit_override(body), "fix: a")
+
+    def test_crlf(self):
+        body = "x\r\nBEGIN_COMMIT_OVERRIDE\r\nfeat: a\r\n\r\nBREAKING CHANGE: b\r\nEND_COMMIT_OVERRIDE\r\n"
+        self.assertEqual(commit_override(body), "feat: a\r\n\r\nBREAKING CHANGE: b")
+
+
+class ApplyOverrideTest(unittest.TestCase):
+    original = parse_commit(S, "test(selenide): tidy (#869)", "")
+
+    def test_subject_replaced_sha_and_pr_kept(self):
+        [commit] = apply_override(self.original, "feat(selenide)!: remove dropdown layer")
+        self.assertEqual((commit.sha, commit.subject, commit.type, commit.scope, commit.breaking, commit.pr),
+                         (S, "feat(selenide)!: remove dropdown layer", "feat", "selenide", True, 869))
+
+    def test_pr_number_from_the_override_wins(self):
+        [commit] = apply_override(self.original, "fix: a (#12)")
+        self.assertEqual((commit.type, commit.pr), ("fix", 12))
+
+    def test_breaking_via_footer(self):
+        [commit] = apply_override(self.original, "fix: a\n\nBREAKING CHANGE: gone")
+        self.assertEqual((commit.subject, commit.body, commit.breaking, commit.breaking_notes),
+                         ("fix: a", "BREAKING CHANGE: gone", True, ("gone",)))
+
+    def test_a_block_with_two_conventional_messages_gives_two_commits(self):
+        commits = apply_override(self.original, "fix: a\n\nfeat(x): b\n\nBREAKING CHANGE: c")
+        self.assertEqual([(c.sha, c.subject, c.type, c.breaking, c.pr) for c in commits],
+                         [(S, "fix: a", "fix", False, 869), (S, "feat(x): b", "feat", True, 869)])
+
+    def test_a_blank_line_before_a_non_conventional_line_stays_in_the_body(self):
+        [commit] = apply_override(self.original, "fix: a\n\nmore words\n\ndeps: b")
+        self.assertEqual((commit.subject, commit.body), ("fix: a", "more words\n\ndeps: b"))
+
+    def test_crlf_override(self):
+        [commit] = apply_override(self.original, "feat: a\r\n\r\nBREAKING CHANGE: b")
+        self.assertEqual((commit.subject, commit.breaking_notes), ("feat: a", ("b",)))
 
 
 if __name__ == "__main__":
