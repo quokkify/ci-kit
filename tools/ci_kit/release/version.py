@@ -72,8 +72,11 @@ def next_version(
         return FIRST_VERSION if last_parts is None else _increment(last_parts, bump)
 
     release_types = {item.casefold() for item in config.release_types}
+    # A Release-As footer keeps a parsed commit in the changelog whatever its type
+    # (conventional-changelog-conventionalcommits writer-opts.js, transform).
     releasable = any(
-        commit.breaking or (commit.type is not None and commit.type.casefold() in release_types)
+        commit.breaking
+        or (commit.type is not None and (commit.type.casefold() in release_types or commit.release_as))
         for commit in commits
     )
     if not releasable:
@@ -83,7 +86,7 @@ def next_version(
             f"{', '.join(config.release_types)}"
         )
 
-    release_as = next((commit.release_as for commit in commits if commit.release_as), None)
+    release_as = next((commit.release_as for commit in commits if commit.release_as and commit.type is not None), None)
     if release_as is not None:
         if not _SEMVER.fullmatch(release_as):
             raise ReleaseError(f"Release-As: {release_as} is not X.Y.Z")

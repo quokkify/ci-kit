@@ -40,13 +40,17 @@ CASES = [  # (name, last, subjects (newest first), config, expected)
     ("capitalised Feat releases but bumps patch", "v1.2.3", ["Feat: a"], cfg(), "1.2.4"),
     ("release-as", "v1.2.3", [("fix: a", "Release-As: 3.0.0")], cfg(), "3.0.0"),
     ("newest release-as wins", "v1.2.3", [("fix: a", "Release-As: 3.0.0"), ("fix: b", "Release-As: 2.5.0")], cfg(), "3.0.0"),
+    # regression guard: Release-As keeps a hidden-type commit in the changelog (conventional-changelog-conventionalcommits writer-opts.js)
+    ("release-as on a hidden type releases", "v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg(), "3.0.0"),
     ("first release", None, ["fix: a"], cfg(), "0.1.0"),
     ("first release with breaking", None, ["feat!: a"], cfg(), "0.1.0"),
 ]
 NOTHING = [("v1.2.3", ["docs: a"], cfg()), ("v1.2.3", ["chore: a"], cfg(Q4J)), ("v1.2.3", ["Merge branch 'x'"], cfg()),
            ("v1.2.3", [], cfg()), (None, [], cfg()),
            # regression guard: "feature" is not an alias of "feat" for release-please 17.6.0 (parity differential)
-           ("v1.2.3", ["feature: a"], cfg()), ("v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg())]
+           ("v1.2.3", ["feature: a"], cfg()),
+           # an unparsed commit cannot carry Release-As
+           ("v1.2.3", [("Merge branch 'x'", "Release-As: 3.0.0")], cfg())]
 
 
 def build(subjects):
