@@ -27,6 +27,7 @@ capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 
 HISTORY = ROOT / "tests/fixtures/release-history"
+NOTES_REPLAY = ROOT / "tests/fixtures/release-notes-replay"
 REPOSITORIES = {"ci-kit", "q4j", "archgate", "marketdesk", "path-of-exile-starter", "allure-report-action",
                 "gh-pages-subdir-action", "compose-health-check-action", "skills", "renovate-presets",
                 "java-test-automation-template", "car-service-platform"}
@@ -89,9 +90,32 @@ class ReleaseReplayTest(unittest.TestCase):
                     self.assertLess(index, len(transitions) - 10)
 
     def test_fixtures_carry_no_email_addresses(self):
-        for path in HISTORY.glob("*.json"):
-            with self.subTest(path.name):
+        paths = [*HISTORY.glob("*.json"), *(path for path in NOTES_REPLAY.rglob("*") if path.is_file())]
+        self.assertTrue(any(path.name == "expected-section.md" for path in paths))
+        for path in paths:
+            with self.subTest(str(path.relative_to(ROOT))):
                 self.assertIsNone(EMAIL.search(path.read_text(encoding="utf-8")))
+
+    def test_fixture_source_strips_addresses_and_trailers(self):
+        body = ("## Release note\n\nUseful.\nWrite to a@b.example for access.\nCo-authored-by: Some One\n\n"
+                "## Summary\n\nReviewer notes.\n")
+        source = {"number": 7, "title": "feat: x", "body": body, "labels": ["a"], "merged_at": "2026-12-01T00:00:00Z"}
+        self.assertEqual(capture.fixture_source(source), {
+            "title": "feat: x", "body": "## Release note\n\nUseful.", "labels": ["a"],
+            "merged_at": "2026-12-01T00:00:00Z",
+        })
+
+    def test_fixture_source_refuses_an_address_in_the_title_or_a_label(self):
+        base = {"number": 7, "title": "feat: x", "body": "", "labels": [], "merged_at": ""}
+        for change in ({"title": "feat: mail a@b.example"}, {"labels": ["a@b.example"]}):
+            with self.subTest(change), self.assertRaisesRegex(capture.ReleaseError, "#7 .*address"):
+                capture.fixture_source(base | change)
+
+    def test_committed_notes_sources_are_fixed_points_of_the_capture(self):
+        for path in sorted(NOTES_REPLAY.glob("*/sources.json")):
+            for number, value in json.loads(path.read_text(encoding="utf-8")).items():
+                with self.subTest(f"{path.parent.name}#{number}"):
+                    self.assertEqual(capture.fixture_source({"number": int(number), **value}), value)
 
     def test_sanitize_body(self):
         self.assertEqual(capture.sanitize_body("x\n\nCo-authored-by: A <a@b.c>\nRelease-As: 1.0.0\n"),

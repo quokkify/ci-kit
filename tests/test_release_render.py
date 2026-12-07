@@ -198,6 +198,7 @@ class RenderReleaseTests(unittest.TestCase):
         self.assertEqual(len(replay_directories(divergent=False)), 3)
 
     def test_recorded_divergence_is_exact_and_not_stale(self):
+        self.assertEqual([directory.name for directory in replay_directories(divergent=True)], ["ci-kit-4.4.0"])
         for directory in replay_directories(divergent=True):
             with self.subTest(directory.name):
                 divergence = load(directory / "divergence.json")

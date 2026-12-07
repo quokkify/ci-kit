@@ -183,6 +183,16 @@ def published_body(body: str) -> str:
     return kept
 
 
+def fixture_source(source: dict) -> dict:
+    """A merged pull request as `sources.json` stores it: no number, the body reduced and stripped of addresses."""
+    number = source["number"]
+    if EMAIL.search(str(source["title"])) or any(EMAIL.search(str(label)) for label in source["labels"]):
+        raise ReleaseError(f"pull request #{number} has an e-mail address in its title or a label; not capturing it")
+    return {key: value for key, value in source.items() if key != "number"} | {
+        "body": published_body(sanitize_body(str(source["body"]))),
+    }
+
+
 def capture_notes(repository: str, clone: Path, tag: str) -> tuple[dict, list[dict], dict, str]:
     """meta, commits, sources and the published top CHANGELOG section of one release."""
     match = VERSION.search(tag)
@@ -199,9 +209,7 @@ def capture_notes(repository: str, clone: Path, tag: str) -> tuple[dict, list[di
     commits = to_render_json(release_range(clone, previous, tag, Gh(repository)))
     numbers = [commit["pr"] for commit in commits if isinstance(commit["pr"], int)]
     sources = {
-        str(number): {key: value for key, value in source.items() if key != "number"} | {
-            "body": published_body(str(source["body"])),
-        }
+        str(number): fixture_source(source)
         for number, source in renderer._source_prs(repository, numbers, strict=False).items()
     }
     meta = {
