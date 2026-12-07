@@ -25,13 +25,16 @@ _SUBJECT = re.compile(
 _PR_SUFFIX = re.compile(r"\(#(\d+)\)$")
 _BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:\s*(.*)$")
 _FOOTER_LINE = re.compile(r"^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s| #)")
-_CHERRY_PICK_TRAILER = re.compile(r"\(cherry picked from commit ([0-9a-f]{7,40})\)")
+_CHERRY_PICK_TRAILER = re.compile(r"\(cherry picked from commit ([0-9a-f]{40})\)")
 _TAG_RE = re.compile(TAG_PATTERN)
 _LOG_FIELDS = 4
 _RELEASE_AS = re.compile(r"^release-as:\s*(\S+)\s*$", re.IGNORECASE)
 OVERRIDE_BEGIN = "BEGIN_COMMIT_OVERRIDE"
 OVERRIDE_END = "END_COMMIT_OVERRIDE"
 NESTED_COMMIT = "BEGIN_NESTED_COMMIT"
+# A marker counts only alone on its line; whitespace around it (a CR included) is allowed.
+_OVERRIDE_BEGIN_LINE = re.compile(rf"^[^\S\n]*{OVERRIDE_BEGIN}[^\S\n]*$", re.MULTILINE)
+_OVERRIDE_END_LINE = re.compile(rf"^[^\S\n]*{OVERRIDE_END}[^\S\n]*$", re.MULTILINE)
 # The characters JavaScript's String.prototype.trim removes (release-please trims the override with it).
 _JS_WHITESPACE = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
                  "\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -95,13 +98,18 @@ def parse_commit(sha: str, subject: str, body: str) -> Commit:
 
 
 def commit_override(pr_body: str | None) -> str | None:
-    """The BEGIN_COMMIT_OVERRIDE block of a pull request body, as release-please preprocessCommitMessage reads it."""
+    """The BEGIN_COMMIT_OVERRIDE block of a pull request body: the text between the first line that holds only the
+    begin marker and the next line that holds only the end marker, trimmed as release-please trims it. Unlike
+    release-please, a marker mentioned inside a line is not a marker, and a begin line needs its end line."""
     if not pr_body:
         return None
-    parts = pr_body.split(OVERRIDE_BEGIN)
-    if len(parts) < 2:
+    begin = _OVERRIDE_BEGIN_LINE.search(pr_body)
+    if begin is None:
         return None
-    text = parts[1].split(OVERRIDE_END)[0].strip(_JS_WHITESPACE)
+    end = _OVERRIDE_END_LINE.search(pr_body, begin.end())
+    if end is None:
+        raise ReleaseError(f"{OVERRIDE_BEGIN} has no {OVERRIDE_END} line after it")
+    text = pr_body[begin.end():end.start()].strip(_JS_WHITESPACE)
     return text or None
 
 
@@ -126,10 +134,12 @@ def pull_request_override(pull: Any, number: int, shas: set[str]) -> str | None:
     """The override of pull request `number`, taken only when that pull request merged one of `shas`."""
     if not isinstance(pull, dict):
         raise ReleaseError(f"pull request #{number}: expected a JSON object from the API")
-    merge_sha = pull.get("merge_commit_sha") or ""
-    if not pull.get("merged_at") or not any(len(sha) >= 7 and merge_sha.startswith(sha) for sha in shas):
+    if not pull.get("merged_at") or pull.get("merge_commit_sha") not in shas:
         return None
-    override = commit_override(pull.get("body"))
+    try:
+        override = commit_override(pull.get("body"))
+    except ReleaseError as error:
+        raise ReleaseError(f"pull request #{number}: {error}") from error
     if override is not None and NESTED_COMMIT in override:
         raise ReleaseError(f"pull request #{number}: {NESTED_COMMIT} inside {OVERRIDE_BEGIN} is not supported")
     return override
@@ -240,7 +250,11 @@ def _with_override(commit: Commit, shas: set[str], gh: Gh, pulls_by_number: dict
             pulls_by_number[commit.pr] = None
     pull = pulls_by_number[commit.pr]
     override = None if pull is None else pull_request_override(pull, commit.pr, shas)
-    return apply_override(commit, override) if override else [commit]
+    if not override:
+        return [commit]
+    sys.stderr.write(f"::notice::commit {commit.sha[:12]} is released as the commit override in the body of pull "
+                     f"request #{commit.pr}\n")
+    return apply_override(commit, override)
 
 
 def resolve_commit(sha: str, parents: Sequence[str], subject: str, body: str, gh: Gh,

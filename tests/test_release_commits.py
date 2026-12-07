@@ -33,6 +33,16 @@ def block(text: str) -> str:
     return f"Why this PR.\n\nBEGIN_COMMIT_OVERRIDE\n{text}\nEND_COMMIT_OVERRIDE\n"
 
 
+def notice(sha: str, number: int) -> str:
+    return f"::notice::commit {sha[:12]} is released as the commit override in the body of pull request #{number}\n"
+
+
+def range_and_stderr(repo: Path, last: str, head: str, gh: FakeGh) -> tuple[list[Commit], str]:
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        commits = release_range(repo, last, head, gh)
+    return commits, err.getvalue()
+
+
 class ParseCommitTest(unittest.TestCase):
     def test_conventional_subject_with_scope_bang_and_pr(self):
         self.assertEqual(parse_commit(S, "feat(api)!: drop v1 (#12)", ""),
@@ -280,10 +290,49 @@ class ReleaseRangeTest(unittest.TestCase):
         squash = self.repo.commit("test(selenide): tidy (#869)"); self.repo.set_origin_main()
         gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/869"):
             merged_pull(869, squash, block("feat(selenide)!: remove dropdown component layer (#869)"))})
-        commits = release_range(self.repo.root, "v0.14.1", "HEAD", gh)
+        commits, err = range_and_stderr(self.repo.root, "v0.14.1", "HEAD", gh)
         self.assertEqual([(c.sha, c.subject, c.type, c.breaking, c.pr) for c in commits],
                          [(squash, "feat(selenide)!: remove dropdown component layer (#869)", "feat", True, 869)])
         self.assertEqual(gh.calls, pulls(869))
+        self.assertEqual(err, notice(squash, 869))
+
+    def test_regression_guard_every_applied_override_prints_one_notice(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        first = self.repo.commit("test: a (#7)"); self.repo.commit("docs: b (#8)"); third = self.repo.commit("test: c (#9)")
+        self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/7"): merged_pull(7, first, block("fix: a\n\nfeat: a2")),
+                               ("GET", "repos/acme/widget/pulls/9"): merged_pull(9, third, block("fix: c"))},
+                    missing_pulls=True)
+        commits, err = range_and_stderr(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([c.subject for c in commits], ["fix: c", "docs: b (#8)", "fix: a", "feat: a2"])
+        self.assertEqual(err, notice(third, 9) + notice(first, 7))
+
+    def test_regression_guard_a_prose_mention_of_the_override_token_changes_nothing(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        squash = self.repo.commit("test: tidy (#869)"); self.repo.set_origin_main()
+        body = "Adds a notice when BEGIN_COMMIT_OVERRIDE is used.\nfeat!: not an override\nEND_COMMIT_OVERRIDE is the end marker."
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/869"): merged_pull(869, squash, body)})
+        commits, err = range_and_stderr(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.type, c.breaking) for c in commits], [("test: tidy (#869)", "test", False)])
+        self.assertEqual(err, "")
+
+    def test_regression_guard_an_override_without_its_end_line_stops(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        squash = self.repo.commit("test: tidy (#869)"); self.repo.set_origin_main()
+        for body in ("BEGIN_COMMIT_OVERRIDE\nfeat: a\n", "BEGIN_COMMIT_OVERRIDE\nfeat: a END_COMMIT_OVERRIDE\n"):
+            gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/869"): merged_pull(869, squash, body)})
+            with self.subTest(body=body), self.assertRaisesRegex(ReleaseError, "^pull request #869: .*END_COMMIT_OVERRIDE"):
+                release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+
+    def test_regression_guard_an_abbreviated_cherry_pick_trailer_does_not_bind_an_override(self):
+        self.repo.commit("feat: init"); self.repo.tag("v1.4.0")
+        self.repo.switch("dev", start="main"); original = self.repo.commit("test: tidy (#42)")
+        self.repo.switch("main")
+        self.repo.commit("test: tidy (#42)", body=f"(cherry picked from commit {original[:12]})"); self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/42"): merged_pull(42, original, block("fix: real fix"))})
+        commits, err = range_and_stderr(self.repo.root, "v1.4.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.type) for c in commits], [("test: tidy (#42)", "test")])
+        self.assertEqual(err, "")
 
     def test_a_404_pull_request_lookup_leaves_the_commit_as_it_is(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
@@ -338,8 +387,9 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.switch("dev", start="main"); original = self.repo.commit("test: tidy (#42)")
         self.repo.switch("main"); picked = self.repo.cherry_pick(original); self.repo.set_origin_main()
         gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/42"): merged_pull(42, original, block("fix: real fix"))})
-        commits = release_range(self.repo.root, "v1.4.0", "HEAD", gh)
+        commits, err = range_and_stderr(self.repo.root, "v1.4.0", "HEAD", gh)
         self.assertEqual([(c.sha, c.subject, c.type, c.pr) for c in commits], [(picked, "fix: real fix", "fix", 42)])
+        self.assertEqual(err, notice(picked, 42))
 
     def test_merge_committed_pr_reuses_its_body_for_the_override(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
@@ -347,8 +397,9 @@ class ReleaseRangeTest(unittest.TestCase):
         self.repo.switch("main"); merge = self.repo.merge("feature", "Merge pull request #21 from acme/feature")
         gh = FakeGh(responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"):
             [{**merged_pull(21, merge, block("fix(ui): contrast")), "title": "chore: tidy"}]})
-        commits = release_range(self.repo.root, "v0.1.0", "HEAD", gh)
+        commits, err = range_and_stderr(self.repo.root, "v0.1.0", "HEAD", gh)
         self.assertEqual([(c.sha, c.subject, c.type, c.pr) for c in commits], [(merge, "fix(ui): contrast", "fix", 21)])
+        self.assertEqual(err, notice(merge, 21))
         self.assertEqual(gh.calls, [("GET", f"repos/acme/widget/commits/{merge}/pulls", None)])
 
 
@@ -367,6 +418,15 @@ class CommitOverrideTest(unittest.TestCase):
     def test_first_of_two_blocks_wins(self):
         body = "BEGIN_COMMIT_OVERRIDE\nfix: a\nEND_COMMIT_OVERRIDE\nBEGIN_COMMIT_OVERRIDE\nfeat: b\nEND_COMMIT_OVERRIDE"
         self.assertEqual(commit_override(body), "fix: a")
+
+    def test_markers_count_only_alone_on_their_line(self):
+        self.assertIsNone(commit_override("See BEGIN_COMMIT_OVERRIDE in the docs.\nfeat: a\nEND_COMMIT_OVERRIDE"))
+        self.assertIsNone(commit_override("BEGIN_COMMIT_OVERRIDE feat: a END_COMMIT_OVERRIDE"))
+        self.assertEqual(commit_override("  BEGIN_COMMIT_OVERRIDE \t\nfeat: a\n\tEND_COMMIT_OVERRIDE  \nrest"), "feat: a")
+
+    def test_a_begin_line_without_an_end_line_is_refused(self):
+        with self.assertRaisesRegex(ReleaseError, "END_COMMIT_OVERRIDE"):
+            commit_override("BEGIN_COMMIT_OVERRIDE\nfeat: a\nsee END_COMMIT_OVERRIDE")
 
     def test_crlf(self):
         body = "x\r\nBEGIN_COMMIT_OVERRIDE\r\nfeat: a\r\n\r\nBREAKING CHANGE: b\r\nEND_COMMIT_OVERRIDE\r\n"
