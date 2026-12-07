@@ -1,0 +1,116 @@
+"""Replay of real release history: the version engine against the versions that were actually released."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+import tempfile
+import unittest
+from functools import cache
+from pathlib import Path
+from types import MappingProxyType
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from ci_kit.release.commits import is_generated, parse_commit
+from ci_kit.release.config import ReleaseConfig
+from ci_kit.release.errors import NothingToRelease
+from ci_kit.release.version import next_version
+from release_test_support import GitRepo
+
+spec = importlib.util.spec_from_file_location("capture_release_fixtures", ROOT / "scripts/capture_release_fixtures.py")
+capture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(capture)
+
+HISTORY = ROOT / "tests/fixtures/release-history"
+REPOSITORIES = {"ci-kit", "q4j", "archgate", "marketdesk", "path-of-exile-starter", "allure-report-action",
+                "gh-pages-subdir-action", "compose-health-check-action", "skills", "renovate-presets",
+                "java-test-automation-template", "car-service-platform"}
+CATEGORIES = {"manual-version", "missing-tag", "deliberate-deviation", "unported-feature"}
+FEATURES = {"multi-message-body", "begin-commit-override", "bump-patch-for-minor-pre-major"}
+EMAIL = re.compile(r"\S+@\S+\.\S+")
+
+
+@cache
+def fixture(repository: str) -> dict:
+    return json.loads((HISTORY / f"{repository}.json").read_text(encoding="utf-8"))
+
+
+def replay(transition: dict) -> str | None:
+    config = ReleaseConfig("release-please", transition["bump_minor_pre_major"], tuple(transition["release_types"]),
+                           (), None, MappingProxyType({"contents": "read"}))
+    commits = [parse_commit(c["sha"], c["subject"], c["body"]) for c in transition["commits"]
+               if not is_generated(c["subject"])]
+    try:
+        return next_version("v" + transition["from"], commits, config)
+    except NothingToRelease:
+        return None
+
+
+def mismatches() -> set[tuple[str, str, str]]:
+    return {
+        (repository, transition["from"], transition["to"])
+        for repository in sorted(REPOSITORIES)
+        for transition in fixture(repository)["transitions"]
+        if replay(transition) != transition["to"]
+    }
+
+
+def excluded() -> set[tuple[str, str, str]]:
+    items = json.loads((HISTORY / "exclusions.json").read_text(encoding="utf-8"))
+    return {(item["repository"], item["from"], item["to"]) for item in items}
+
+
+class ReleaseReplayTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.tmp = temporary.name
+
+    def test_every_repository_has_a_fixture(self):
+        self.assertEqual({p.stem for p in HISTORY.glob("*.json") if p.name != "exclusions.json"}, REPOSITORIES)
+
+    def test_replay_matches_except_recorded_exclusions(self):
+        self.assertEqual(mismatches(), excluded())
+
+    def test_exclusions_are_classified(self):
+        for item in json.loads((HISTORY / "exclusions.json").read_text(encoding="utf-8")):
+            with self.subTest(item=item):
+                self.assertIn(item["category"], CATEGORIES)
+                self.assertTrue(item["reason"].strip())
+                if item["category"] == "unported-feature":
+                    self.assertIn(item["feature"], FEATURES)
+                    transitions = fixture(item["repository"])["transitions"]
+                    index = [(t["from"], t["to"]) for t in transitions].index((item["from"], item["to"]))
+                    self.assertLess(index, len(transitions) - 10)
+
+    def test_fixtures_carry_no_email_addresses(self):
+        for path in HISTORY.glob("*.json"):
+            with self.subTest(path.name):
+                self.assertIsNone(EMAIL.search(path.read_text(encoding="utf-8")))
+
+    def test_sanitize_body(self):
+        self.assertEqual(capture.sanitize_body("x\n\nCo-authored-by: A <a@b.c>\nRelease-As: 1.0.0\n"),
+                         "x\n\nRelease-As: 1.0.0\n")
+        self.assertEqual(capture.sanitize_body("Signed-off-by: B\nmail me at b@c.d\nkeep\n"), "keep\n")
+
+    def test_release_config_at_reads_package_then_top_level(self):
+        repo = GitRepo(Path(self.tmp))
+        repo.commit("c", files={".github/release-please/config.json": json.dumps({
+            "bump-minor-pre-major": False, "packages": {".": {
+                "bump-minor-pre-major": True,
+                "changelog-sections": [{"type": "feat", "section": "F"},
+                                       {"type": "docs", "section": "D", "hidden": True}]}}})})
+        self.assertEqual(capture.release_config_at(repo.root, "HEAD"),
+                         {"bump_minor_pre_major": True, "release_types": ["feat"]})
+        repo.commit("d", files={".github/release-please/config.json": "{}"})
+        self.assertEqual(capture.release_config_at(repo.root, "HEAD"),
+                         {"bump_minor_pre_major": False, "release_types": ["feat", "fix", "perf", "revert"]})
+
+
+if __name__ == "__main__":
+    unittest.main()
