@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from typing import Any
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/fixtures"
 spec = importlib.util.spec_from_file_location("enrich_release_notes", ROOT / "scripts/enrich_release_notes.py")
 assert spec and spec.loader
 notes = importlib.util.module_from_spec(spec)
@@ -47,6 +49,43 @@ def pull(number: int, *, body: str = "", title: str | None = None) -> dict[str, 
         "head": {"repo": {"full_name": REPO}, "ref": f"feature/{number}"},
         "base": {"repo": {"full_name": REPO}, "sha": "c" * 40, "ref": "main"},
     }
+
+
+def meta_args(meta: dict[str, Any]) -> dict[str, Any]:
+    return {key: meta[key] for key in ("repository", "version", "previous_tag", "date", "source_sha")}
+
+
+def load(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_sources(path: Path) -> dict[int, dict[str, Any]]:
+    return {int(number): {"number": int(number), **value} for number, value in load(path).items()}
+
+
+def replay_directories(*, divergent: bool) -> list[Path]:
+    return [
+        directory for directory in sorted((FIXTURES / "release-notes-replay").iterdir())
+        if (directory / "divergence.json").exists() == divergent
+    ]
+
+
+def rendered_section(directory: Path) -> str:
+    heading, rendered = notes.render_release(
+        **meta_args(load(directory / "meta.json")), commits=load(directory / "commits.json"),
+        sources=load_sources(directory / "sources.json"),
+    )
+    return f"{heading}\n\n{rendered}"
+
+
+def section_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8").rstrip("\n")
+
+
+def mask(section: str) -> str:
+    heading, separator, rest = section.partition("\n")
+    heading = re.sub(r"\(\d{4}-\d{2}-\d{2}\)$", "(DATE)", heading)
+    return notes.RELEASE_MARKER_PATTERN.sub("NOTES_MARKER", heading + separator + rest)
 
 
 class RenderReleaseTests(unittest.TestCase):
@@ -149,6 +188,24 @@ class RenderReleaseTests(unittest.TestCase):
         self.assertEqual(notes.rendered_notes_of(f"{H}\n\n{N}\n"), N)
         legacy = N.replace(notes.release_marker(SHA), notes.NOTES_MARKER)
         self.assertEqual(notes.rendered_notes_of(f"{H}\n\n{legacy}\n"), legacy)
+
+    def test_recent_ci_kit_releases_render_identically(self):
+        for directory in replay_directories(divergent=False):
+            with self.subTest(directory.name):
+                self.assertEqual(mask(rendered_section(directory)), mask(section_text(directory / "expected-section.md")))
+
+    def test_three_recent_releases_render_identically(self):
+        self.assertEqual(len(replay_directories(divergent=False)), 3)
+
+    def test_recorded_divergence_is_exact_and_not_stale(self):
+        for directory in replay_directories(divergent=True):
+            with self.subTest(directory.name):
+                divergence = load(directory / "divergence.json")
+                self.assertEqual(divergence["category"], "deliberate-deviation")
+                self.assertTrue(divergence["reason"].strip())
+                rendered = mask(rendered_section(directory))
+                self.assertNotEqual(rendered, mask(section_text(directory / "expected-section.md")))
+                self.assertEqual(rendered, mask(section_text(directory / "rendered-section.md")))
 
     def test_script_has_no_jinja_delimiters(self):
         source = (ROOT / "scripts/enrich_release_notes.py").read_text(encoding="utf-8")

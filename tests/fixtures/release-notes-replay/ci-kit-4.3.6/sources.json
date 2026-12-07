@@ -1,0 +1,120 @@
+{
+ "576": {
+  "title": "deps(renovate): update renovate to v44.222.2",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.222.1` → `44.222.2`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.222.1&to=44.222.2) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.222.2?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.222.2?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.222.1/44.222.2?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.222.1/44.222.2?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-09T00:45:17Z"
+ },
+ "577": {
+  "title": "docs: update quokkify/ci-kit to v4.3.5",
+  "body": "| Package | Update | Change |\n|---|---|---|\n| [quokkify/ci-kit](https://redirect.github.com/quokkify/ci-kit) | patch | `v4.3.4` → `v4.3.5` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-09T05:24:56Z"
+ },
+ "579": {
+  "title": "deps(renovate): update renovate to v44.222.5",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.222.2` → `44.222.5`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.222.2&to=44.222.5) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.222.5?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.222.5?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.222.2/44.222.5?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.222.2/44.222.5?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-10T07:03:40Z"
+ },
+ "580": {
+  "title": "deps(renovate): update renovate to v44.225.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.222.5` → `44.225.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.222.5&to=44.225.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.225.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.225.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.222.5/44.225.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.222.5/44.225.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-11T08:41:50Z"
+ },
+ "581": {
+  "title": "deps(renovate): update renovate to v44.227.4",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.225.1` → `44.227.4`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.225.1&to=44.227.4) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.227.4?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.227.4?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.225.1/44.227.4?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.225.1/44.227.4?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-12T06:39:59Z"
+ },
+ "582": {
+  "title": "deps(renovate): update renovate to v44.234.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.227.4` → `44.234.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.227.4&to=44.234.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.234.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.234.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.227.4/44.234.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.227.4/44.234.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-12T23:39:00Z"
+ },
+ "583": {
+  "title": "deps(renovate): update renovate to v44.235.2",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.234.1` → `44.235.2`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.234.1&to=44.235.2) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.235.2?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.235.2?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.234.1/44.235.2?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.234.1/44.235.2?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-14T07:17:23Z"
+ },
+ "584": {
+  "title": "deps(uv): update uv to v0.13.8",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [uv](https://pypi.org/project/uv/) ([source](https://redirect.github.com/astral-sh/uv), [changelog](https://redirect.github.com/astral-sh/uv/blob/main/CHANGELOG.md)) | `0.13.7` → `0.13.8` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/uv/0.13.8?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/uv/0.13.8?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/uv/0.13.7/0.13.8?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/uv/0.13.7/0.13.8?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-14T14:52:43Z"
+ },
+ "585": {
+  "title": "deps(github-actions): update github actions non-major updates",
+  "body": "| Package | Type | Update | Change |\n|---|---|---|---|\n| [actions/setup-java](https://redirect.github.com/actions/setup-java) | action | minor | `v6.2.0` → `v6.3.0` |\n| [node](https://redirect.github.com/actions/node-versions) | uses-with | patch | `24.22.2` → `24.22.3` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-14T14:52:33Z"
+ },
+ "586": {
+  "title": "deps(renovate): update renovate to v44.239.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.235.2` → `44.239.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.235.2&to=44.239.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.239.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.239.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.235.2/44.239.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.235.2/44.239.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-15T01:03:49Z"
+ },
+ "587": {
+  "title": "deps(renovate): update renovate to v44.251.0",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.239.1` → `44.251.0`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.239.1&to=44.251.0) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.251.0?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.251.0?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.239.1/44.251.0?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.239.1/44.251.0?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-19T05:23:42Z"
+ },
+ "588": {
+  "title": "fix(renovate): stop pip updates failing on two-part releases like 26.3",
+  "body": "## Release note\n\nRenovate could not update pip to releases without a patch number (for example 26.3): the update showed up as \"Errored\" on the Dependency Dashboard and was retried forever. The pip version pin in generated Renovate configs now accepts both `26.3` and `26.2.2`.",
+  "labels": [],
+  "merged_at": "2026-11-19T07:50:34Z"
+ },
+ "589": {
+  "title": "deps(pip): update pip to v26.3",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [pip](https://redirect.github.com/pypa/pip) ([changelog](https://pip.pypa.io/en/stable/news/)) | `26.2.2` → `26.3` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/pip/26.3?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/pip/26.3?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/pip/26.2.2/26.3?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/pip/26.2.2/26.3?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-19T08:10:31Z"
+ },
+ "590": {
+  "title": "deps(uv): update uv to v0.13.9",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [uv](https://pypi.org/project/uv/) ([source](https://redirect.github.com/astral-sh/uv), [changelog](https://redirect.github.com/astral-sh/uv/blob/main/CHANGELOG.md)) | `0.13.8` → `0.13.9` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/uv/0.13.9?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/uv/0.13.9?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/uv/0.13.8/0.13.9?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/uv/0.13.8/0.13.9?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-19T08:11:07Z"
+ },
+ "591": {
+  "title": "deps(renovate): update renovate to v44.252.8",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.251.0` → `44.252.8`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.251.0&to=44.252.8) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.252.8?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.252.8?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.251.0/44.252.8?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.251.0/44.252.8?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-19T08:10:46Z"
+ }
+}

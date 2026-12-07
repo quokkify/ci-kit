@@ -1,0 +1,134 @@
+{
+ "592": {
+  "title": "docs: update quokkify/ci-kit to v4.3.6",
+  "body": "| Package | Update | Change |\n|---|---|---|\n| [quokkify/ci-kit](https://redirect.github.com/quokkify/ci-kit) | patch | `v4.3.5` → `v4.3.6` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-20T09:29:32Z"
+ },
+ "593": {
+  "title": "deps(renovate): update renovate to v44.255.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.252.8` → `44.255.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.252.8&to=44.255.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.255.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.255.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.252.8/44.255.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.252.8/44.255.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-20T23:51:10Z"
+ },
+ "597": {
+  "title": "fix(gradle-retry): ride out Maven Central throttling",
+  "body": "## Release note\n\n`gradle-retry` now rides out Maven Central throttling. `--refresh-dependencies` is used on only one retry, and a `Could not find` from Central or the Plugin Portal is retried with backoff. Defaults change to 4 attempts with a 20 s initial delay, about 4.5–6 minutes of waiting.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:21:23Z"
+ },
+ "598": {
+  "title": "test(suites): stop unit tests failing when Git repacks a fixture mid-clone",
+  "body": "",
+  "labels": [],
+  "merged_at": "2026-11-21T07:21:41Z"
+ },
+ "599": {
+  "title": "fix(fleet): merge template PRs held back by a replaced cancelled check",
+  "body": "## Release note\n\nThe daily fleet merge pass no longer skips a template-update PR because of a check run that was cancelled and then replaced by a newer, successful run. Such PRs were reported as having failed CI and were never merged.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:22:00Z"
+ },
+ "600": {
+  "title": "fix(release): publish legacy Release notes PR sections",
+  "body": "## Release note\n\nA PR section titled `## Release notes` (the heading of pre-v4.3.0 pull request templates) is now published in the release notes instead of being dropped silently.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:22:18Z"
+ },
+ "601": {
+  "title": "fix(core): let template updates push workflow changes via a secret",
+  "body": "## Release note\n\nThe `Update project template` workflow can now push updates that change workflow files: set a `TEMPLATE_UPDATE_TOKEN` repository secret. Without it, such an update stops before the push with `CIK-CORE-031`, naming the files and the fix, instead of GitHub's push rejection.\n\n## Migration\n\nOnly repositories that run `Update project template` themselves (private repositories; public ones are also served by the fleet automation) need to act:\n\n1. Create a fine-grained personal access token with an expiry date, for that one repository only, with `Contents: Read and write` and `Workflows: Read and write`. (A GitHub App installation token expires after an hour and cannot be stored as a secret.)\n2. Store it as the repository secret `TEMPLATE_UPDATE_TOKEN` (`gh secret set TEMPLATE_UPDATE_TOKEN --repo <owner>/<repo>`).\n3. The current consumer workflow cannot push its own update, so take this release once by hand (`ci-kit update --repo . --to <release>`, then open the PR) or rerun the workflow after adding the secret once this version is installed.\n\nRepositories that skip this keep working; updates that change workflow files fail with `CIK-CORE-031` and a pointer to these steps.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:24:53Z"
+ },
+ "602": {
+  "title": "fix(security): keep scanning languages a PR's base branch declares",
+  "body": "## Release note\n\nOn pull requests, CodeQL now also analyzes the languages whose modules the base branch declares, so removing a module's Copier answers file in a pull request no longer removes that language from analysis. If the base commit cannot be read, the CodeQL plan job fails.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:23:12Z"
+ },
+ "603": {
+  "title": "fix(security): lock fleet installs and narrow release token permissions",
+  "body": "## Release note\n\nThe reusable Release Please workflow now gives each job only the token permissions it uses and no longer leaves the job token in the checkout's Git config. Callers keep granting `contents: write` and `pull-requests: write`; nothing changes for them.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:23:32Z"
+ },
+ "604": {
+  "title": "fix(fleet): merge only verified template PRs, never via auto-merge",
+  "body": "## Release note\n\nThe daily fleet merge pass now merges a template-update PR only when its head is exactly the commit the updater produced, and merges it itself instead of arming GitHub auto-merge. PRs whose branch carries other commits or files are skipped; maintainers merge those by hand.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:38:27Z"
+ },
+ "607": {
+  "title": "deps(renovate): update renovate to v44.255.2",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.255.1` → `44.255.2`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.255.1&to=44.255.2) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.255.2?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.255.2?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.255.1/44.255.2?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.255.1/44.255.2?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T01:19:31Z"
+ },
+ "608": {
+  "title": "fix(validate): keep pull request modules out of Validate's plan job",
+  "body": "## Release note\n\nValidate's `plan` job now installs and runs ci-kit with Python's isolated mode outside the pull request checkout, so modules committed to a pull request can no longer change which components Validate runs or what `ci / gate` requires.",
+  "labels": [],
+  "merged_at": "2026-11-21T07:25:14Z"
+ },
+ "609": {
+  "title": "deps(renovate): update renovate to v44.256.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.255.2` → `44.256.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.255.2&to=44.256.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.256.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.256.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.255.2/44.256.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.255.2/44.256.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T07:39:13Z"
+ },
+ "610": {
+  "title": "deps(github-actions): update github/codeql-action digest to 1bd86f2",
+  "body": "| Package | Type | Update | Change |\n|---|---|---|---|\n| [github/codeql-action](https://redirect.github.com/github/codeql-action) ([changelog](https://redirect.github.com/github/codeql-action/compare/33d7b85da1a04171e211befe2c739303b9a4c066..1bd86f2fdb4b86187fa4059f16f31a3202acc9ea)) | action | digest | `33d7b85` → `1bd86f2` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T07:38:55Z"
+ },
+ "611": {
+  "title": "deps(pyyaml): update pyyaml to v6.0.4",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [PyYAML](https://pyyaml.org/) ([source](https://redirect.github.com/yaml/pyyaml)) | `6.0.3` → `6.0.4` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/PyYAML/6.0.4?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/PyYAML/6.0.4?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/PyYAML/6.0.3/6.0.4?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/PyYAML/6.0.3/6.0.4?slim=true) |\n| [PyYAML](https://pyyaml.org/) ([source](https://redirect.github.com/yaml/pyyaml)) | `==6.0.3` → `==6.0.4` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/pyyaml/6.0.4?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/pyyaml/6.0.4?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/pyyaml/6.0.3/6.0.4?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/pyyaml/6.0.3/6.0.4?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T07:38:43Z"
+ },
+ "612": {
+  "title": "ci(renovate): adopt the supply-chain hardening and stack grouping presets",
+  "body": "",
+  "labels": [],
+  "merged_at": "2026-11-21T08:29:32Z"
+ },
+ "613": {
+  "title": "deps(allure-report-action): update quokkify/allure-report-action to v0.5.5",
+  "body": "| Package | Type | Update | Change |\n|---|---|---|---|\n| [quokkify/allure-report-action](https://redirect.github.com/quokkify/allure-report-action) |  | patch | `v0.5.4` → `v0.5.5` |\n| [quokkify/allure-report-action](https://redirect.github.com/quokkify/allure-report-action) | action | patch | `v0.5.4` → `v0.5.5` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T08:35:58Z"
+ },
+ "614": {
+  "title": "deps(gh-pages-subdir-action): update quokkify/gh-pages-subdir-action to v0.1.3",
+  "body": "| Package | Update | Change |\n|---|---|---|\n| [quokkify/gh-pages-subdir-action](https://redirect.github.com/quokkify/gh-pages-subdir-action) | patch | `v0.1.2` → `v0.1.3` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T08:35:39Z"
+ },
+ "615": {
+  "title": "deps(github-actions): update github actions non-major updates",
+  "body": "| Package | Type | Update | Change |\n|---|---|---|---|\n| [quokkify/compose-health-check-action](https://redirect.github.com/quokkify/compose-health-check-action) | action | patch | `v2.4.0` → `v2.4.1` |\n| [quokkify/gh-pages-subdir-action](https://redirect.github.com/quokkify/gh-pages-subdir-action) | action | patch | `v0.1.2` → `v0.1.3` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T08:45:46Z"
+ }
+}

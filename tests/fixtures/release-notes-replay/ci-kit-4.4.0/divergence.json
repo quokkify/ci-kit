@@ -1,0 +1,4 @@
+{
+ "category": "deliberate-deviation",
+ "reason": "The published section lists #625 twice: Release Please's raw bullet under New (the old parser missed it because of its trailing 'closes #596') and the hidden-commit recovery's copy under Internal changes. The engine mode drops that recovery and classifies by commit type, so #625 is rendered once, under New."
+}

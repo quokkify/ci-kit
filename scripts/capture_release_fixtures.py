@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import importlib.util
 import json
 import re
 import subprocess
@@ -14,7 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from ci_kit.release.commits import TAG_PATTERN, resolve_commit  # noqa: E402
+from ci_kit.release.commits import TAG_PATTERN, previous_tag, release_range, resolve_commit, to_render_json  # noqa: E402
 from ci_kit.release.errors import ReleaseError  # noqa: E402
 from ci_kit.release.gh import Gh  # noqa: E402
 
@@ -24,6 +25,25 @@ DEFAULT_SECTION_TYPES = ["feat", "fix", "perf", "revert"]
 DROPPED_TRAILERS = re.compile(r"^\s*(?:co-authored-by|signed-off-by):", re.IGNORECASE)
 EMAIL = re.compile(r"\S+@\S+\.\S+")
 VERSION = re.compile(r"(\d+\.\d+\.\d+)$")
+HEADING_DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})\)$")
+RICH_HEADING_TITLES = {
+    "release note": "Release note", "highlight": "Highlight", "usage example": "Usage example", "migration": "Migration",
+}
+NOTES_FILES = ("meta.json", "commits.json", "sources.json")
+EXPECTED_SECTION = "expected-section.md"
+RENDERED_SECTION = "rendered-section.md"
+
+
+def _load_renderer() -> Any:
+    spec = importlib.util.spec_from_file_location("enrich_release_notes", Path(__file__).with_name("enrich_release_notes.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError("cannot load scripts/enrich_release_notes.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+renderer = _load_renderer()
 
 
 def sanitize_body(body: str) -> str:
@@ -135,6 +155,69 @@ def render(history: dict) -> str:
     return f"{{{head},\n \"transitions\": [\n{body}]}}\n" if blocks else f"{{{head},\n \"transitions\": []}}\n"
 
 
+def _first_dependency_table(body: str) -> str:
+    lines = body.replace("\r\n", "\n").split("\n")
+    for index, line in enumerate(lines):
+        if not line.lstrip().startswith("|"):
+            continue
+        header = [renderer._cell_text(cell).casefold() for cell in line.strip().strip("|").split("|")]
+        if "package" not in header or "change" not in header:
+            continue
+        end = index + 2
+        while end < len(lines) and lines[end].lstrip().startswith("|"):
+            end += 1
+        return "\n".join(lines[index:end])
+    return ""
+
+
+def published_body(body: str) -> str:
+    """Only what the renderer reads: the published sections, then the first Renovate `Package | Change` table."""
+    sections = renderer.extract_rich_sections(body)
+    parts = [f"## {RICH_HEADING_TITLES[key]}\n\n{text}" for key, text in sections.items()]
+    table = _first_dependency_table(body)
+    if table:
+        parts.append(table)
+    kept = "\n\n".join(parts)
+    if renderer.extract_rich_sections(kept) != sections or renderer.renovate_rows(kept) != renderer.renovate_rows(body):
+        raise ReleaseError("sanitized pull request body does not render like the original")
+    return kept
+
+
+def capture_notes(repository: str, clone: Path, tag: str) -> tuple[dict, list[dict], dict, str]:
+    """meta, commits, sources and the published top CHANGELOG section of one release."""
+    match = VERSION.search(tag)
+    if not match:
+        raise ReleaseError(f"tag {tag!r} carries no X.Y.Z version")
+    changelog = _file_at(Path(clone), tag, "CHANGELOG.md")
+    if changelog is None:
+        raise ReleaseError(f"{tag} has no CHANGELOG.md")
+    expected = renderer.top_section(changelog)[2]
+    date = HEADING_DATE.search(expected.partition("\n")[0].rstrip())
+    if not date:
+        raise ReleaseError(f"the top CHANGELOG.md heading at {tag} carries no date")
+    previous = previous_tag(clone, tag)
+    commits = to_render_json(release_range(clone, previous, tag, Gh(repository)))
+    numbers = [commit["pr"] for commit in commits if isinstance(commit["pr"], int)]
+    sources = {
+        str(number): {key: value for key, value in source.items() if key != "number"} | {
+            "body": published_body(str(source["body"])),
+        }
+        for number, source in renderer._source_prs(repository, numbers, strict=False).items()
+    }
+    meta = {
+        "repository": repository, "version": match.group(1), "previous_tag": previous,
+        "date": date.group(1), "source_sha": _git(clone, "rev-parse", f"{tag}^1").strip(),
+    }
+    return meta, commits, sources, expected
+
+
+def _json_text(value: Any) -> str:
+    text = json.dumps(value, ensure_ascii=False, indent=1) + "\n"
+    if json.loads(text) != value:
+        raise ReleaseError("rendered JSON does not round-trip")
+    return text
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -144,7 +227,16 @@ def main(argv: list[str] | None = None) -> int:
     history.add_argument("--out", required=True, type=Path)
     history.add_argument("--tag-pattern", default=TAG_PATTERN)
     history.add_argument("--captured", default=datetime.date.today().isoformat())
+    notes = modes.add_parser("notes", help="capture one release's commits, sources and published notes section")
+    notes.add_argument("--repository", required=True)
+    notes.add_argument("--clone", required=True, type=Path)
+    notes.add_argument("--tag", required=True)
+    notes.add_argument("--out", required=True, type=Path, help="fixture directory to write")
+    notes.add_argument("--with-rendered", action="store_true",
+                       help=f"also write {RENDERED_SECTION}, the section the renderer produces (for a recorded divergence)")
     args = parser.parse_args(argv)
+    if args.mode == "notes":
+        return _notes_command(args)
     try:
         captured = capture_history(args.repository, args.clone, args.tag_pattern, args.captured)
     except (ReleaseError, json.JSONDecodeError) as error:
@@ -156,6 +248,27 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8")
+    return 0
+
+
+def _notes_command(args: argparse.Namespace) -> int:
+    try:
+        meta, commits, sources, expected = capture_notes(args.repository, args.clone, args.tag)
+        texts = dict(zip(NOTES_FILES, (_json_text(meta), _json_text(commits), _json_text(sources))))
+        # The section ends with the blank line that separates it from the next version; one newline ends the file.
+        texts[EXPECTED_SECTION] = expected.rstrip("\n") + "\n"
+        if args.with_rendered:
+            heading, rendered = renderer.render_release(
+                **meta, commits=commits, sources={int(number): {"number": int(number), **source}
+                                                  for number, source in sources.items()},
+            )
+            texts[RENDERED_SECTION] = f"{heading}\n\n{rendered}\n"
+    except (ReleaseError, json.JSONDecodeError, renderer.EnrichmentError) as error:
+        sys.stderr.write(f"capture failed: {error}\n")
+        return 1
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        (args.out / name).write_text(text, encoding="utf-8")
     return 0
 
 

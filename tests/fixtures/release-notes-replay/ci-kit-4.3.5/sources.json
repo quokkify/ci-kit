@@ -1,0 +1,24 @@
+{
+ "571": {
+  "title": "deps(renovate): update renovate to v44.222.1",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [renovate](https://renovatebot.com) ([source](https://redirect.github.com/renovatebot/renovate)) | [`44.222.0` → `44.222.1`](https://octochangelog.com/compare?repo=renovatebot%2Frenovate&from=44.222.0&to=44.222.1) | ![age](https://developer.mend.io/api/mc/badges/age/npm/renovate/44.222.1?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/renovate/44.222.1?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/npm/renovate/44.222.0/44.222.1?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/npm/renovate/44.222.0/44.222.1?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-08T17:08:15Z"
+ },
+ "572": {
+  "title": "docs: update quokkify/ci-kit to v4.3.4",
+  "body": "| Package | Update | Change |\n|---|---|---|\n| [quokkify/ci-kit](https://redirect.github.com/quokkify/ci-kit) | patch | `v4.3.2` → `v4.3.4` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-08T17:37:48Z"
+ },
+ "575": {
+  "title": "fix(gradle-retry): retry transient plugin resolution failures",
+  "body": "## Release note\n\n`gradle-retry` now retries a transient Gradle plugin portal outage (`UnknownPluginException` … `could not resolve plugin artifact`) with the same bounded backoff as repository HTTP 429/403.",
+  "labels": [],
+  "merged_at": "2026-11-08T17:59:56Z"
+ }
+}

@@ -1,0 +1,65 @@
+[
+ {
+  "sha": "a1faa3fe1278fa217e16b132a2740bb1b47a9c4a",
+  "subject": "feat(setup-java-gradle): warm one Gradle cache for a whole matrix (#625)",
+  "type": "feat",
+  "scope": "setup-java-gradle",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 625
+ },
+ {
+  "sha": "74385b596367216a4cf319ef124e536e59ceb817",
+  "subject": "deps(github-actions): update github/codeql-action digest to 915412f (#620)",
+  "type": "deps",
+  "scope": "github-actions",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 620
+ },
+ {
+  "sha": "481a41e428f1e4f96ca1227f51be7ee06962d329",
+  "subject": "deps(uv): update uv to v0.13.10 (#623)",
+  "type": "deps",
+  "scope": "uv",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 623
+ },
+ {
+  "sha": "1883e081aa7b5672cc2039d5b648f265b70c23ce",
+  "subject": "deps(pip-compile): update cython to v3.3.2 (#621)",
+  "type": "deps",
+  "scope": "pip-compile",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 621
+ },
+ {
+  "sha": "5ad081fb2771f083bc2c6c97719b8aaafad4ec42",
+  "subject": "deps(poetry): update poetry to v2.5.2 (#622)",
+  "type": "deps",
+  "scope": "poetry",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 622
+ },
+ {
+  "sha": "a54955ccda1b4ced0ab58c17361a755d91993891",
+  "subject": "deps(pip-compile): refresh pip-compile outputs (#618)",
+  "type": "deps",
+  "scope": "pip-compile",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 618
+ },
+ {
+  "sha": "70032a39c8613805ff1f01f3dbbb26399b866448",
+  "subject": "docs: update quokkify/ci-kit to v4.3.7 (#616)",
+  "type": "docs",
+  "scope": null,
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 616
+ }
+]

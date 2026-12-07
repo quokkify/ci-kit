@@ -1,0 +1,29 @@
+[
+ {
+  "sha": "74cb50a53ab9c5a37d2910bb6bad4b86b6c00e42",
+  "subject": "fix(gradle-retry): retry transient plugin resolution failures (#575)",
+  "type": "fix",
+  "scope": "gradle-retry",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 575
+ },
+ {
+  "sha": "d90cab9b87d987e07a613d0b306d6a6000abd6db",
+  "subject": "docs: update quokkify/ci-kit to v4.3.4 (#572)",
+  "type": "docs",
+  "scope": null,
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 572
+ },
+ {
+  "sha": "efa17c977e0b1df0adced402789f2ce0f4e45ad3",
+  "subject": "deps(renovate): update renovate to v44.222.1 (#571)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 571
+ }
+]
