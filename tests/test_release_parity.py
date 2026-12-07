@@ -26,7 +26,8 @@ HARNESS = ROOT / "tests/release_please_17_versioning.cjs"
 TYPES = ["feat", "feature", "Feat", "fix", "deps(gradle)", "chore", "chore(deps)", "docs", "perf", "refactor",
          "revert", "ci", "test", "build", "style"]
 FORMS = ("{t}: a", "{t}!: a", "{t}: a\n\nBREAKING CHANGE: b", "{t}: a\n\nBREAKING-CHANGE: b")
-EXTRA = ("Merge branch 'x'", "fix: a\n\nRelease-As: 3.0.0", "docs: a\n\nRelease-As: 3.0.0")
+EXTRA = ("Merge branch 'x'", "fix: a\n\nRelease-As: 3.0.0", "docs: a\n\nRelease-As: 3.0.0",
+         "Merge branch 'x'\n\nRelease-As: 3.0.0", "wip: a\n\nRelease-As: 3.0.0")
 PAIR_MESSAGES = ["feat: a", "fix: a", "docs: a", "docs!: a", "chore: a", "deps(gradle): a", "Merge branch 'x'",
                  "fix: a\n\nRelease-As: 3.0.0"]
 HIDEABLE = ("chore", "docs", "style", "refactor", "test", "build", "ci", "deps", "perf", "revert", "feat", "fix")
@@ -101,7 +102,7 @@ class ReleasePleaseParityTests(unittest.TestCase):
             raise unittest.SkipTest(f"npm install release-please@17.6.0 failed: {message}")
 
     def test_generator_size(self) -> None:
-        self.assertEqual(len(parity_cases()), 1024)
+        self.assertEqual(len(parity_cases()), 1040)
 
     def test_version_py_matches_release_please(self) -> None:
         cases = parity_cases()
@@ -113,10 +114,10 @@ class ReleasePleaseParityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         expected = {row["id"]: row["version"] for row in json.loads(result.stdout)}
+        self.assertEqual(len(expected), len(cases))
         mismatches = [(case["id"], expected[case["id"]], ours(case)) for case in cases
                       if expected[case["id"]] != ours(case)]
         self.assertEqual(mismatches[:20], [])
-        self.assertEqual(len(expected), 1024)
 
 
 if __name__ == "__main__":
