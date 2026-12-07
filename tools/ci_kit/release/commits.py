@@ -243,12 +243,13 @@ def resolve_commit(sha: str, parents: Sequence[str], subject: str, body: str, gh
     return _with_override(commit, merged_shas(sha, body), gh, pulls_by_number)
 
 
-def _released_identity(repo: Path, last: str) -> tuple[set[int], set[str]]:
-    before = previous_tag(repo, last)
-    span = f"{before}..{last}" if before else last
+def _released_identity(repo: Path, last: str, fork_point: str | None) -> tuple[set[int], set[str]]:
+    """What `last` released that the range did not start from: everything `last` contains beyond `fork_point`, the
+    first parent of the range's oldest commit (the whole history of `last` when that commit is a root)."""
+    span = [last, "--not", fork_point] if fork_point else [last]
     numbers: set[int] = set()
     shas: set[str] = set()
-    for sha, _, subject, body in _log_records(repo, span):
+    for sha, _, subject, body in _log_records(repo, *span):
         shas.add(sha)
         pr = _PR_SUFFIX.search(subject)
         if pr:
@@ -262,15 +263,17 @@ def release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commi
     commits: list[Commit] = []
     trailers: dict[str, set[str]] = {}
     pulls_by_number: dict[int, Any] = {}
-    for sha, parents, subject, body in _log_records(repo, "--first-parent", span):
+    records = _log_records(repo, "--first-parent", span)
+    for sha, parents, subject, body in records:
         if len(parents) >= 2 and _is_back_merge(repo, parents, last):
             continue
         trailers[sha] = set(_CHERRY_PICK_TRAILER.findall(body))
         entries = resolve_commit(sha, parents, subject, body, gh, pulls_by_number)
         commits.extend(entry for entry in entries if not is_generated(entry.subject))
-    if last is None:
+    if last is None or not records:
         return commits
-    numbers, shas = _released_identity(repo, last)
+    oldest_parents = records[-1][1]
+    numbers, shas = _released_identity(repo, last, oldest_parents[0] if oldest_parents else None)
     return [
         commit for commit in commits
         if not (

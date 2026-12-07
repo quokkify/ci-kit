@@ -209,6 +209,29 @@ class ReleaseRangeTest(unittest.TestCase):
                          ["feat: b (#43)"])
         self.assertEqual(gh.calls, pulls(43))
 
+    def release_hotfix(self, version: str, subject: str) -> str:
+        self.repo.switch(f"release/{version}", start="main"); fix = self.repo.commit(subject)
+        self.repo.commit(f"chore(release): refresh {version}")
+        self.repo.switch("main"); self.repo.merge(f"release/{version}", f"Release {version}")
+        self.repo.tag(f"v{version}"); self.repo.set_origin_main()
+        return fix
+
+    def test_regression_guard_a_cherry_pick_stays_released_after_a_hotfix_release(self):
+        self.build_cherry_pick_history("feat: late feature (#42)")
+        self.release_hotfix("1.5.1", "fix: hot (#46)")
+        self.repo.switch("dev"); self.repo.merge("main", "Back-merge release 1.5.1 (#48)"); self.repo.commit("docs: d (#49)")
+        commits = release_range(self.repo.root, "v1.5.1", "dev", FakeGh(missing_pulls=True))
+        self.assertEqual([c.subject for c in commits], ["docs: d (#49)", "feat: b (#43)"])
+
+    def test_regression_guard_a_hotfix_picked_back_to_dev_is_not_released_again(self):
+        self.build_cherry_pick_history("fix: x (#42)")
+        hot = self.release_hotfix("1.5.1", "fix: hot")
+        self.repo.switch("dev"); self.repo.cherry_pick(hot)
+        self.release_hotfix("1.5.2", "fix: other hot (#51)")
+        self.repo.switch("dev"); self.repo.commit("feat: c (#60)")
+        commits = release_range(self.repo.root, "v1.5.2", "dev", FakeGh(missing_pulls=True))
+        self.assertEqual([c.subject for c in commits], ["feat: c (#60)", "feat: b (#43)"])
+
     def test_first_release_range_is_the_whole_history(self):
         self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.commit("docs: c (#1)")
         self.repo.set_origin_main()
