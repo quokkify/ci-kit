@@ -250,7 +250,9 @@ override block (inside one they are split, see the commit override), nested comm
 (`BEGIN_NESTED_COMMIT` stops the run), override markers written inside a line or in prose,
 `bump-patch-for-minor-pre-major` (no repository sets it).
 
-**Version files.** `plain` rewrites the file to `X.Y.Z\n`. `annotated` ports Release Please's
+**Version files.** `plain` rewrites the file to `X.Y.Z\n`; such a file must hold exactly one
+version line, and any other content is refused with an error that leaves the file untouched.
+`annotated` ports Release Please's
 generic updater: a line containing `x-release-please-version`, or lines between
 `x-release-please-start-version` and `x-release-please-end`, get their first SemVer replaced.
 The marker spelling is kept so ~35 README files need no edit.
