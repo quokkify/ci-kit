@@ -227,6 +227,12 @@ The repository also manages versions that are easy to miss with Renovate's built
   `pip-compile` manager bumps the `.in` pins together with `pyproject.toml` in one grouped PR,
   regenerates the locks, and refreshes transitive pins in its weekly lock file maintenance. Updates
   to `requirements/fleet*` never automerge and wait seven days after a release.
+- The reusable release-flow workflows that mint the release App token (`release-branch.yml`,
+  `release-tag.yml`, `release-back-merge.yml`) install from the same two locks, read from the
+  toolkit checkout, and then the toolkit itself with `--no-deps --no-build-isolation`, so the
+  token never shares an interpreter with an unpinned package. The locks pin exactly the `ci_kit`
+  runtime dependencies, so they cover the release commands; `release-guard.yml` holds no token
+  and keeps the plain install.
 - Toolkit release tags in Markdown and example YAML use the GitHub tags datasource.
 - The documented Compose health action release follows the same GitHub tag as the pinned action implementation.
 

@@ -47,9 +47,16 @@ jobs:
       # From here on Python runs isolated (-I) and outside the checkout, so
       # modules in the caller repository (a root pip/, json.py, yaml.py) are
       # never imported in place of the interpreter's or the toolkit's own.
+      # The token minted next can write tags and releases, so everything
+      # installed is hash-locked (the fleet locks, kept current by Renovate)
+      # and the toolkit itself brings no unpinned dependency.
       - name: Install ci-kit
         working-directory: ${{ runner.temp }}
-        run: python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"
+        run: |
+          set -euo pipefail
+          python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"
+          python -I -m pip install --require-hashes --no-deps --no-build-isolation -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"
+          python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"
       - name: Mint release token
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

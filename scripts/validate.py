@@ -1199,6 +1199,17 @@ RELEASE_FLOW_TOKEN_PERMISSIONS = {
     "release-back-merge": {"contents": "write", "pull-requests": "write", "workflows": "write"},
 }
 
+RELEASE_FLOW_PLAIN_INSTALL_RUN = 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'
+# The jobs that mint the App token import only hash-locked code: the fleet locks, then the toolkit without dependencies.
+RELEASE_FLOW_LOCKED_INSTALL_RUN = (
+    "set -euo pipefail\n"
+    "python -I -m pip install --require-hashes --no-deps --only-binary=:all: "
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"\n'
+    "python -I -m pip install --require-hashes --no-deps --no-build-isolation "
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"\n'
+    'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"\n'
+)
+
 
 def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     """Validate a reusable release-flow workflow's trust boundaries."""
@@ -1267,9 +1278,13 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
             {key: value for key, value in step.items() if key != "name"}
             for step in job_steps if step.get("name") == "Install ci-kit"
         ]
-        if install != [{"working-directory": "${{ runner.temp }}",
-                        "run": 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'}]:
-            errors.append(f"{rel}: job {name}: Install ci-kit must pip-install .toolkit isolated from runner.temp")
+        locked = contract in RELEASE_FLOW_TOKEN_PERMISSIONS
+        expected_run = RELEASE_FLOW_LOCKED_INSTALL_RUN if locked else RELEASE_FLOW_PLAIN_INSTALL_RUN
+        if install != [{"working-directory": "${{ runner.temp }}", "run": expected_run}]:
+            errors.append(
+                f"{rel}: job {name}: Install ci-kit must pip-install .toolkit isolated from runner.temp"
+                + (", the hash-locked fleet requirements first and the toolkit with --no-deps" if locked else "")
+            )
         if job.get("secrets") == "inherit":
             errors.append(f"{rel}: job {name} must not use secrets: inherit")
     if {name: job.get("permissions") for name, job in jobs.items()} != RELEASE_FLOW_JOB_PERMISSIONS[contract]:

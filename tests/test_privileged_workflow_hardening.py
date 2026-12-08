@@ -193,6 +193,48 @@ class FleetLockedInstallTests(unittest.TestCase):
             self.assertNotIn("minimumReleaseAge", later)
 
 
+
+RELEASE_TOKEN_WORKFLOWS = ("release-branch.yml", "release-tag.yml", "release-back-merge.yml")
+RELEASE_LOCKED_INSTALL_COMMANDS = [
+    'python -I -m pip install --require-hashes --no-deps --only-binary=:all: '
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"',
+    'python -I -m pip install --require-hashes --no-deps --no-build-isolation '
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"',
+    'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"',
+]
+
+
+class ReleaseFlowLockedInstallTests(unittest.TestCase):
+    """Regression guard: the jobs that mint the release App token import only hash-locked code.
+
+    They reuse the fleet locks, which pin exactly the ci_kit runtime dependencies (see
+    test_fleet_inputs_match_the_ci_kit_runtime_dependencies) and which Renovate keeps current."""
+
+    def test_token_jobs_install_only_from_the_hash_locks_then_the_toolkit_without_dependencies(self) -> None:
+        for name in RELEASE_TOKEN_WORKFLOWS:
+            with self.subTest(workflow=name):
+                (job,) = load(WORKFLOWS / name)["jobs"].values()
+                install = step_named(job, "Install ci-kit")
+                self.assertEqual(install["working-directory"], "${{ runner.temp }}")
+                commands = [line.strip() for line in install["run"].splitlines() if line.strip().startswith("python ")]
+                self.assertEqual(commands, RELEASE_LOCKED_INSTALL_COMMANDS)
+                self.assertTrue(install["run"].startswith("set -euo pipefail\n"))
+                self.assertNotRegex(install["run"], r"[A-Za-z0-9_.-]+==")
+                steps = job["steps"]
+                self.assertLess(steps.index(install), steps.index(step_named(job, "Mint release token")))
+
+    def test_the_locks_the_token_jobs_install_are_the_fleet_locks(self) -> None:
+        installed = {
+            re.search(r'requirements/[\w.-]+\.lock', command).group(0)
+            for command in RELEASE_LOCKED_INSTALL_COMMANDS if " -r " in command
+        }
+        self.assertEqual(installed, set(FLEET_LOCKS))
+
+    def test_the_guard_holds_no_token_and_keeps_the_plain_install(self) -> None:
+        (job,) = load(WORKFLOWS / "release-guard.yml")["jobs"].values()
+        self.assertEqual(step_named(job, "Install ci-kit")["run"], 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"')
+
+
 class ReleaseFleetSecretTests(unittest.TestCase):
     """Regression guard: the release driver hands the fleet updater only FLEET_UPDATE_TOKEN."""
 
@@ -338,11 +380,14 @@ class ReleaseFlowAppTokenTests(unittest.TestCase):
             (job_id,) = permissions
             with self.subTest(contract=contract):
                 job = load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]
-                install = {key: value for key, value in step_named(job, "Install ci-kit").items() if key != "name"}
-                self.assertEqual(
-                    install,
-                    {"working-directory": "${{ runner.temp }}", "run": 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'},
-                )
+                install = step_named(job, "Install ci-kit")
+                self.assertEqual(set(install), {"name", "working-directory", "run"})
+                self.assertEqual(install["working-directory"], "${{ runner.temp }}")
+                commands = [line.strip() for line in install["run"].splitlines() if line.strip() != "set -euo pipefail"]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertTrue(command.startswith("python -I -m pip install "), command)
+                    self.assertIn('"$GITHUB_WORKSPACE/.toolkit', command)
 
     def test_token_steps_run_outside_the_caller_checkout(self) -> None:
         for contract in self.TOKEN_WORKFLOWS:
