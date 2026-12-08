@@ -213,20 +213,20 @@ class StatefulGhPullTests(HarnessTestCase):
         self.assertEqual(self.origin.subject(merge), "Merge pull request #1 from acme/release/1.3.0")
         self.assertEqual((self.gh.prs[1]["merge_commit_sha"], self.gh.prs[1]["merged_at"]),
                          (merge, "2026-12-01T00:00:00Z"))
-        self.assertEqual(self.gh.api("GET", f"{R}/commits/{merge}/pulls"), [])
-        self.gh.default_branch = "main"
         self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{merge}/pulls")], [1])
 
-    def test_commit_pulls_lists_only_open_pulls_outside_the_default_branch(self):
+    def test_closed_pull_list_filters_by_state_base_and_head_and_carries_the_merge(self):
         self.origin.branch("release/1.3.0", "refs/heads/main")
-        head = self.origin.commit("chore(release): 1.3.0", branch="release/1.3.0")
+        self.origin.commit("chore(release): 1.3.0", branch="release/1.3.0")
         self.gh.api("POST", f"{R}/pulls", {"title": "Release 1.3.0", "head": "release/1.3.0", "base": "main"})
-        self.assertEqual(self.gh.default_branch, "dev")
-        self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{head}/pulls")], [1])
-        self.gh.merge(1)
-        self.assertEqual(self.gh.api("GET", f"{R}/commits/{head}/pulls"), [])
-        self.origin.merge("main", "dev", "Back-merge release 1.3.0 (#2)")
-        self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{head}/pulls")], [1])
+        query = f"{R}/pulls?state=closed&base=main&head=acme%3Arelease%2F1.3.0&per_page=100"
+        self.assertEqual(self.gh.api("GET", query), [])
+        merge = self.gh.merge(1)
+        (listed,) = self.gh.api("GET", query)
+        self.assertEqual((listed["number"], listed["merge_commit_sha"], listed["merged_at"]),
+                         (1, merge, "2026-12-01T00:00:00Z"))
+        self.assertEqual(self.gh.api("GET", query.replace("base=main", "base=dev")), [])
+        self.assertEqual(self.gh.api("GET", query.replace("1.3.0&", "1.4.0&")), [])
 
     def test_head_filter_matches_the_owner_of_the_head_repository(self):
         self.origin.branch("back-merge/v1.3.0", "refs/heads/main")

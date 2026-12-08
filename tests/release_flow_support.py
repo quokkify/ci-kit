@@ -177,8 +177,6 @@ class StatefulGh:
     def __init__(self, origin: Origin) -> None:
         self.origin = origin
         self.repository = origin.repository
-        # GitHub's default branch: `commits/{sha}/pulls` lists merged pull requests only for its ancestors.
-        self.default_branch = "dev"
         self.calls: list[tuple[str, str, dict | None]] = []
         self.prs: dict[int, dict] = {}
         self.created_prs: list[dict] = []
@@ -338,16 +336,8 @@ class StatefulGh:
         return {"sha": self.merge(int(number)), "merged": True}
 
     def _commit_pulls(self, method, path, query, payload, sha):
-        """As GitHub documents it: for a commit outside the default branch only open pull requests are listed."""
-        listed = self._in_default_branch(sha)
         return [pull for _, pull in sorted(self.prs.items())
-                if sha in (pull.get("merge_commit_sha"), pull["head"]["sha"]) and (listed or pull["state"] == "open")]
-
-    def _in_default_branch(self, sha: str) -> bool:
-        if self.origin.rev_or_none(sha) is None:
-            return False
-        return _git_raw(self.origin.path, "merge-base", "--is-ancestor", sha, f"refs/heads/{self.default_branch}",
-                        check=False).returncode == 0
+                if sha in (pull.get("merge_commit_sha"), pull["head"]["sha"])]
 
     def _list_comments(self, method, path, query, payload, number):
         self._pull(method, path, number)

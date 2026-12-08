@@ -550,10 +550,10 @@ def _head_sha(pull: Mapping[str, Any]) -> str:
 def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
     """The merged same-repository `release/X.Y.Z` pull request into main whose merge commit is `sha`.
 
-    `commits/{sha}/pulls` cannot find it: GitHub lists only open pull requests for a commit outside the default
-    branch, and `dev` is the default. The version comes from the top CHANGELOG section at `sha`, the pull request
-    from the list of closed pull requests of `release/<version>` into main. A merge whose second parent is a
-    release commit and that no such pull request explains fails instead of passing as "not a release merge"."""
+    One deterministic read that carries the head-repository check: the version comes from the top CHANGELOG
+    section at `sha`, the pull request from the list of closed pull requests of `release/<version>` into main. A
+    merge whose second parent is a release commit and that no such pull request explains fails instead of passing
+    as "not a release merge"; any other push to main ends quietly."""
     version = top_version(run.repo, sha)
     if version is not None and re.fullmatch(_VERSION, version, re.ASCII):
         branch = f"{RELEASE_PREFIX}{version}"

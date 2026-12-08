@@ -181,10 +181,9 @@ class TagTests(GuardTagFixture):
         self.assertEqual(self.gh.writes(), [])
         self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
 
-    def test_tag_finds_the_release_merge_when_main_is_not_the_default_branch(self):
-        self.assertEqual(self.gh.default_branch, "dev")
-        self.assertEqual(self.gh.api("GET", f"{R}/commits/{self.merge}/pulls"), [])
-        self.gh.calls.clear()
+    def test_tag_finds_the_release_merge_without_the_commit_route(self):
+        self.gh.fail[("GET", f"{R}/commits/{self.merge}/pulls")] = ReleaseError(
+            f"gh api GET {R}/commits/{self.merge}/pulls failed: HTTP 502", status=502)
         self.assertEqual(self.tag(self.merge), 0)
         self.assertEqual(self.outputs()["released"], "true")
         self.assertEqual(self.gh.calls[0][:2], ("GET", f"{R}/pulls?state=closed&base=main&head=acme%3Arelease%2F1.3.0"
