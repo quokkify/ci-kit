@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-dev-main-release-flow-design.md`
 
+> **Executed on 2026-12-08.** Where a task's step text differs from the code on the branch or from the design's section "Amendments after implementing Plan 2 (2026-12-08)", the code and that section are authoritative.
+
 ## Deviations from the contract
 
 None that rename or re-sign a contract item. Additions and decisions the contract leaves open:
@@ -18,7 +20,7 @@ None that rename or re-sign a contract item. Additions and decisions the contrac
 2. `flow.py` signatures (the contract writes `...`) are fixed in Task 2's Interfaces block: every command takes a `Run` context as its first argument.
 3. `prepare(...)` keeps its contract signature; it finds the renderer through the environment variable `CI_KIT_RENDERER` (set by the workflows to `.toolkit/scripts/enrich_release_notes.py`), falling back to `scripts/enrich_release_notes.py` next to the source tree.
 4. The four workflows are added to `tools/ci_kit/workflow_inputs.json` through a new `RELEASE_WORKFLOWS` tuple in `tools/ci_kit/inputs.py`, not through `WORKFLOWS`: `WORKFLOWS` keys are module names that drive `ci-kit plan` matrices (`tools/ci_kit/cli.py:57`, `tools/ci_kit/plan.py:243`).
-5. Error codes `CIK-REL-001` to `CIK-REL-014` are taken by this plan. Plan 3's `doctor` should number from `CIK-REL-020`.
+5. Error codes `CIK-REL-001` to `CIK-REL-015` are taken by this plan. Plan 3's `doctor` should number from `CIK-REL-020`.
 6. If Plan 3 merged first and `tools/ci_kit/cli.py` already has a `release` group, Task 5 extends that group instead of creating it.
 
 ## Global Constraints
@@ -26,18 +28,18 @@ None that rename or re-sign a contract item. Additions and decisions the contrac
 - Branch `feat/release-flow-commands` (one branch for all tasks). Never commit to `main`. Do not create or move tags. No push, PR or GitHub write from the implementer.
 - Conventional Commits. Each commit leaves `python scripts/validate.py --static` green (it needs `copier` and `actionlint` on `PATH`; it runs every `tests/test_*.py` suite through `scripts/run_test_suites.py`).
 - Plan 1 (engine core) is merged. Use its names exactly: `ReleaseError(message, *, status=None)` (`exit_code`; `.status` parsed from gh's `(HTTP NNN)`), `NothingToRelease` (exit 3), `Gh(repository, *, token_env="GH_TOKEN").api(method, path, payload=None)`, `ReleaseConfig`, `load_config(repo_root)`, `Commit`, `TAG_PATTERN` (matched with `re.ASCII`, so only ASCII digits make a release tag), `GENERATED_SUBJECT_PREFIX = "chore(release):"`, `to_render_json(commits) -> list[dict]`, `is_generated(subject) -> bool`, `last_tag(repo, ref="origin/main")`, `previous_tag(repo, tag)`, `release_range(repo, last, head, gh)`, `next_version(last, commits, config, *, bump="auto", version=None)`, `Bump`, `update_version_files(repo, config, version) -> list[Path]`, `check_version_files(repo, config, version) -> list[str]`, renderer mode `--render-release` and `top_section_info(changelog_text)`.
-- Plan 1 facts this plan relies on: `Gh.api("POST", "graphql", payload)` runs `gh api --method POST graphql --input -` with `payload` as the JSON body; `release_range` returns commits newest first; `next_version` treats `version=""` as no override and does not check whether the tag exists (`cut` and `refresh` keep that check); the renderer replaces the top section when its version matches, whatever its date. `release_range` reads `GET repos/{r}/pulls/{n}` once for every distinct `(#N)` in the range (the commit override of Plan 1 Task 9a; a 404 means no override, any other failure raises), and prints one `::notice::` line per applied override; an override block with `BEGIN_NESTED_COMMIT` or without its end line raises `ReleaseError`. `is_generated` treats every subject that starts with `chore(release):` as generated. Plan 1's test helpers live in `tests/release_test_support.py` (`FakeGh(repository="acme/widget", responses=..., missing_pulls=False)` with scripted responses; `missing_pulls=True` answers every unlisted `GET repos/{r}/pulls/{n}` with a 404; `GitRepo`).
+- Plan 1 facts this plan relies on: `Gh.api("POST", "graphql", payload)` runs `gh api --method POST graphql --input -` with `payload` as the JSON body; `release_range` returns commits newest first; `next_version` treats `version=""` as no override and does not check whether the tag exists (`cut` and `refresh` keep that check); the renderer replaces the top section when its version matches, whatever its date. `release_range` reads `GET repos/{r}/pulls/{n}` once for every distinct `(#N)` in the range (the commit override of Plan 1 Task 9a; a 404 means no override, any other failure raises), and prints one `::notice::` line per applied override; an override block with `BEGIN_NESTED_COMMIT` or without its end line raises `ReleaseError`. `is_generated` accepts exactly `chore(release): X.Y.Z`, `chore(release): refresh X.Y.Z`, `Release X.Y.Z (#N)`, `Back-merge release X.Y.Z (#N)` and Release Please's release subjects (narrowed in Task 2). Plan 1's test helpers live in `tests/release_test_support.py` (`FakeGh(repository="acme/widget", responses=..., missing_pulls=False)` with scripted responses; `missing_pulls=True` answers every unlisted `GET repos/{r}/pulls/{n}` with a 404; `GitRepo`).
 - Branch names are constants, not configuration: `dev`, `main`, `release/X.Y.Z`, `back-merge/vX.Y.Z`. Remote name `origin`.
 - Generated commit subjects: `chore(release): X.Y.Z` (cut) and `chore(release): refresh X.Y.Z` (refresh).
 - PR titles: `Release X.Y.Z` (head `release/X.Y.Z`, base `main`); `Back-merge release X.Y.Z` (head `back-merge/vX.Y.Z`, base `dev`).
 - Release PR notes markers, exact: `<!-- ci-kit:release-notes:start -->` and `<!-- ci-kit:release-notes:end -->`.
 - Tag `vX.Y.Z`, lightweight, created at the release merge SHA, never moved. GitHub Release name `vX.Y.Z`, `make_latest: "true"`.
-- Back-merge: `mergeable` polled for up to 60 s; merge wait bounded by input `timeout-minutes` (default 60).
+- Back-merge: `mergeable` polled for up to 60 s; merge wait bounded by input `timeout-minutes` (default 45, at most 50: the App token lives 60 minutes).
 - Exit codes: 0 success, 1 refusal or failure (`ReleaseError`), 3 nothing to release.
-- In the four reusable workflows: top-level `permissions: contents: read`; caller checked out with `persist-credentials: false`; toolkit checked out from `${{ job.workflow_repository }}` at `${{ job.workflow_sha }}` into `.toolkit` exactly as `.github/workflows/validate.yml:28-44` does; ci-kit installed with `python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"` from `${{ runner.temp }}`; no `pull_request_target`; no `secrets: inherit`; `RELEASE_APP_PRIVATE_KEY` only in `release-branch.yml`, `release-tag.yml`, `release-back-merge.yml`.
+- In the four reusable workflows: top-level `permissions: contents: read`; caller checked out with `persist-credentials: false`; toolkit checked out from `${{ job.workflow_repository }}` at `${{ job.workflow_sha }}` into `.toolkit` exactly as `.github/workflows/validate.yml:28-44` does; ci-kit installed from `${{ runner.temp }}` with `python -I -m pip install`: in the three workflows that mint the App token, first `requirements/fleet-build.lock` and `requirements/fleet.lock` with `--require-hashes --no-deps`, then the toolkit with `--no-deps --no-build-isolation`; in `release-guard.yml`, `python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"`; no `pull_request_target`; no `secrets: inherit`; `RELEASE_APP_PRIVATE_KEY` only in `release-branch.yml`, `release-tag.yml`, `release-back-merge.yml`.
 - Pins, exact: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`, `actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0` with `python-version: "3.15"`, `actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0` (latest release on 2026-12-07; verified by reading its `action.yml`).
 - Workflow expressions reach shell only through `env:`; no `${{ inputs.* }}`, `${{ steps.* }}` or `${{ github.event.* }}` inside a `run:` script.
-- `release_flow` defaults to `release-please`; with that answer every rendered file is byte-identical to today's render.
+- `release_flow` defaults to `release-please`; with that answer every rendered file except `.copier-answers.release.yml` (which gains the `release_flow` answer) is byte-identical to today's render.
 - Never write a private key or anything matching `BEGIN ... PRIVATE KEY` into tests or fixtures: `scripts/validate.py` rejects that pattern repository-wide.
 - Repository is public: no machine paths, personal names, internal URLs or tokens in committed files.
 - No skipped, focused or assertion-free tests; no TODO placeholders.
@@ -48,7 +50,7 @@ None that rename or re-sign a contract item. Additions and decisions the contrac
 2. The owner ticked checklist items or wrote under the notes, or deleted the markers, before a refresh: only the marked block changes, and a body without markers gets the block appended rather than replaced wholesale (Task 2 tests `test_refresh_replaces_only_the_marked_notes_block`, `test_refresh_appends_notes_block_when_markers_were_removed`).
 3. Re-run of `create-release-branch` after the branch push succeeded and the PR call failed, while a new `feat` landed on `dev` in between: the computed version no longer matches the branch, so the run refuses instead of opening a PR for a stale branch (Task 2 test `test_cut_rerun_refuses_when_dev_moved_to_another_version`).
 4. Re-run of `back-merge` after the owner pushed a conflict resolution to `back-merge/vX.Y.Z`: the branch is ahead of the release SHA and must be kept and reused, not reported as foreign (Task 4 test `test_back_merge_keeps_a_branch_the_owner_advanced`).
-5. A same-named `release/X.Y.Z` head from a fork: `guard` rejects it and `tag` treats its merge as "not a release merge" (Task 3 tests `test_guard_rejects_fork_release_head`, `test_tag_ignores_fork_release_head`).
+5. A same-named `release/X.Y.Z` head from a fork: `guard` rejects it and `tag` rejects its pull request; a merge that carries a release commit then fails loudly (Task 3 tests `test_guard_rejects_fork_release_head`, `test_tag_rejects_fork_release_head`).
 
 ---
 
@@ -82,7 +84,7 @@ None that rename or re-sign a contract item. Additions and decisions the contrac
 - Consumes (Plan 1): `ReleaseConfig`, `last_tag`, `release_range`, `update_version_files`, `check_version_files`, `to_render_json`, `is_generated`, `Gh`, renderer `--render-release` and `top_section_info`.
 - Produces in `prepare.py`:
   - `@dataclass(frozen=True) class Prepared: changed: bool; notes: str; source_sha: str; paths: tuple[str, ...]`
-  - `prepare(repo: Path, *, version: str, repository: str, date: str, config: ReleaseConfig, gh: Gh) -> Prepared`
+  - `prepare(repo: Path, *, version: str, repository: str, date: str, config: ReleaseConfig, gh: Gh, commits: Sequence[Commit] | None = None) -> Prepared` (`cut` passes the range it computed; `None` makes `prepare` compute it); refuses a `CHANGELOG.md` that is a symbolic link or not a regular file
   - `check(repo: Path, *, version: str, config: ReleaseConfig) -> list[str]`
   - `source_commit(repo: Path, ref: str = "HEAD") -> str` — newest commit on the first-parent history of `ref` whose subject is not generated by `commits.is_generated` (so neither a `chore(release):` commit nor a Release Please `chore(main): release X.Y.Z (#N)` commit can anchor the notes, which matters for the first release after a migration).
   - `load_renderer() -> types.ModuleType` — imports the renderer script by path (used by `check`, `flow.tag`, `flow` date handling).
@@ -183,10 +185,10 @@ def test_renderer_lookup_fails_with_an_actionable_error(self):   # CI_KIT_RENDER
   - Renderer path: `os.environ[RENDERER_ENV]` when set, else `Path(__file__).resolve().parents[3] / "scripts/enrich_release_notes.py"`; missing file → `ReleaseError("renderer not found at <path>; set CI_KIT_RENDERER to the toolkit's scripts/enrich_release_notes.py")`. `load_renderer()` uses `importlib.util.spec_from_file_location` (the pattern of `tests/test_enrich_release_notes.py:23`), cached.
   - `prepare`: create an empty `CHANGELOG.md` if absent; `last = last_tag(repo)`; `commits = release_range(repo, last, "HEAD", gh)`; write `commits.json` as `json.dumps(to_render_json(commits))` and `notes.md` into a `tempfile.TemporaryDirectory`; run the renderer through a private `_render(argv: list[str], cwd: Path) -> None` (`subprocess.run(argv, cwd=tmp, check=False)`, non-zero → `ReleaseError` with its stderr) with argv `[sys.executable, "-I", <renderer>, "--render-release", "--repository", repository, "--version", version, *(["--previous-tag", last] if last else []), "--date", date, "--commits", ..., "--changelog", str(repo / CHANGELOG), "--notes-out", ..., "--source-sha", source_commit(repo)]`; then `update_version_files`; `paths` = `CHANGELOG.md` plus the returned paths relative to `repo`; `changed` = `git status --porcelain -- <paths>` non-empty; `notes` = `notes.md` stripped.
   - `check`: offline (no `gh` parameter; only `git` and file reads). Produces exactly the strings in the test, then appends `check_version_files(...)`.
-  - Open items from Plan 1's final review, decided in this task:
-    - Range once per command (review M11): `cut` computes `release_range` for the version and `prepare` computes it again, and the renderer then fetches every pull request a third time through `_source_prs`. Either let `prepare` take the commits (and the pull requests `release_range` already fetched) from its caller, or state in this task that the repeated lookups are accepted and why.
-    - A transient API failure inside the renderer degrades a notes entry to the commit subject with only a warning, and the guard cannot see degraded notes. `prepare` must fail on that warning, or feed the renderer the pull requests the engine already holds.
-    - The override decides the version while the pull request title decides the notes entry (review M2): a commit `feat: big thing (#12)` overridden to `fix: small thing` gives a patch bump and notes that count one new feature. Carry the overriding message into the entry (type, summary and breaking from the `Commit`), or document the behaviour in the Releasing chapter (Task 8).
+  - Open items from Plan 1's final review, decided:
+    - Range once per command (review M11): `prepare` takes the keyword-only `commits` from its caller; `cut` passes the range it computed, `refresh` lets `prepare` compute it. The renderer's own pull request lookup stays (it needs title, body and labels a `Commit` does not carry).
+    - A pull request lookup in the renderer that fails for a reason other than a 404 fails `--render-release` (non-zero exit), so `prepare` raises `ReleaseError`; a deterministic answer (404, not merged, another repository) keeps degrading to the commit subject with its warning.
+    - The override decides the version, the pull request title and body decide the notes entry (review M2); documented in the Releasing chapter (Task 8), no renderer change.
   - All `git` calls go through one private `_git(repo, *args) -> str` that passes `-c core.hooksPath=/dev/null`.
 
 - [ ] **Step 4: Run** `python -m unittest tests.test_release_prepare -v`, then `python scripts/validate.py --static`. Expected: all PASS; `static validation: OK`.
@@ -226,15 +228,16 @@ class Run:
 def cut(run: Run, *, ref: str, bump: Bump = "auto", version: str | None = None, dry_run: bool = False) -> int
 def refresh(run: Run, *, ref: str) -> int
 # Task 3: guard(run, *, head_ref, head_repository) ; tag(run, *, sha)
-# Task 4: back_merge(run, *, tag, sha, timeout_minutes=60, clock=time.monotonic, sleep=time.sleep)
+# Task 4: back_merge(run, *, tag, sha, timeout_minutes=45, clock=time.monotonic, sleep=time.sleep)
 
 RELEASE_BRANCH = re.compile(r"^release/((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$")
 NOTES_START = "<!-- ci-kit:release-notes:start -->"
 NOTES_END = "<!-- ci-kit:release-notes:end -->"
 def release_pr_body(version: str, notes: str) -> str
-def replace_notes_block(body: str, notes: str) -> str   # replace between markers; append "\n\n" + block when markers are missing
+def replace_notes_block(body: str, notes: str) -> str   # replace from the first start marker to the last end marker; append "\n\n" + block when markers are missing
 def write_outputs(path: Path | None, values: Mapping[str, str]) -> None   # appends key=value lines; refuses a value containing "\n"
-def report(error: ReleaseError) -> int   # prints "::error title=<code>::<escaped>" under Actions, else the plain message to stderr; returns error.exit_code
+def report(error: ReleaseError) -> int   # prints "::error title=<code>::<escaped>" to stdout under Actions, else the plain message to stderr; returns error.exit_code
+# every flow and CLI test that asserts on stderr runs with GITHUB_ACTIONS removed from the environment
 ```
 
 - Each command catches `ReleaseError` (including `NothingToRelease`) and returns `report(error)`; it never raises to the CLI. Escaping reuses `_annotations`, `_escape_data`, `_escape_property` from `tools/ci_kit/cli.py:21-30` (imported at the top of `flow.py`; `cli.py` imports `flow` lazily inside its handlers, as it already does for `update` and `add` at lines 89 and 110, so there is no import cycle). The code is the leading `CIK-REL-\d{3}` of the message when present, else `ci-kit release`.
@@ -243,9 +246,9 @@ def report(error: ReleaseError) -> int   # prints "::error title=<code>::<escape
 | Code | Registry text | Message (exact start; `<…>` are values) |
 |---|---|---|
 | `CIK-REL-001` | Release branch can only be cut from dev | `CIK-REL-001 create-release-branch runs on dev, not <ref>: run the Release workflow from the dev branch` |
-| `CIK-REL-002` | Another release is open | `CIK-REL-002 finish or cancel the open release first: <branch>` + ` (<PR url>)` when a PR exists |
-| `CIK-REL-003` | main is not an ancestor of dev | `CIK-REL-003 back-merge pending: main is not an ancestor of dev; ` + `merge <PR url>` or `open a back-merge pull request from main into dev and merge it with a merge commit` |
-| `CIK-REL-004` | The release tag already exists | `CIK-REL-004 tag v<X.Y.Z> already exists; set the version input to an unreleased version` |
+| `CIK-REL-002` | Another release is open | `CIK-REL-002 finish or cancel the open release first: <branch>` + ` (<PR url>)` when a PR exists, or ` (released as v<X.Y.Z>: delete the branch)` when its tag exists; several branches are joined by `, `. A resumable branch cut from another commit: `CIK-REL-002 finish or cancel the open release first: <branch> was cut from <parent>, not from <head>: delete the branch to cut again` |
+| `CIK-REL-003` | main is not an ancestor of dev | `CIK-REL-003 back-merge pending: main is not an ancestor of dev; ` + `merge <PR url>` or `re-run the back-merge job of the last Release run, or create back-merge/<last tag> at origin/main, open its pull request into dev and merge it with a merge commit` |
+| `CIK-REL-004` | The release tag already exists | `CIK-REL-004 tag v<X.Y.Z> already exists` (the fixed part); the advice after `; ` is per command, for `cut`: `set the version input to an unreleased version` |
 | `CIK-REL-005` | Release branch name or version is invalid | `CIK-REL-005 <ref> is not release/X.Y.Z` or `CIK-REL-005 <X.Y.Z> is not greater than the last release <A.B.C>` |
 
 - Runbooks `docs/errors/CIK-REL-00N.md`: first line `# CIK-REL-00N`, a one-sentence summary, then `## Cause`, `## Fix`, `## Example` (enforced by `tests/test_ci_kit_codes.py:27-32`), in the style of `docs/errors/CIK-ADD-001.md`. Fix sections use the design's recovery wording (section 5.6 table and "Reference semantics, mapped").
@@ -267,7 +270,7 @@ def test_cut_refuses_when_main_is_not_an_ancestor_of_dev(self):   # main has a c
     self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; merge https://github.com/acme/widget/pull/40", stderr)
 def test_cut_back_merge_pending_without_pr_says_how_to_open_one(self):   # same state, no open back-merge PR
     self.assertEqual(cut(run, ref="refs/heads/dev"), 1)
-    self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; open a back-merge pull request from main into dev and merge it with a merge commit", stderr)
+    self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; re-run the back-merge job of the last Release run, or create back-merge/v1.2.0 at origin/main, open its pull request into dev and merge it with a merge commit", stderr)
 def test_cut_refuses_when_the_tag_exists(self):                   # tag v1.3.0 exists elsewhere
     self.assertEqual(cut(run, ref="refs/heads/dev"), 1)
     self.assertIn("CIK-REL-004 tag v1.3.0 already exists; set the version input to an unreleased version", stderr)
@@ -380,10 +383,10 @@ def test_report_escapes_workflow_commands(self):
 - [ ] **Step 2: Run** `python -m unittest tests.test_release_flow_cut_refresh -v`. Expected: FAIL, `ci_kit.release.flow` missing.
 
 - [ ] **Step 3: Implement `cut` and `refresh` in `flow.py`** following design 5.1 "What each command does". Decisions the design leaves open, fixed here:
-  - Open release branches: `GET repos/{r}/git/matching-refs/heads/release/`. Open PR lookup: `GET repos/{r}/pulls?state=open&head={owner}:{branch}` (plus `&base=main` for release PRs, `&base=dev` for back-merges).
-  - `cut` order: ref check (001) → compute `last`, range on `HEAD`, `next_version` (exit 3 here) → release-branch check: none → continue; exactly `release/<computed>` whose tip subject is `chore(release): <computed>` and no open PR → jump to the PR step; anything else → 002 → `git merge-base --is-ancestor origin/main HEAD` else 003 (link: the open PR into `dev` whose head starts `back-merge/`) → tag check `GET repos/{r}/git/ref/tags/v<V>` (404 = absent) else 004 → dry run → `prepare` with `date=run.today` → `git switch -c release/<V>`, `git add -- <paths>`, `git commit -m "chore(release): <V>"` → push.
-  - Create-only push (design 5.1 step 6): `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force-with-lease=refs/heads/release/<V>: origin HEAD:refs/heads/release/<V>` (empty expected value = the ref must not exist). The credential-helper prefix is the one pinned for the existing enrich job at `tests/test_privileged_workflow_hardening.py:245-247`. Rejection → `CIK-REL-002 finish or cancel the open release first: release/<V>`. Release commits go through Git, not the Git Data API (design section 7 leaves the choice): local bare repositories then exercise the real push semantics in tests.
-  - Refresh push: same credential prefix, plain `git push origin HEAD:refs/heads/release/<V>` (fast-forward only; a concurrent push makes it fail and the newer push's own run converges).
+  - Open release branches: `GET repos/{r}/git/matching-refs/heads/release/`. Open PR lookup: `GET repos/{r}/pulls?state=open&head={owner}:{branch}` (plus `&base=main` for release PRs, `&base=dev` for back-merges), keeping only a pull request whose `head.repo.full_name` is this repository.
+  - `cut` order: ref check (001) → compute `last`, range on `HEAD`, `next_version` (exit 3 here) → release-branch check: none → continue; exactly `release/<computed>` whose tip subject is `chore(release): <computed>`, no open PR, and whose tip's parent is `HEAD` → jump to the PR step (skipping the ancestor and tag checks); the same branch with another parent → 002 (cut from another commit); anything else → 002 → `git merge-base --is-ancestor origin/main HEAD` else 003 (link: the open PR into `dev` from this repository whose head starts `back-merge/`) → tag check `GET repos/{r}/git/ref/tags/v<V>` (404 = absent) else 004 → dry run → `prepare` with `date=run.today` → `git switch -c release/<V>`, `git add -- <paths>`, `git commit -m "chore(release): <V>"` → push.
+  - Create-only push (design 5.1 step 6): `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force-with-lease=refs/heads/release/<V>: origin HEAD:refs/heads/release/<V>` (empty expected value = the ref must not exist). The credential-helper prefix is the one pinned for the existing enrich job at `tests/test_privileged_workflow_hardening.py:245-247`. The push runs with `--porcelain`; only a lease rejection (`[rejected] (stale info)` for the ref) → `CIK-REL-002 finish or cancel the open release first: release/<V>`; any other refusal → `git push origin HEAD:refs/heads/release/<V> was refused: <summary>` followed by each `remote:` line. Release commits go through Git, not the Git Data API (design section 7 leaves the choice): local bare repositories then exercise the real push semantics in tests.
+  - Refresh works on the branch tip: fetch `release/<V>` first; `HEAD` an ancestor of the tip → switch to the tip; the branch no longer contains `HEAD` → fail (`release/<V> no longer contains <head>, the commit this run checked out ...`). Refresh push: same credential prefix, `git push --porcelain origin HEAD:refs/heads/release/<V>` (fast-forward only); a `[rejected]` summary → `release/<V> moved while this run refreshed it (<summary>): run the `Release` workflow on release/<V> to refresh its new tip`; any other refusal as in `cut`.
   - Refresh date: if `section_at(repo, "HEAD", V)` exists, reuse the `(YYYY-MM-DD)` at the end of its heading line; otherwise `run.today`. The renderer replaces a top section of the same version whatever its date, so passing `run.today` would rewrite the heading; reusing the date is what keeps a refresh on a later day a no-op.
   - PR step (shared by `cut` and `refresh`): open PR exists → `PATCH repos/{r}/pulls/{n}` with `replace_notes_block(body, notes)` only when it differs; none → `POST repos/{r}/pulls` with `title`, `head`, `base: main`, `body: release_pr_body(V, notes)`. On the resumed `cut` path, `notes = section_at(repo, "origin/release/<V>", V)` after `git fetch origin release/<V>`.
   - `release_pr_body` text (exact):
@@ -394,7 +397,7 @@ This pull request releases {version}. Merge it with a merge commit; `main` allow
 Merging tags the merge commit `v{version}`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v{version}` into `dev`, which merges itself.
 
 Before merging
-- [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then push to `release/{version}` or re-run the refresh job.
+- [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then run the `Release` workflow on `release/{version}`.
 - [ ] Every fix for this release was merged into `dev` first and cherry-picked here with `git cherry-pick -x`.
 - [ ] `Release guard` and the required checks are green.
 
@@ -411,8 +414,8 @@ To cancel, close this pull request and delete `release/{version}`; the next cut 
 
   - Dry-run summary (Markdown appended to `run.step_summary`): `### Release <V> (dry run)`, the commit subjects as a bullet list, then the notes. A commit whose subject comes from a pull request's commit override is flagged in that list (for example `(override from #N)`), so the operator sees that a pull request body, not the commit, decided the entry; the job log carries the engine's notice too.
   - `Gh` error detail (open item of Plan 1 Task 1): `Gh.api` reports an HTTP failure as `gh api METHOD PATH failed: HTTP N` and drops the rest of `gh`'s stderr (for example `Validation Failed`), so a bare `HTTP 422` on PR creation cannot be diagnosed. Fix it, test first, before any write command of this task ships.
-  - Generated subjects (review M6, moved here by ruling): narrow `commits.is_generated` from the `chore(release):` prefix to the exact subjects the commands write (`chore(release): X.Y.Z`, `chore(release): refresh X.Y.Z`) plus Release Please's release commits, and include the form a merged release or back-merge pull request takes once `resolve_commit` names a merge commit by its pull request title (`Release X.Y.Z (#N)`, `Back-merge release X.Y.Z (#N)`), with a regression test that a human `chore(release): …` subject stays in the range. Until then the prefix is reserved.
-  - Same version below the top (review M1): the renderer compares only the top section of `CHANGELOG.md`. In the hotfix-while-open scenario (release `1.2.1` while `release/1.3.0` is open, then `origin/main` merged into the open branch), a `CHANGELOG.md` conflict resolved with `1.2.1` on top of `1.3.0` makes the next refresh add a second `1.3.0` section while the guard passes. Decide here, with a test of that scenario: replace the section in place, move it to the top, or refuse with a code.
+  - Generated subjects (review M6), decided: `commits.is_generated` accepts exactly `chore(release): X.Y.Z`, `chore(release): refresh X.Y.Z`, `Release X.Y.Z (#N)`, `Back-merge release X.Y.Z (#N)` and Release Please's release commits; a human `chore(release): …` subject stays in the range. Only the caller's refresh `if` still keys on the prefix.
+  - Same version below the top (review M1), decided: move it to the top. The renderer removes every section of the version, wherever it is, and writes the new one on top.
   - Outputs: `version`, `branch`, `pull-request` (the PR `html_url`), empty strings for keys a path does not produce.
 - [ ] **Step 4: Add codes 001-005 to `CODES` and write their five runbooks.**
 - [ ] **Step 5: Run** `python -m unittest tests.test_release_flow_cut_refresh tests.test_ci_kit_codes -v`, then `python scripts/validate.py --static`. Expected: all PASS.
@@ -441,7 +444,7 @@ git commit -m "feat(release): cut and refresh release branches"
 |---|---|---|
 | `CIK-REL-006` | Pull request into main is not a release | `CIK-REL-006 only \`release/X.Y.Z\` merges into \`main\`; retarget this PR to \`dev\`` (exact, design 5.1) |
 | `CIK-REL-007` | Release branch does not contain main | `CIK-REL-007 <head_ref> does not contain main: merge origin/main into it and push` |
-| `CIK-REL-008` | Release branch is not prepared | `CIK-REL-008 <head_ref> is not prepared: <problems joined by "; ">; re-run the refresh job` |
+| `CIK-REL-008` | Release branch is not prepared | `CIK-REL-008 <head_ref> is not prepared: <problems joined by "; ">; run the `Release` workflow on <head_ref>`, or for an unreadable version file `CIK-REL-008 <head_ref> is not prepared: <error>; fix it on the branch and push` |
 | `CIK-REL-009` | Release tag points at another commit | `CIK-REL-009 tag v<V> points at <other>, not <sha>; a release tag is never moved` |
 | `CIK-REL-010` | Release merge has no CHANGELOG section | `CIK-REL-010 CHANGELOG.md at <sha> has no <V> section on top` |
 | `CIK-REL-011` | Release merge tree differs from the release branch | `CIK-REL-011 merge commit <sha> does not have the tree of release/<V>` |
@@ -471,7 +474,7 @@ def test_guard_requires_main_in_the_head(self):           # hotfix release v1.2.
     self.assertIn("CIK-REL-007 release/1.3.0 does not contain main: merge origin/main into it and push", stderr)
 def test_guard_rejects_stale_notes(self):                # cherry-pick pushed, no refresh
     self.assertEqual(guard(run, head_ref="release/1.3.0", head_repository="acme/widget"), 1)
-    self.assertIn(f"CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from {old}, the branch head is {new}; re-run the refresh job", stderr)
+    self.assertIn(f"CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from {old}, the branch head is {new}; run the `Release` workflow on release/1.3.0", stderr)
 def test_guard_rejects_stale_version_file(self):          # commit on the head resets version.txt to "1.2.0\n", then refresh-free
     self.assertEqual(guard(run, head_ref="release/1.3.0", head_repository="acme/widget"), 1)
     problems = check_version_files(repo, config, "1.3.0")
@@ -522,8 +525,8 @@ def test_tag_requires_merge_tree_equal_to_release_head(self):   # merge commit m
 
 - [ ] **Step 2: Run** `python -m unittest tests.test_release_flow_guard_tag -v`. Expected: FAIL, `guard`/`tag` not defined.
 - [ ] **Step 3: Implement.**
-  - `guard`: order = head name and same-repository (006) → `GET`-free tag check through `git rev-parse -q --verify refs/tags/v<V>` (the checkout fetched tags; the check stays offline) (004) → `V > last_tag(repo)` (005) → `git merge-base --is-ancestor origin/main HEAD` (007) → `check(repo, version=V, config=run.config)` (008).
-  - `tag`: `GET repos/{r}/commits/{sha}/pulls`; the release PR is the one with `merged_at` set, `base.ref == "main"`, `merge_commit_sha == sha`, `head.repo.full_name == run.repository` and `RELEASE_BRANCH` matching `head.ref`. Then: `git rev-parse <sha>^{tree}` must equal `<sha>^2^{tree}` (011; the R5 fallback of design section 8, kept active so a platform difference refuses instead of tagging an unreviewed tree); `section_at(repo, sha, V)` (010); tag: `POST repos/{r}/git/refs {"ref": "refs/tags/v<V>", "sha": sha}`, on 422 read `GET repos/{r}/git/ref/tags/v<V>` and compare `object.sha` (same → continue, other → 009); Release: `GET repos/{r}/releases/tags/v<V>`, 404 → `POST repos/{r}/releases {"tag_name", "name": "v<V>", "body", "make_latest": "true"}`, else `PATCH repos/{r}/releases/{id} {"body"}` when the body differs.
+  - `guard`: order = head name and same-repository (006) → `V > last_tag(repo)` (005) → `GET`-free tag check through `git rev-parse -q --verify refs/tags/v<V>` (the checkout fetched tags; the check stays offline) (004) → `git merge-base --is-ancestor origin/main HEAD` (007) → `check(repo, version=V, config=run.config)` (008).
+  - `tag`: one `GET repos/{r}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`; among the pull requests with `merge_commit_sha == sha`, the first with `merged_at` set, `base.ref == "main"` and `head.repo.full_name == run.repository` is the merge's PR, a release when `RELEASE_BRANCH` matches `head.ref`. When none matched and the second parent of `sha` has a generated subject (`is_generated`), fail without a code: `<sha> merges the release commit <p2> (<subject>) but none of the last 100 closed pull requests into main from <repo> has it as its merge commit (rejected: <url> <reason>; ...): merge a release only through its release pull request`. Then: `<sha>^2` must equal the PR's `head.sha` and `git rev-parse <sha>^{tree}` must equal `<sha>^2^{tree}` (011; the R5 fallback of design section 8, kept active so a platform difference refuses instead of tagging an unreviewed tree); a second parent missing from the checkout fails with its own message (fetch-depth 0); `section_at(repo, sha, V)` (010); tag: `POST repos/{r}/git/refs {"ref": "refs/tags/v<V>", "sha": sha}`, on 422 read `GET repos/{r}/git/ref/tags/v<V>` and compare `object.sha` (same → continue, other → 009); Release: `GET repos/{r}/releases/tags/v<V>`, 404 → `POST repos/{r}/releases {"tag_name", "name": "v<V>", "body", "make_latest": "true"}`, else `PATCH repos/{r}/releases/{id} {"body"}` when the body differs.
 - [ ] **Step 4: Add codes 006-011 and their runbooks.**
 - [ ] **Step 5: Run** `python -m unittest tests.test_release_flow_guard_tag tests.test_ci_kit_codes -v`, then `python scripts/validate.py --static`. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "feat(release): guard release pull requests and tag release merges"` (with the files above added).
@@ -539,14 +542,15 @@ def test_tag_requires_merge_tree_equal_to_release_head(self):   # merge commit m
 
 **Interfaces:**
 - Consumes: Task 2 `Run`, `report`, `write_outputs`.
-- Produces: `back_merge(run: Run, *, tag: str, sha: str, timeout_minutes: int = 60, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> int`, output `pull-request`. Constants `MERGEABLE_WAIT_SECONDS = 60`, `MERGEABLE_POLL_SECONDS = 5`, `MERGE_POLL_SECONDS = 30`, `CONFLICT_MARKER = "<!-- ci-kit:back-merge-conflict -->"`, `MAX_TIMEOUT_MINUTES = 100`.
+- Produces: `back_merge(run: Run, *, tag: str, sha: str, timeout_minutes: int = 45, clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> int`, output `pull-request`. Constants `MERGEABLE_WAIT_SECONDS = 60`, `MERGEABLE_POLL_SECONDS = 5`, `MERGE_POLL_SECONDS = 30`, `CONFLICT_MARKER = "<!-- ci-kit:back-merge-conflict -->"`, `MAX_TIMEOUT_MINUTES = 50`.
 - Codes:
 
 | Code | Registry text | Message |
 |---|---|---|
 | `CIK-REL-012` | Back-merge branch does not contain the release | `CIK-REL-012 back-merge/v<V> exists but does not contain <sha>` |
-| `CIK-REL-013` | Back-merge conflicts with dev | `CIK-REL-013 back-merge/v<V> conflicts with dev: resolution steps are on <url>; auto-merge stays armed` |
-| `CIK-REL-014` | Back-merge did not merge in time | `CIK-REL-014 <url> was not merged within <N> minutes; auto-merge stays armed` or `CIK-REL-014 <url> was closed without merging` |
+| `CIK-REL-013` | Back-merge conflicts with dev | `CIK-REL-013 back-merge/v<V> conflicts with dev: resolution steps are on <url>; ` + `auto-merge stays armed` when armed, else `auto-merge is not armed, re-run the back-merge job after resolving the conflict` |
+| `CIK-REL-014` | Back-merge did not merge in time | `CIK-REL-014 <url> was not merged within <N> minutes; ` + `auto-merge stays armed` when armed, else `auto-merge is not armed (<reason>), re-run the back-merge job`; + `; the last poll failed: <error>` when the last poll failed; or `CIK-REL-014 <url> was closed without merging` |
+| `CIK-REL-015` | Back-merge was merged without a merge commit | `CIK-REL-015 <url> was merged without a merge commit: <sha> is not in dev; re-run the back-merge job to open a new pull request and let it merge with a merge commit` |
 
 - [ ] **Step 1: Write the failing tests**, one per starting state (design 5.9 item 4: "from every starting state"). Fixture: tagged release merge `M` on `main`, `dev` without it; `StatefulGh`; `clock`/`sleep` fakes where `sleep(s)` advances `clock` by `s`.
 
@@ -601,7 +605,7 @@ def test_back_merge_falls_back_to_direct_merge_when_auto_merge_is_refused(self):
     self.assertIn(("PUT", "repos/acme/widget/pulls/1/merge", {"merge_method": "merge", "sha": M}), gh.writes())
     self.assertIn("::warning::auto-merge unavailable (Pull request is in clean status); merging in this run when the checks pass", stdout)
 def test_back_merge_validates_inputs(self):     # caller errors: no CIK code, the message names the bad input
-    for kwargs, word in (({"tag": "1.3.0"}, "tag"), ({"sha": "abc"}, "sha"), ({"timeout_minutes": 0}, "timeout"), ({"timeout_minutes": 101}, "timeout")):
+    for kwargs, word in (({"tag": "1.3.0"}, "tag"), ({"sha": "abc"}, "sha"), ({"timeout_minutes": 0}, "timeout"), ({"timeout_minutes": 51}, "timeout")):
         with self.subTest(**kwargs):
             self.assertEqual(back_merge(run, **{"tag": "v1.3.0", "sha": M, **kwargs}), 1)
             self.assertIn(word, stderr)
@@ -612,10 +616,10 @@ def test_back_merge_validates_inputs(self):     # caller errors: no CIK code, th
 - [ ] **Step 3: Implement** design 5.5 steps 1-6, each run from the top:
   1. `git fetch origin dev`; `git merge-base --is-ancestor <sha> origin/dev` → output empty `pull-request`, return 0.
   2. `GET repos/{r}/git/ref/heads/back-merge/v<V>`: 404 → `POST repos/{r}/git/refs {"ref": "refs/heads/back-merge/v<V>", "sha": sha}`; present → `git fetch origin back-merge/v<V>` and require `sha` to be an ancestor of it (012).
-  3. Open PR (`head={owner}:back-merge/v<V>`, `base=dev`) or `POST repos/{r}/pulls {"title": "Back-merge release <V>", "head", "base": "dev", "body"}` with body: ``Merges release <V> (`v<V>`, <sha>) back into `dev` so that `main` is an ancestor of `dev` again. Auto-merge is armed with a merge commit; do not squash.``
-  4. GraphQL through `gh.api("POST", "graphql", {"query": ..., "variables": {"id": node_id}})`: query `node(id:) { ... on PullRequest { autoMergeRequest { mergeMethod } } }`; when null, mutation `enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE})`. A `ReleaseError` or a response with `errors` switches to direct mode (R1 fallback, design section 8) and prints `::warning::auto-merge unavailable (<message>); merging in this run when the checks pass`.
-  5. Poll `GET pulls/{n}` every `MERGEABLE_POLL_SECONDS` up to `MERGEABLE_WAIT_SECONDS` while `mergeable` is `None`; `False` → post the conflict comment unless a comment with `CONFLICT_MARKER` exists (`GET repos/{r}/issues/{n}/comments`), then 013.
-  6. Poll every `MERGE_POLL_SECONDS` until `timeout_minutes`: `merged` → 0; `state == "closed"` → 014; direct mode and `mergeable_state == "clean"` → `PUT repos/{r}/pulls/{n}/merge {"merge_method": "merge", "sha": head.sha}` (the `--match-head-commit` guard of R1). Timeout → 014.
+  3. Open PR (`head={owner}:back-merge/v<V>`, `base=dev`, head repository this repository) or `POST repos/{r}/pulls {"title": "Back-merge release <V>", "head", "base": "dev", "body"}` with body: ``Merges release <V> (`v<V>`, <sha>) back into `dev` so that `main` is an ancestor of `dev` again. The release automation merges it with a merge commit; do not squash or rebase it.``
+  4. GraphQL through `gh.api("POST", "graphql", {"query": ..., "variables": {"id": node_id}})`: query `node(id:) { ... on PullRequest { autoMergeRequest { mergeMethod } } }`; unless it is armed with `MERGE`, mutation `enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE})`. A `ReleaseError`, a response with `errors`, or `data` without the confirmation switches to direct mode (R1 fallback, design section 8) and prints `::warning::auto-merge unavailable (<message>); merging in this run when the checks pass`.
+  5. Poll `GET pulls/{n}` every `MERGEABLE_POLL_SECONDS` up to `MERGEABLE_WAIT_SECONDS` while `mergeable` is `None`; `False` → post the conflict comment unless a comment with `CONFLICT_MARKER` exists (`GET repos/{r}/issues/{n}/comments`), then 013. The comment's paragraph after the steps follows the mode (armed or direct).
+  6. Poll every `MERGE_POLL_SECONDS` until `timeout_minutes`; a poll that fails without a status or with a 5xx is retried until the timeout and a 4xx fails: `merged` → re-check that `sha` is an ancestor of `origin/dev` (else 015), then 0; `state == "closed"` → 014; direct mode and `mergeable_state == "clean"` → `PUT repos/{r}/pulls/{n}/merge {"merge_method": "merge", "sha": head.sha}` (the `--match-head-commit` guard of R1). Timeout → 014.
   Both GraphQL calls go through `Gh.api("POST", "graphql", payload)`, which Plan 1 implements as `gh api --method POST graphql --input -` with the payload as the JSON body.
 - [ ] **Step 4: Add codes 012-014 and runbooks** (013's Fix section carries the same four commands as the PR comment).
 - [ ] **Step 5: Run** `python -m unittest tests.test_release_flow_back_merge tests.test_ci_kit_codes -v`, then `python scripts/validate.py --static`. Expected: PASS.
@@ -640,7 +644,7 @@ def test_back_merge_validates_inputs(self):     # caller errors: no CIK code, th
 | `refresh` | `--ref` (required) |
 | `guard` | `--head-ref`, `--head-repository` (both required) |
 | `tag` | `--sha` (required) |
-| `back-merge` | `--tag`, `--sha` (required), `--timeout-minutes` (int, default 60) |
+| `back-merge` | `--tag`, `--sha` (required), `--timeout-minutes` (int, default 45) |
 
   Each handler builds `Run(repo=Path(args.repo).resolve(), repository=args.repository, gh=Gh(args.repository), config=load_config(repo), today=datetime.now(timezone.utc).date().isoformat(), github_output=..., step_summary=...)` and returns the command's exit code; a `ReleaseError` from `load_config` returns `flow.report(error)`.
 
@@ -701,12 +705,12 @@ def test_existing_commands_are_unchanged(self):
 
 | Workflow | Inputs (type, default) | Secrets | Outputs | Job id | Job `permissions` | App token `permission-*` |
 |---|---|---|---|---|---|---|
-| `release-branch.yml` | `mode` (string, required, `cut`/`refresh`), `bump` (string, `auto`), `version` (string, `""`), `dry-run` (boolean, `false`), `app-id` (string, required) | `RELEASE_APP_PRIVATE_KEY` (required) | `version`, `branch`, `pull-request` | `run` | `contents: read` | `contents: write`, `pull-requests: write`, `workflows: write` |
+| `release-branch.yml` | `mode` (string, required, `cut`/`refresh`), `bump` (string, `auto`), `version` (string, `""`), `dry-run` (boolean, `false`), `client-id` (string, required) | `RELEASE_APP_PRIVATE_KEY` (required) | `version`, `branch`, `pull-request` | `run` | `contents: read` | `contents: write`, `pull-requests: write`, `workflows: write` |
 | `release-guard.yml` | none | none | none | `verify` | `contents: read`, `pull-requests: read` | — (uses `github.token`) |
-| `release-tag.yml` | `app-id` | `RELEASE_APP_PRIVATE_KEY` | `released`, `version`, `tag`, `sha` | `tag` | `contents: read` | `contents: write`, `pull-requests: read` |
-| `release-back-merge.yml` | `tag`, `sha`, `app-id` (string, required), `timeout-minutes` (number, `60`) | `RELEASE_APP_PRIVATE_KEY` | `pull-request` | `back-merge` | `contents: read` | `contents: write`, `pull-requests: write`, `workflows: write` |
+| `release-tag.yml` | `client-id` | `RELEASE_APP_PRIVATE_KEY` | `released`, `version`, `tag`, `sha` | `tag` | `contents: read` | `contents: write`, `pull-requests: read` |
+| `release-back-merge.yml` | `tag`, `sha`, `client-id` (string, required), `timeout-minutes` (number, `45`) | `RELEASE_APP_PRIVATE_KEY` | `pull-request` | `back-merge` | `contents: read` | `contents: write`, `pull-requests: write`, `workflows: write` |
 
-  `workflows: write` follows the App permission set of design 5.8 and risk R3 (a back-merge or release branch whose history touches `.github/workflows/**`); drop it from both tokens if the rehearsal shows it is not needed. Required string inputs get `default: ""` in the table only where `extract_inputs` (`tools/ci_kit/inputs.py:17-26`) needs one: it reads `default` or falls back to `""`/`false`, and has no fallback for `number`, so `timeout-minutes` must declare `default: 60`.
+  `workflows: write` follows the App permission set of design 5.8 and risk R3 (a back-merge or release branch whose history touches `.github/workflows/**`); drop it from both tokens if the rehearsal shows it is not needed. Required string inputs get `default: ""` in the table only where `extract_inputs` (`tools/ci_kit/inputs.py:17-26`) needs one: it reads `default` or falls back to `""`/`false`, and has no fallback for `number`, so `timeout-minutes` must declare `default: 45`.
 
 - `release-branch.yml`, exact shape (the other three follow it; differences listed below):
 
@@ -720,7 +724,7 @@ on:
       bump: {type: string, default: auto}
       version: {type: string, default: ""}
       dry-run: {type: boolean, default: false}
-      app-id: {type: string, required: true}
+      client-id: {type: string, required: true}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {required: true}
     outputs:
@@ -745,12 +749,12 @@ jobs:
       - name: Check out repository        # actions/checkout pin, fetch-depth: 0, persist-credentials: false
       - name: Check out toolkit           # identical to .github/workflows/validate.yml:28-34
       - name: Set up Python               # setup-python pin, python-version "3.15"
-      - name: Install ci-kit              # working-directory: ${{ runner.temp }}; python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"
+      - name: Install ci-kit              # working-directory: ${{ runner.temp }}; set -euo pipefail, the two fleet locks with --require-hashes --no-deps, then .toolkit with --no-deps --no-build-isolation
       - name: Mint release token
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ inputs.app-id }}
+          client-id: ${{ inputs.client-id }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
@@ -792,10 +796,10 @@ jobs:
             --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY" "${args[@]}"
 ```
 
-  The identity lookup is the documented recipe of `actions/create-github-app-token` v3.4.0's README ("Get GitHub App User ID"). `client-id` receives the value of the org variable `RELEASE_APP_ID`: unverified that an App ID is accepted there (GitHub accepts either the client ID or the App ID as the JWT issuer); if the rehearsal shows otherwise, switch the input to the deprecated `app-id:` of the same action, which still exists in v3.4.0.
+  The identity lookup is the documented recipe of `actions/create-github-app-token` v3.4.0's README ("Get GitHub App User ID"). `client-id` receives the value of the org variable `RELEASE_APP_CLIENT_ID`, which holds the App's Client ID (the action's README defines the input as "GitHub App Client ID").
   - `release-guard.yml`: no token step, no identity step; checkout `ref: ${{ github.event.pull_request.head.sha }}`; run step env `GH_TOKEN: ${{ github.token }}`, `CI_KIT_RENDERER` as above, `HEAD_REF: ${{ github.head_ref }}`, `HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}`; command `ci-kit release guard --repo "$GITHUB_WORKSPACE" --repository "$GITHUB_REPOSITORY" --head-ref "$HEAD_REF" --head-repository "$HEAD_REPOSITORY"`; job `timeout-minutes: 10`. Job id `verify`, no `name`, so the check context in the caller is `Release guard / verify` (design 5.4; Plan 3 confirms it before writing it into a ruleset).
   - `release-tag.yml`: checkout `ref: ${{ github.sha }}`; no identity step (it writes refs and releases only through the API); command `ci-kit release tag ... --sha "$GITHUB_SHA"`; job `timeout-minutes: 10`.
-  - `release-back-merge.yml`: no identity step; env `TAG`, `SHA`, `TIMEOUT_MINUTES` from inputs; command `ci-kit release back-merge ... --tag "$TAG" --sha "$SHA" --timeout-minutes "$TIMEOUT_MINUTES"`; job `timeout-minutes: 110` (the CLI caps the wait at `MAX_TIMEOUT_MINUTES = 100`).
+  - `release-back-merge.yml`: no identity step; env `TAG`, `SHA`, `TIMEOUT_MINUTES` from inputs; command `ci-kit release back-merge ... --tag "$TAG" --sha "$SHA" --timeout-minutes "$TIMEOUT_MINUTES"`; job `timeout-minutes: 60` (the CLI caps the wait at `MAX_TIMEOUT_MINUTES = 50`; the App token lives 60 minutes).
 
 - Validator `release_flow_workflow_errors(path, contract)` reports, prefixed with the repository-relative path:
   1. top-level `permissions` is exactly `{"contents": "read"}`;
@@ -804,9 +808,13 @@ jobs:
   4. a step named `Check out toolkit` has `with` exactly `{"repository": "${{ job.workflow_repository }}", "ref": "${{ job.workflow_sha }}", "path": ".toolkit", "persist-credentials": False}` (the shape `allure_publisher_workflow_errors` already pins at `scripts/validate.py:1781-1782`);
   5. job `permissions` equal `RELEASE_FLOW_JOB_PERMISSIONS[contract]`;
   6. `RELEASE_APP_PRIVATE_KEY` appears in the text if and only if `contract != "release-guard"`; when present it is declared `required: true` under `workflow_call.secrets` and used only as `private-key` of the one `actions/create-github-app-token@` step, whose `permission-*` inputs equal `RELEASE_FLOW_TOKEN_PERMISSIONS[contract]` and which comes after `Install ci-kit`;
-  7. no job has `secrets: inherit`; no `run:` contains `${{`.
+  7. no job has `secrets: inherit`; no `run:` contains `${{`;
+  8. each job's step names are exactly, in order, `Check out repository`, `Check out toolkit`, `Set up Python`, `Install ci-kit`, `Mint release token` (not in `release-guard`), `Resolve release identity` (only in `release-branch`), `Run release command`;
+  9. per step name, `RELEASE_FLOW_STEP_SHAPES` fixes the action (`actions/checkout`, `actions/setup-python`, `actions/create-github-app-token`, or a run step) and the exact key set; every `uses` is pinned to a 40-character SHA; a `uses` that starts with `.` is refused; the token step is found by name or by action and must be one step with both;
+  10. `Install ci-kit` has exactly `working-directory: ${{ runner.temp }}` and the run text `RELEASE_FLOW_LOCKED_INSTALL_RUN` in the three token-holding workflows, `RELEASE_FLOW_PLAIN_INSTALL_RUN` in `release-guard`;
+  11. no job sets `env`, `defaults`, `container` or `services`.
   Module level: run it for the four workflows; every other `.github/workflows/*.yml` must not contain `RELEASE_APP_PRIVATE_KEY`; every `tests/fixtures/release-flow-workflows/<contract>/invalid-*.yml` must produce at least one error.
-- Fixtures (each a copy of the real workflow with one breach): `release-branch/invalid-persist-credentials.yml`, `release-branch/invalid-toolkit-ref.yml` (`ref: main`), `release-branch/invalid-top-permissions.yml` (`contents: write`), `release-branch/invalid-token-before-install.yml`, `release-branch/invalid-inline-input.yml` (`run: echo ${{ inputs.version }}`), `release-branch/invalid-token-scope.yml` (adds `permission-administration: write`), `release-guard/invalid-app-secret.yml`, `release-guard/invalid-pull-request-target.yml`, `release-tag/invalid-secrets-inherit.yml`.
+- Fixtures (each a copy of the real workflow with one breach): `release-branch/invalid-persist-credentials.yml`, `release-branch/invalid-toolkit-ref.yml` (`ref: main`), `release-branch/invalid-top-permissions.yml` (`contents: write`), `release-branch/invalid-token-before-install.yml`, `release-branch/invalid-inline-input.yml` (`run: echo ${{ inputs.version }}`), `release-branch/invalid-token-scope.yml` (adds `permission-administration: write`), `release-guard/invalid-app-secret.yml`, `release-guard/invalid-pull-request-target.yml`, `release-tag/invalid-secrets-inherit.yml`; added while executing: `release-branch/invalid-checkout-order.yml`, `invalid-install-source.yml`, `invalid-key-outside-token.yml`, `invalid-secret-optional.yml`, `invalid-step-action.yml`, `invalid-local-action.yml`, `invalid-step-keys.yml`, `invalid-job-env.yml`, `invalid-job-defaults.yml`, `invalid-job-container.yml`, `invalid-job-services.yml`, `release-tag/invalid-extra-step.yml`, `invalid-job-permissions.yml`, `invalid-token-step-action.yml`, `invalid-unlocked-install.yml`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `tests/test_ci_kit_inputs.py::test_table_matches_workflows` compares against `{name: extract_inputs(...) for name in (*WORKFLOWS.values(), *RELEASE_WORKFLOWS)}`; add `test_release_workflow_inputs`:
@@ -815,8 +823,8 @@ jobs:
 def test_release_workflow_inputs(self):
     table = load_inputs()
     self.assertEqual(table["release-guard"], {})
-    self.assertEqual(table["release-back-merge"]["timeout-minutes"], {"type": "number", "default": 60})
-    self.assertEqual(set(table["release-branch"]), {"mode", "bump", "version", "dry-run", "app-id"})
+    self.assertEqual(table["release-back-merge"]["timeout-minutes"], {"type": "number", "default": 45})
+    self.assertEqual(set(table["release-branch"]), {"mode", "bump", "version", "dry-run", "client-id"})
     self.assertEqual(table["release-branch"]["dry-run"], {"type": "boolean", "default": False})
 ```
 
@@ -867,7 +875,7 @@ publish_permissions: {{ (release_publish_permissions if release_publish_workflow
 {%- endif %}
 ```
 
-- Workflow template: `{% if release_flow == 'branch' %}<branch caller>{% else %}<today's file, unchanged>{% endif %}`. The branch caller is the design 5.1 YAML with these fixed details: every `${{ … }}` wrapped in `{% raw %}…{% endraw %}`; ci-kit references `quokkify/ci-kit/.github/workflows/<name>.yml@{{ toolkit_version }}`; job-level `permissions` on every ci-kit call (`create-release-branch`, `refresh-release-branch`, `tag-release`, `back-merge`: `{contents: read}`; `release-guard`: `{contents: read, pull-requests: read}`); `secrets: {RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}}` on the three privileged calls; `with.app-id: ${{ vars.RELEASE_APP_ID }}` on them; `back-merge.with` = `{tag: ${{ needs.tag-release.outputs.tag }}, sha: ${{ needs.tag-release.outputs.sha }}, app-id: …}`; the `publish` job only `{% if release_publish_workflow %}`, `uses: ./{{ release_publish_workflow }}`, `permissions` rendered from `release_publish_permissions` in mapping order, `secrets: inherit`; without it `back-merge` has `needs: tag-release` and `if: needs.tag-release.outputs.released == 'true'`.
+- Workflow template: `{% if release_flow == 'branch' %}<branch caller>{% else %}<today's file, unchanged>{% endif %}`. The branch caller is the design 5.1 YAML with these fixed details: every `${{ … }}` wrapped in `{% raw %}…{% endraw %}`; ci-kit references `quokkify/ci-kit/.github/workflows/<name>.yml@{{ toolkit_version }}`; job-level `permissions` on every ci-kit call (`create-release-branch`, `refresh-release-branch`, `tag-release`, `back-merge`: `{contents: read}`; `release-guard`: `{contents: read, pull-requests: read}`); `secrets: {RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}}` on the four privileged calls; `with.client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}` on them; `back-merge.with` = `{tag: ${{ needs.tag-release.outputs.tag }}, sha: ${{ needs.tag-release.outputs.sha }}, client-id: …}`; `create-release-branch.if` = `github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')`; `refresh-release-branch.if` = `startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) && !inputs.dry-run`; the `publish` job only `{% if release_publish_workflow %}`, `uses: ./{{ release_publish_workflow }}`, `permissions` rendered from `release_publish_permissions` in mapping order, `secrets: inherit`; without it `back-merge` has `needs: tag-release` and `if: needs.tag-release.outputs.released == 'true'`.
 
 - [ ] **Step 1: Capture the golden before editing.** Render `release` with defaults and `toolkit_version=v99.0.0` (`render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})`) and save `.github/workflows/release.yml` as `tests/fixtures/release-module/release-please-release.yml`.
 - [ ] **Step 2: Write the failing tests** in `tests/test_modules_render.py` (new methods in `ModuleRenderTests` unless noted):
@@ -884,7 +892,7 @@ def test_branch_flow_workflow_shape(self):
     jobs = yaml.safe_load(workflow)["jobs"]
     self.assertEqual(set(jobs), {"create-release-branch", "refresh-release-branch", "release-guard", "tag-release", "back-merge"})
     self.assertEqual(jobs["release-guard"]["name"], "Release guard")
-    self.assertEqual(jobs["refresh-release-branch"]["if"], "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.event.head_commit.message, 'chore(release):')")
+    self.assertEqual(jobs["refresh-release-branch"]["if"], "startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) && !inputs.dry-run")
     self.assertEqual(jobs["back-merge"]["needs"], "tag-release")
     self.assertEqual(jobs["create-release-branch"]["uses"], "quokkify/ci-kit/.github/workflows/release-branch.yml@v99.0.0")
     for name in ("create-release-branch", "refresh-release-branch", "tag-release", "back-merge"):
@@ -952,13 +960,13 @@ def test_release_option_validators(self):                      # in ModuleOption
 
   Subsections and the facts each must state (wording free, facts exact):
   - `### Normal release`: run the `Release` workflow from `dev` (inputs `bump` `auto|patch|minor|major`, `version` `X.Y.Z`, `dry-run`); it opens `Release X.Y.Z` into `main`; merge with a merge commit; tag, GitHub Release, publish and back-merge follow; start with `dry-run: true` on a new repository.
-  - `### Fix before release`: fix PR into `dev`, then `git cherry-pick -x <sha>` onto `release/X.Y.Z` and push; the notes refresh themselves; the version never changes.
+  - `### Fix before release`: fix PR squash-merged into `dev`, then `git cherry-pick -x <sha>` of its squash commit onto `release/X.Y.Z` and push; the notes refresh themselves; the version never changes. An edited pull request title or body reaches the notes through a manual run, `gh workflow run release.yml --ref release/X.Y.Z` (it ignores `bump` and `version`; with `dry-run: true` it runs nothing). The `chore(release):` subject prefix is reserved on release branches.
   - `### Cancel`: close the PR, delete `release/X.Y.Z`; the next cut computes the same version.
-  - `### Hotfix`: `git switch -c release/X.Y.(Z+1) origin/main`, commit the fix, push; the refresh job writes the notes and opens the PR. With a release already open: release the hotfix first, then merge `origin/main` into the open `release/X.Y.Z` (`Release guard` demands it).
+  - `### Hotfix`: `git switch -c release/X.Y.(Z+1) origin/main`, commit the fix, push; the refresh job writes the notes and opens the PR. With a release already open: release the hotfix first, then merge `origin/main` into the open `release/X.Y.Z` (`Release guard` demands it at the next push to the release branch). One release is cut from `dev` at a time.
   - `### Roll forward`: never move or delete a tag; revert through a hotfix.
-  - Pull request bodies (open item of Plan 1 Task 9a): a pull request's body stays a release input until the release is cut, because a `BEGIN_COMMIT_OVERRIDE` block in it replaces the merged commit's message, also after merge; an applied override is announced by a `::notice::` line in the job log; a `BEGIN_NESTED_COMMIT` marker or an unterminated block added late stops the cut until the body is edited. The override is read only when both markers stand alone on a line.
-  - `### When a job fails`: a table with the rows of design 5.6 that apply to consumers (create-release-branch, refresh-release-branch, release-guard, tag-release, publish, back-merge), columns "Failure leaves", "Recovery", and the matching `CIK-REL-*` code linked to `https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/<code>.md`.
-  - The one-time setup: org variable `RELEASE_APP_ID`, org secret `RELEASE_APP_PRIVATE_KEY`, both granted to this repository.
+  - Pull request bodies (open item of Plan 1 Task 9a): a pull request's body stays a release input until its release is merged, and after the cut it no longer changes the version, because a `BEGIN_COMMIT_OVERRIDE` block in it replaces the merged commit's message, also after merge; an applied override is announced by a `::notice::` line in the job log; a `BEGIN_NESTED_COMMIT` marker or an unterminated block added late stops the cut until the body is edited. The override is read only when both markers stand alone on a line.
+  - `### When a job fails`: a table with the rows of design 5.6 that apply to consumers (create-release-branch, refresh-release-branch, release-guard, tag-release, publish, back-merge), columns "Failure leaves", "Recovery", and the matching `CIK-REL-*` code linked to `https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/<code>.md`, plus rows for "nothing to release" (exit 3, red; the way out is `bump`) and an empty `RELEASE_APP_CLIENT_ID`. The re-run advice is limited to transient failures; the `refresh-release-branch` row for `CIK-REL-005` covers a last release of this version or a later one.
+  - The one-time setup: the App installed with `Contents`, `Pull requests` and `Workflows` read and write; org variable `RELEASE_APP_CLIENT_ID` (the App's Client ID, from its settings page), org secret `RELEASE_APP_PRIVATE_KEY`, both granted to this repository.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -967,7 +975,7 @@ def test_core_guide_has_releasing_chapter(self):
     guide = render_tree(shared_template_repo(), None, {"module": "core", "toolkit_version": PIN})["docs/ci-kit.md"].decode()
     for heading in ("## Releasing", "### Normal release", "### Fix before release", "### Cancel", "### Hotfix", "### Roll forward", "### When a job fails"):
         self.assertIn(f"\n{heading}\n", guide)
-    for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_ID", "RELEASE_APP_PRIVATE_KEY",
+    for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY",
                  f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
         self.assertIn(text, guide)
     self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
