@@ -1241,9 +1241,9 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     if not isinstance(jobs, dict) or not all(isinstance(job, dict) for job in jobs.values()):
         return [f"{rel}: jobs must be a mapping of job mappings"]
     errors: list[str] = []
-    for key in workflow:
-        if ("on" if key is True else key) not in RELEASE_FLOW_ROOT_KEYS:
-            errors.append(f"{rel}: workflow root key {key} is forbidden; only {', '.join(RELEASE_FLOW_ROOT_KEYS)} are allowed")
+    for field in workflow:
+        if ("on" if field is True else field) not in RELEASE_FLOW_ROOT_KEYS:
+            errors.append(f"{rel}: workflow root key {field} is forbidden; only {', '.join(RELEASE_FLOW_ROOT_KEYS)} are allowed")
     if workflow.get("permissions") != {"contents": "read"}:
         errors.append(f"{rel}: top-level permissions must be exactly contents: read")
     triggers = workflow.get("on", workflow.get(True))
@@ -1273,13 +1273,13 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
         if shape is None:
             errors.append(f"{rel}: step {step.get('name')!r} is not a step of the release workflows")
             continue
-        action, keys = shape
+        action, allowed = shape
         if action is not None and not re.fullmatch(rf"{re.escape(action)}@[0-9a-f]{{40}}", uses):
             errors.append(f"{rel}: step {step.get('name')!r} must use {action}@<sha>, not {uses or 'a run script'}")
         if action is None and "uses" in step:
             errors.append(f"{rel}: step {step.get('name')!r} must be a run step, not {uses}")
-        if set(step) != keys:
-            errors.append(f"{rel}: step {step.get('name')!r} keys must be exactly {sorted(keys)}, not {sorted(step)}")
+        if set(step) != allowed:
+            errors.append(f"{rel}: step {step.get('name')!r} keys must be exactly {sorted(allowed)}, not {sorted(step)}")
         if "${{" in str(step.get("run", "")):
             errors.append(
                 f"{rel}: run script of step {step.get('name')!r} must not interpolate ${{{{ }}}}; pass values through env"
@@ -1309,7 +1309,7 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
                 f"{rel}: job {name} must check out the toolkit from job.workflow_repository at job.workflow_sha into .toolkit"
             )
         install = [
-            {key: value for key, value in step.items() if key != "name"}
+            {field: value for field, value in step.items() if field != "name"}
             for step in job_steps if step.get("name") == "Install ci-kit"
         ]
         locked = contract in RELEASE_FLOW_TOKEN_PERMISSIONS
@@ -1323,44 +1323,44 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
             errors.append(f"{rel}: job {name} must run on {RELEASE_FLOW_RUNNER}, not {job.get('runs-on')!r}")
         if job.get("secrets") == "inherit":
             errors.append(f"{rel}: job {name} must not use secrets: inherit")
-        for key in RELEASE_FLOW_FORBIDDEN_JOB_KEYS:
-            if key in job:
-                errors.append(f"{rel}: job {name}: job-level {key} is forbidden; it would reach every step")
+        for field in RELEASE_FLOW_FORBIDDEN_JOB_KEYS:
+            if field in job:
+                errors.append(f"{rel}: job {name}: job-level {field} is forbidden; it would reach every step")
     if {name: job.get("permissions") for name, job in jobs.items()} != RELEASE_FLOW_JOB_PERMISSIONS[contract]:
         errors.append(f"{rel}: jobs and their permissions must be {RELEASE_FLOW_JOB_PERMISSIONS[contract]}")
-    secret = "RELEASE_APP_PRIVATE_KEY"
-    token_steps = [
+    reserved = "RELEASE_APP_PRIVATE_KEY"
+    mint_steps = [
         (name, step) for name, step in steps
         if str(step.get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@") or step.get("name") == RELEASE_FLOW_TOKEN_STEP
     ]
-    expected_token = RELEASE_FLOW_TOKEN_PERMISSIONS.get(contract)
-    if expected_token is None:
-        if secret in text or token_steps:
-            errors.append(f"{rel}: must not hold {secret} or mint an App token")
+    expected_scopes = RELEASE_FLOW_TOKEN_PERMISSIONS.get(contract)
+    if expected_scopes is None:
+        if reserved in text or mint_steps:
+            errors.append(f"{rel}: must not hold {reserved} or mint an App token")
         return errors
     call = triggers.get("workflow_call") if isinstance(triggers, dict) else None
     declared = call.get("secrets") if isinstance(call, dict) else None
     if (
         not isinstance(declared, dict)
-        or not isinstance(declared.get(secret), dict)
-        or declared[secret].get("required") is not True
+        or not isinstance(declared.get(reserved), dict)
+        or declared[reserved].get("required") is not True
     ):
-        errors.append(f"{rel}: {secret} must be declared required: true under workflow_call.secrets")
-    if len(token_steps) != 1 or not str(token_steps[0][1].get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@"):
+        errors.append(f"{rel}: {reserved} must be declared required: true under workflow_call.secrets")
+    if len(mint_steps) != 1 or not str(mint_steps[0][1].get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@"):
         errors.append(
             f"{rel}: must mint exactly one App token, in the step {RELEASE_FLOW_TOKEN_STEP!r} with {RELEASE_FLOW_TOKEN_ACTION}"
         )
         return errors
-    job_name, token = token_steps[0]
-    settings = token.get("with") if isinstance(token.get("with"), dict) else {}
+    job_name, mint = mint_steps[0]
+    settings = mint.get("with") if isinstance(mint.get("with"), dict) else {}
     # Declared once, used once: as the private key of the one token step.
-    if settings.get("private-key") != f"${{{{ secrets.{secret} }}}}" or text.count(secret) != 2:
-        errors.append(f"{rel}: {secret} must be used only as private-key of the App token step")
+    if settings.get("private-key") != f"${{{{ secrets.{reserved} }}}}" or text.count(reserved) != 2:
+        errors.append(f"{rel}: {reserved} must be used only as private-key of the App token step")
     scopes = {
-        key.removeprefix("permission-"): value for key, value in settings.items() if key.startswith("permission-")
+        field.removeprefix("permission-"): value for field, value in settings.items() if field.startswith("permission-")
     }
-    if scopes != expected_token:
-        errors.append(f"{rel}: App token permissions must be exactly {expected_token}")
+    if scopes != expected_scopes:
+        errors.append(f"{rel}: App token permissions must be exactly {expected_scopes}")
     return errors
 
 
