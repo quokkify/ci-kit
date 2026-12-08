@@ -61,6 +61,8 @@ Needed before phase 4. Only the organization owner can do them.
 
 R6 (Maven Central accepts `dev-SNAPSHOT`) and R7 (hosted Renovate follows the default-branch switch and adopts retargeted PRs) cannot be shown in the sandbox. They are gates of phase 6.
 
+**Known defect of the old flow:** the current enrichment path mis-attributes a Release Please bullet that ends with ", closes #N": the authored note lands under Internal changes and the raw bullet stays in New (seen in ci-kit 4.4.0). Releases through the old flow, 4.5.0 and every 4.5.x included, keep the defect until they move to the new renderer.
+
 **Exit gate:** every scenario passes, or its fallback from section 8 of the spec is implemented, released as 4.5.x and the scenario repeated. The outcome of each risk R1–R5 and R8 is written into section 8 of the spec.
 
 **Detailed plan:** written when the entry gate is met; it is mostly the rehearsal script.
