@@ -23,5 +23,11 @@ CODES: dict[str, str] = {
     "CIK-REL-003": "main is not an ancestor of dev",
     "CIK-REL-004": "The release tag already exists",
     "CIK-REL-005": "Release branch name or version is invalid",
+    "CIK-REL-006": "Pull request into main is not a release",
+    "CIK-REL-007": "Release branch does not contain main",
+    "CIK-REL-008": "Release branch is not prepared",
+    "CIK-REL-009": "Release tag points at another commit",
+    "CIK-REL-010": "Release merge has no CHANGELOG section",
+    "CIK-REL-011": "Release merge tree differs from the release branch",
     "CIK-UPDATE-001": "Module update failed or left conflicts",
 }

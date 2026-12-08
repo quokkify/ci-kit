@@ -1,6 +1,6 @@
 # CIK-REL-005
 
-The `refresh-release-branch` job refused to refresh a branch whose name is not `release/X.Y.Z`, or whose version is not greater than the last release.
+The `refresh-release-branch` job refused to refresh a branch whose name is not `release/X.Y.Z`, or whose version is not greater than the last release; the `Release guard` check reports the second case for a release pull request.
 
 ## Cause
 
@@ -8,7 +8,7 @@ The version of a release is its branch name, and it never changes on refresh. Th
 
 ## Fix
 
-Move the work to a correctly named branch with an unreleased version, then delete the wrong branch. For a hotfix, branch from `main` and use the next patch version:
+When the last release on `main` already has this version or a later one (it was released while this pull request was open), close the pull request and delete the branch. Otherwise move the work to a correctly named branch with an unreleased version, then delete the wrong branch. For a hotfix, branch from `main` and use the next patch version:
 
 ```bash
 git switch -c release/1.2.1 origin/main

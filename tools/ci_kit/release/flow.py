@@ -16,7 +16,7 @@ from ci_kit.release.commits import Commit, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError
 from ci_kit.release.gh import Gh
-from ci_kit.release.prepare import Prepared, prepare, section_at
+from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at
 from ci_kit.release.version import Bump, is_after, next_version
 
 DEV = "dev"
@@ -31,6 +31,7 @@ CREDENTIALS = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git
 FALLBACK_TITLE = "ci-kit release"
 PAGE_SIZE = 100
 _CODE = re.compile(r"^CIK-REL-\d{3}")
+_SHA = re.compile(r"[0-9a-f]{40}")
 _HEADING_DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})\)\s*$")
 
 _PR_BODY = """\
@@ -77,6 +78,22 @@ def refresh(run: Run, *, ref: str) -> int:
     """Re-render the notes and version files of a release branch and keep its pull request's notes in step."""
     try:
         return _refresh(run, ref=ref)
+    except ReleaseError as error:
+        return report(error)
+
+
+def guard(run: Run, *, head_ref: str, head_repository: str) -> int:
+    """Offline: pass only a same-repository `release/X.Y.Z` pull request head that `refresh` left at a fixed point."""
+    try:
+        return _guard(run, head_ref=head_ref, head_repository=head_repository)
+    except ReleaseError as error:
+        return report(error)
+
+
+def tag(run: Run, *, sha: str) -> int:
+    """Tag the merge commit of a release pull request `vX.Y.Z` and create or update its GitHub Release."""
+    try:
+        return _tag(run, sha=sha)
     except ReleaseError as error:
         return report(error)
 
@@ -181,6 +198,126 @@ def _refresh(run: Run, *, ref: str) -> int:
     return 0
 
 
+def _guard(run: Run, *, head_ref: str, head_repository: str) -> int:
+    match = RELEASE_BRANCH.fullmatch(head_ref)
+    if match is None or head_repository != run.repository:
+        raise ReleaseError(f"CIK-REL-006 only `release/X.Y.Z` merges into `{MAIN}`; retarget this PR to `{DEV}`")
+    version = match.group(1)
+    _require_after_last_release(run, version)
+    if _has_local_tag(run, version):
+        raise _tag_exists_error(version, f"{head_ref} names a released version: close this pull request, delete the "
+                                         "branch and release from an unreleased version")
+    args = ("merge-base", "--is-ancestor", f"origin/{MAIN}", "HEAD")
+    contained = _run_git(run.repo, *args)
+    if contained.returncode == 1:
+        raise ReleaseError(f"CIK-REL-007 {head_ref} does not contain {MAIN}: merge origin/{MAIN} into it and push")
+    if contained.returncode != 0:
+        raise _git_failure(args, contained)
+    try:
+        problems = check(run.repo, version=version, config=run.config)
+    except ReleaseError as error:
+        raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {error}; fix it on the branch and push") from error
+    if problems:
+        raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {'; '.join(problems)}; re-run the refresh job")
+    print(f"{head_ref} is a prepared release of {version}")
+    return 0
+
+
+def _tag(run: Run, *, sha: str) -> int:
+    if _SHA.fullmatch(sha) is None:
+        raise ReleaseError(f"tag-release needs the full 40-character commit SHA, not {sha!r}")
+    pull = _release_pull(run, sha)
+    if pull is None:
+        print("not a release merge, nothing to do")
+        write_outputs(run.github_output, {"released": "false", "version": "", "tag": "", "sha": ""})
+        return 0
+    branch = _head_ref(pull)
+    version = branch.removeprefix(RELEASE_PREFIX)
+    name = f"v{version}"
+    tree = _run_git(run.repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{tree}}")
+    released = _run_git(run.repo, "rev-parse", "--verify", "--quiet", f"{sha}^2^{{tree}}")
+    if tree.returncode != 0 or released.returncode != 0 or tree.stdout != released.stdout:
+        raise ReleaseError(f"CIK-REL-011 merge commit {sha} does not have the tree of {branch}")
+    notes = section_at(run.repo, sha, version)
+    if notes is None:
+        raise ReleaseError(f"CIK-REL-010 {CHANGELOG} at {sha} has no {version} section on top")
+    _ensure_tag(run, name, sha)
+    _ensure_release(run, name, notes)
+    write_outputs(run.github_output, {"released": "true", "version": version, "tag": name, "sha": sha})
+    return 0
+
+
+def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
+    """The merged same-repository `release/X.Y.Z` pull request into main whose merge commit is `sha`."""
+    pulls = _api(run, "GET", f"commits/{sha}/pulls")
+    if not isinstance(pulls, list) or not all(isinstance(pull, dict) for pull in pulls):
+        raise ReleaseError(f"commits/{sha}/pulls: expected a JSON list of pull request objects from the API")
+    for pull in pulls:
+        head = pull.get("head")
+        base = pull.get("base")
+        repo = head.get("repo") if isinstance(head, dict) else None
+        if (pull.get("merged_at") and pull.get("merge_commit_sha") == sha
+                and isinstance(base, dict) and base.get("ref") == MAIN
+                and isinstance(repo, dict) and repo.get("full_name") == run.repository
+                and RELEASE_BRANCH.fullmatch(_head_ref(pull))):
+            return pull
+    return None
+
+
+def _ensure_tag(run: Run, name: str, sha: str) -> None:
+    """Create the lightweight tag at `sha`; accept it already there, refuse it anywhere else."""
+    current = _remote_tag(run, name)
+    if current is None:
+        try:
+            _api(run, "POST", "git/refs", {"ref": f"refs/tags/{name}", "sha": sha})
+            return
+        except ReleaseError as error:
+            if error.status != 422:
+                raise
+            current = _remote_tag(run, name)
+            if current is None:
+                raise
+    if current != sha:
+        raise ReleaseError(f"CIK-REL-009 tag {name} points at {current}, not {sha}; a release tag is never moved")
+
+
+def _remote_tag(run: Run, name: str) -> str | None:
+    try:
+        ref = _api(run, "GET", f"git/ref/tags/{name}")
+    except ReleaseError as error:
+        if error.status == 404:
+            return None
+        raise
+    target = ref.get("object") if isinstance(ref, dict) else None
+    sha = target.get("sha") if isinstance(target, dict) else None
+    if not isinstance(sha, str) or not sha:
+        raise ReleaseError(f"git/ref/tags/{name}: the API answer has no object.sha")
+    return sha
+
+
+def _ensure_release(run: Run, name: str, notes: str) -> None:
+    try:
+        release = _api(run, "GET", f"releases/tags/{name}")
+    except ReleaseError as error:
+        if error.status != 404:
+            raise
+        _api(run, "POST", "releases", {"tag_name": name, "name": name, "body": notes, "make_latest": "true"})
+        return
+    release_id = release.get("id") if isinstance(release, dict) else None
+    if not isinstance(release_id, int):
+        raise ReleaseError(f"releases/tags/{name}: the API answer has no id")
+    if release.get("body") != notes:
+        _api(run, "PATCH", f"releases/{release_id}", {"body": notes})
+
+
+def _has_local_tag(run: Run, version: str) -> bool:
+    args = ("rev-parse", "--verify", "--quiet", f"refs/tags/v{version}")
+    found = _run_git(run.repo, *args)
+    if found.returncode not in (0, 1):
+        raise _git_failure(args, found)
+    return found.returncode == 0
+
+
 def _resumable(run: Run, version: str) -> bool:
     """No release branch: False. Only `release/<version>` with its release commit and no pull request: True (a
     re-run after a failure between push and pull request). Anything else is an open release: refused."""
@@ -235,7 +372,11 @@ def _require_untagged(run: Run, version: str, hint: str) -> None:
         if error.status == 404:
             return
         raise
-    raise ReleaseError(f"CIK-REL-004 tag v{version} already exists; {hint}")
+    raise _tag_exists_error(version, hint)
+
+
+def _tag_exists_error(version: str, hint: str) -> ReleaseError:
+    return ReleaseError(f"CIK-REL-004 tag v{version} already exists; {hint}")
 
 
 def _ensure_pull_request(run: Run, version: str, notes: str) -> str:

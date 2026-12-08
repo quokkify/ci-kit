@@ -30,6 +30,7 @@ SUITE_WEIGHTS: dict[str, int] = {
     "test_release_parity.py": 8,
     "test_release_prepare.py": 30,
     "test_release_flow_cut_refresh.py": 35,
+    "test_release_flow_guard_tag.py": 35,
 }
 DEFAULT_WEIGHT = 3
 # Suites commit to fixture repos and copier then clones them by local path, which
