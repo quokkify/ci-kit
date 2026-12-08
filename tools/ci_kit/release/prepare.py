@@ -77,23 +77,15 @@ def source_commit(repo: Path, ref: str = "HEAD") -> str:
 
 def section_at(repo: Path, rev: str, version: str) -> str | None:
     """The top CHANGELOG section of `rev`, stripped, when it is the section of `version`."""
-    text = _changelog_at(repo, rev)
-    if text is None or top_version(repo, rev, text=text) != version:
+    listed = _git(repo, "ls-tree", "--name-only", rev, "--", CHANGELOG).strip()
+    if not listed:
         return None
-    return load_renderer().top_section(text)[2].strip()
-
-
-def top_version(repo: Path, rev: str, *, text: str | None = None) -> str | None:
-    """Offline: the version of the top CHANGELOG section of `rev`, or None without a file or a version section."""
-    text = _changelog_at(repo, rev) if text is None else text
-    info = load_renderer().top_section_info(text) if text is not None else None
-    return info[0] if info else None
-
-
-def _changelog_at(repo: Path, rev: str) -> str | None:
-    if not _git(repo, "ls-tree", "--name-only", rev, "--", CHANGELOG).strip():
+    text = _git(repo, "show", f"{rev}:{CHANGELOG}")
+    renderer = load_renderer()
+    info = renderer.top_section_info(text)
+    if info is None or info[0] != version:
         return None
-    return _git(repo, "show", f"{rev}:{CHANGELOG}")
+    return renderer.top_section(text)[2].strip()
 
 
 def _render(argv: list[str], cwd: Path) -> None:

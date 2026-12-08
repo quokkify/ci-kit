@@ -17,7 +17,7 @@ from ci_kit.release.commits import Commit, is_generated, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError, VersionFileError
 from ci_kit.release.gh import Gh
-from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at, top_version
+from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at
 from ci_kit.release.version import Bump, is_after, next_version
 
 DEV = "dev"
@@ -548,48 +548,44 @@ def _head_sha(pull: Mapping[str, Any]) -> str:
 
 
 def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
-    """The merged same-repository `release/X.Y.Z` pull request into main whose merge commit is `sha`.
+    """The merged same-repository pull request into main whose merge commit is `sha`, when its head is
+    `release/X.Y.Z`; None for any other push to main.
 
-    One deterministic read that carries the head-repository check: the version comes from the top CHANGELOG
-    section at `sha`, the pull request from the list of closed pull requests of `release/<version>` into main. A
-    merge whose second parent is a release commit and that no such pull request explains fails instead of passing
-    as "not a release merge"; any other push to main ends quietly."""
-    version = top_version(run.repo, sha)
-    if version is not None and re.fullmatch(_VERSION, version, re.ASCII):
-        branch = f"{RELEASE_PREFIX}{version}"
-        owner = run.repository.split("/", 1)[0]
-        pulls = _pull_list(run, {"state": "closed", "base": MAIN, "head": f"{owner}:{branch}",
-                                 "per_page": str(PAGE_SIZE)})
-        for pull in pulls:
-            reason = _not_this_release(run, pull, sha, branch)
-            if reason is None:
-                return pull
-            print(f"pull request {_describe(pull)} is not the release merge {sha}: {reason}")
+    One read of the most recently updated closed pull requests into main, matched by merge commit: no lookup by
+    commit and none keyed on the CHANGELOG, so a release branch merged without its release commit is still found
+    (and stopped by CIK-REL-010). A merge whose second parent is a release commit that no listed pull request
+    explains fails, naming the candidates it rejected, instead of passing as "not a release merge"."""
+    pulls = _pull_list(run, {"state": "closed", "base": MAIN, "sort": "updated", "direction": "desc",
+                             "per_page": str(PAGE_SIZE)})
+    rejected = []
+    for pull in pulls:
+        if pull.get("merge_commit_sha") != sha:
+            continue
+        reason = _not_a_merged_pull_of_this_repository(run, pull)
+        if reason is None:
+            return pull if RELEASE_BRANCH.fullmatch(_head_ref(pull)) else None
+        rejected.append(f"{_describe(pull)} {reason}")
     second = _parents(run, sha)[1:2]
     if second:
         subject = _git(run.repo, "log", "-1", "--format=%s", second[0], "--").strip()
         if is_generated(subject):
-            raise ReleaseError(f"{sha} merges the release commit {second[0]} ({subject}) but no merged pull request "
-                               f"of {RELEASE_PREFIX}X.Y.Z from {run.repository} into {MAIN} has it as its merge "
-                               "commit: merge a release only through its release pull request")
+            named = f" (rejected: {'; '.join(rejected)})" if rejected else ""
+            raise ReleaseError(f"{sha} merges the release commit {second[0]} ({subject}) but none of the last "
+                               f"{PAGE_SIZE} closed pull requests into {MAIN} from {run.repository} has it as its "
+                               f"merge commit{named}: merge a release only through its release pull request")
     return None
 
 
-def _not_this_release(run: Run, pull: Mapping[str, Any], sha: str, branch: str) -> str | None:
+def _not_a_merged_pull_of_this_repository(run: Run, pull: Mapping[str, Any]) -> str | None:
     head = pull.get("head")
     repo = head.get("repo") if isinstance(head, dict) else None
     base = pull.get("base")
     if not pull.get("merged_at"):
-        return "it was closed without merging"
-    if pull.get("merge_commit_sha") != sha:
-        return f"its merge commit is {pull.get('merge_commit_sha')}"
+        return "was closed without merging"
     if not isinstance(base, dict) or base.get("ref") != MAIN:
-        return f"it does not merge into {MAIN}"
-    if _head_ref(pull) != branch:
-        return f"its head is not {branch}"
+        return f"does not merge into {MAIN}"
     if not _from_this_repository(run, pull):
-        full_name = repo.get("full_name") if isinstance(repo, dict) else None
-        return f"its head is in {full_name}, not {run.repository}"
+        return f"has its head in {repo.get('full_name') if isinstance(repo, dict) else None}"
     return None
 
 
