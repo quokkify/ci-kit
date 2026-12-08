@@ -205,7 +205,7 @@ class ModuleRenderTests(unittest.TestCase):
         self.assertEqual(jobs["back-merge"]["if"], "needs.tag-release.outputs.released == 'true'")
         self.assertEqual(jobs["back-merge"]["with"], {
             "tag": "${{ needs.tag-release.outputs.tag }}", "sha": "${{ needs.tag-release.outputs.sha }}",
-            "app-id": "${{ vars.RELEASE_APP_ID }}",
+            "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
         })
         self.assertEqual(jobs["create-release-branch"]["uses"], "quokkify/ci-kit/.github/workflows/release-branch.yml@v99.0.0")
         for name in ("create-release-branch", "refresh-release-branch", "tag-release", "back-merge"):
@@ -519,7 +519,7 @@ class ModuleOptionsTests(unittest.TestCase):
         for heading in ("## Releasing", "### Normal release", "### Fix before release", "### Cancel", "### Hotfix",
                         "### Roll forward", "### When a job fails"):
             self.assertIn(f"\n{heading}\n", guide)
-        for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_ID", "RELEASE_APP_PRIVATE_KEY",
+        for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY",
                      f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
             self.assertIn(text, guide)
         self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))

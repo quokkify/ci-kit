@@ -23,7 +23,7 @@ class WorkflowInputsTest(unittest.TestCase):
         table = load_inputs()
         self.assertEqual(table["release-guard"], {})
         self.assertEqual(table["release-back-merge"]["timeout-minutes"], {"type": "number", "default": 45})
-        self.assertEqual(set(table["release-branch"]), {"mode", "bump", "version", "dry-run", "app-id"})
+        self.assertEqual(set(table["release-branch"]), {"mode", "bump", "version", "dry-run", "client-id"})
         self.assertEqual(table["release-branch"]["dry-run"], {"type": "boolean", "default": False})
 
     def test_python_defaults(self):

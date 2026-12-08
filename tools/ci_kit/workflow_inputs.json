@@ -272,7 +272,7 @@
     }
   },
   "release-back-merge": {
-    "app-id": {
+    "client-id": {
       "default": "",
       "type": "string"
     },
@@ -290,12 +290,12 @@
     }
   },
   "release-branch": {
-    "app-id": {
-      "default": "",
-      "type": "string"
-    },
     "bump": {
       "default": "auto",
+      "type": "string"
+    },
+    "client-id": {
+      "default": "",
       "type": "string"
     },
     "dry-run": {
@@ -313,7 +313,7 @@
   },
   "release-guard": {},
   "release-tag": {
-    "app-id": {
+    "client-id": {
       "default": "",
       "type": "string"
     }

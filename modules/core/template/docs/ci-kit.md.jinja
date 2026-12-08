@@ -32,7 +32,7 @@ Work lands on `dev`. A release is a branch `release/X.Y.Z` cut from `dev` and me
 
 ### One-time setup
 
-`create-release-branch`, `refresh-release-branch`, `tag-release` and `back-merge` act as a GitHub App, so that their pushes and pull requests start workflows. Install the App on this repository with `Contents`, `Pull requests` and `Workflows` read and write, then store its Client ID (shown on the App's settings page) as the organization variable `RELEASE_APP_ID` and its private key as the organization secret `RELEASE_APP_PRIVATE_KEY`, both granted to this repository.
+`create-release-branch`, `refresh-release-branch`, `tag-release` and `back-merge` act as a GitHub App, so that their pushes and pull requests start workflows. Install the App on this repository with `Contents`, `Pull requests` and `Workflows` read and write, then store its Client ID (shown on the App's settings page) as the organization variable `RELEASE_APP_CLIENT_ID` and its private key as the organization secret `RELEASE_APP_PRIVATE_KEY`, both granted to this repository.
 
 ### Normal release
 

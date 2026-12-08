@@ -38,7 +38,7 @@ jobs:
       bump: {% raw %}${{ inputs.bump }}{% endraw %}
       version: {% raw %}${{ inputs.version }}{% endraw %}
       dry-run: {% raw %}${{ inputs.dry-run }}{% endraw %}
-      app-id: {% raw %}${{ vars.RELEASE_APP_ID }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
   refresh-release-branch:
@@ -48,7 +48,7 @@ jobs:
     uses: quokkify/ci-kit/.github/workflows/release-branch.yml@{{ toolkit_version }}
     with:
       mode: refresh
-      app-id: {% raw %}${{ vars.RELEASE_APP_ID }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
   release-guard:
@@ -64,7 +64,7 @@ jobs:
       contents: read
     uses: quokkify/ci-kit/.github/workflows/release-tag.yml@{{ toolkit_version }}
     with:
-      app-id: {% raw %}${{ vars.RELEASE_APP_ID }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
 {%- if release_publish_workflow %}
@@ -95,7 +95,7 @@ jobs:
     with:
       tag: {% raw %}${{ needs.tag-release.outputs.tag }}{% endraw %}
       sha: {% raw %}${{ needs.tag-release.outputs.sha }}{% endraw %}
-      app-id: {% raw %}${{ vars.RELEASE_APP_ID }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
 {% else -%}

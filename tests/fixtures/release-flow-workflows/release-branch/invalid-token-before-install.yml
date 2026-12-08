@@ -7,7 +7,7 @@ on:
       bump: {type: string, default: auto}
       version: {type: string, default: ""}
       dry-run: {type: boolean, default: false}
-      app-id: {type: string, required: true}
+      client-id: {type: string, required: true}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {required: true}
     outputs:
@@ -55,7 +55,7 @@ jobs:
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ inputs.app-id }}
+          client-id: ${{ inputs.client-id }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
