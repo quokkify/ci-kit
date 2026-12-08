@@ -228,8 +228,8 @@ class CutTests(FlowFixture):
             self.assertEqual(self.cut(), 0)
         pushes = [call.args[0] for call in recorded.call_args_list if "push" in call.args[0]]
         self.assertEqual(len(pushes), 1)
-        self.assertEqual(pushes[0][-8:], ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-                                          "push", "--force-with-lease=refs/heads/release/1.3.0:", "origin",
+        self.assertEqual(pushes[0][-9:], ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                                          "push", "--porcelain", "--force-with-lease=refs/heads/release/1.3.0:", "origin",
                                           "HEAD:refs/heads/release/1.3.0"])
 
     def test_cut_with_bump_and_version_overrides(self):
@@ -257,6 +257,29 @@ class CutTests(FlowFixture):
         self.assertIn(NOTES_START + "\n## [1.3.0]", self.gh.created_prs[0]["body"])
         self.assertIn("add search", self.gh.created_prs[0]["body"])
         self.assertEqual(self.outputs()["pull-request"], "https://github.com/acme/widget/pull/1")
+
+    def test_cut_dry_run_on_a_resumable_branch_opens_no_pull_request(self):
+        self.cut_without_pr()
+        before = self.origin.rev("refs/heads/release/1.3.0")
+        self.assertEqual(self.cut(dry_run=True), 0)
+        self.assertEqual(self.gh.writes(), [])
+        self.assertEqual(self.gh.created_prs, [])
+        self.assertEqual(self.origin.rev("refs/heads/release/1.3.0"), before)
+        self.assertEqual(self.outputs(), {"version": "1.3.0", "branch": "", "pull-request": ""})
+        summary = self.run.step_summary.read_text(encoding="utf-8")
+        self.assertIn("### Release 1.3.0 (dry run)", summary)
+        self.assertIn("release/1.3.0 already exists without a pull request; a real run opens it", summary)
+        self.assertIn("## [1.3.0]", summary)
+        self.assertIn("add search", summary)
+
+    def test_cut_push_failure_other_than_a_rejection_is_not_an_open_release(self):
+        run = self.run_at("dev")
+        git(run.repo, "remote", "set-url", "--push", "origin", str(self.tmp / "missing.git"))
+        self.assertEqual(self.call(cut, run, ref="refs/heads/dev"), 1)
+        self.assertNotIn("CIK-REL-002", self.stderr)
+        self.assertIn("git push", self.stderr)
+        self.assertIsNone(self.origin.rev_or_none("refs/heads/release/1.3.0"))
+        self.assertEqual(self.gh.writes(), [])
 
     def test_cut_rerun_refuses_when_dev_moved_to_another_version(self):
         self.cut_without_pr()
@@ -404,6 +427,16 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(replace_notes_block("", "n"), f"{NOTES_START}\nn\n{NOTES_END}")
         self.assertEqual(replace_notes_block(f"{NOTES_END}\nx\n{NOTES_START}", "n"),
                          f"{NOTES_END}\nx\n{NOTES_START}\n\n{NOTES_START}\nn\n{NOTES_END}")
+
+    def test_replace_notes_block_survives_an_end_marker_inside_the_notes(self):
+        hostile = f"## [1.3.0]\n\n- fix: mention {NOTES_END} in a title (#9)"
+        body = release_pr_body("1.3.0", "old notes") + "\n\nOwner note."
+        once = replace_notes_block(body, hostile)
+        twice = replace_notes_block(once, hostile)
+        self.assertEqual(twice, once)
+        self.assertEqual(twice.count(NOTES_START), 1)
+        self.assertTrue(twice.endswith(f"{hostile}\n{NOTES_END}\n\nOwner note."))
+        self.assertEqual(replace_notes_block(twice, "new notes"), body.replace("old notes", "new notes"))
 
     def test_write_outputs_appends_lines_and_refuses_line_breaks(self):
         with tempfile.TemporaryDirectory() as directory:

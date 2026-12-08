@@ -17,7 +17,7 @@ from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError
 from ci_kit.release.gh import Gh
 from ci_kit.release.prepare import Prepared, prepare, section_at
-from ci_kit.release.version import Bump, next_version
+from ci_kit.release.version import Bump, is_after, next_version
 
 DEV = "dev"
 MAIN = "main"
@@ -32,7 +32,6 @@ FALLBACK_TITLE = "ci-kit release"
 PAGE_SIZE = 100
 _CODE = re.compile(r"^CIK-REL-\d{3}")
 _HEADING_DATE = re.compile(r"\((\d{4}-\d{2}-\d{2})\)\s*$")
-_PUSH_REJECTED = ("[rejected]", "stale info")
 
 _PR_BODY = """\
 This pull request releases {version}. Merge it with a merge commit; `main` allows no other method.
@@ -87,10 +86,11 @@ def release_pr_body(version: str, notes: str) -> str:
 
 
 def replace_notes_block(body: str, notes: str) -> str:
-    """Replace what lies between the notes markers; append the block when the markers are gone."""
+    """Replace everything from the first start marker to the last end marker, so a marker quoted inside the notes
+    (they carry pull request titles) cannot split the block; append the block when the markers are gone."""
     start = body.find(NOTES_START)
-    end = body.find(NOTES_END, start + len(NOTES_START)) if start >= 0 else -1
-    if end < 0:
+    end = body.rfind(NOTES_END)
+    if start < 0 or end < start + len(NOTES_START):
         return f"{body}\n\n{_notes_block(notes)}" if body.strip() else _notes_block(notes)
     return body[:start] + _notes_block(notes) + body[end + len(NOTES_END):]
 
@@ -130,6 +130,11 @@ def _cut(run: Run, *, ref: str, bump: Bump, version: str | None, dry_run: bool) 
         notes = section_at(run.repo, f"refs/remotes/origin/{branch}", target)
         if notes is None:
             raise ReleaseError(f"{branch} carries the release commit but CHANGELOG.md has no {target} section on top")
+        if dry_run:
+            _write_summary(run, f"### Release {target} (dry run)\n\n{branch} already exists without a pull request; "
+                                f"a real run opens it.\n\n{notes}\n")
+            write_outputs(run.github_output, {"version": target, "branch": "", "pull-request": ""})
+            return 0
         url = _ensure_pull_request(run, target, notes)
         write_outputs(run.github_output, {"version": target, "branch": branch, "pull-request": url})
         return 0
@@ -144,10 +149,10 @@ def _cut(run: Run, *, ref: str, bump: Bump, version: str | None, dry_run: bool) 
                        gh=run.gh, commits=commits)
     _git(run.repo, "switch", "--quiet", "-c", branch)
     _commit(run.repo, prepared, f"chore(release): {target}")
-    pushed = _run_git(run.repo, "push", f"--force-with-lease={HEADS}{branch}:", "origin", f"HEAD:{HEADS}{branch}",
-                      remote=True)
+    pushed = _run_git(run.repo, "push", "--porcelain", f"--force-with-lease={HEADS}{branch}:", "origin",
+                      f"HEAD:{HEADS}{branch}", remote=True)
     if pushed.returncode != 0:
-        if any(marker in pushed.stderr for marker in _PUSH_REJECTED):
+        if _rejected(pushed.stdout, f"{HEADS}{branch}"):
             raise _open_release_error(run, [branch])
         raise _git_failure(("push", branch), pushed)
     url = _ensure_pull_request(run, target, prepared.notes)
@@ -161,9 +166,7 @@ def _refresh(run: Run, *, ref: str) -> int:
     if match is None:
         raise ReleaseError(f"CIK-REL-005 {branch} is not release/X.Y.Z")
     version = match.group(1)
-    last = last_tag(run.repo)
-    if last is not None and _parts(version) <= _parts(last.removeprefix("v")):
-        raise ReleaseError(f"CIK-REL-005 {version} is not greater than the last release {last.removeprefix('v')}")
+    _require_after_last_release(run, version)
     _require_untagged(run, version, f"{branch} names a released version: close its pull request, delete the branch "
                                     "and release from an unreleased version")
     rendered = section_at(run.repo, "HEAD", version)
@@ -217,6 +220,12 @@ def _require_main_in_dev(run: Run) -> None:
     action = (f"merge {_html_url(back_merge)}" if back_merge else
               "open a back-merge pull request from main into dev and merge it with a merge commit")
     raise ReleaseError(f"CIK-REL-003 back-merge pending: main is not an ancestor of dev; {action}")
+
+
+def _require_after_last_release(run: Run, version: str) -> None:
+    last = last_tag(run.repo)
+    if not is_after(version, last):
+        raise ReleaseError(f"CIK-REL-005 {version} is not greater than the last release {str(last).removeprefix('v')}")
 
 
 def _require_untagged(run: Run, version: str, hint: str) -> None:
@@ -321,8 +330,13 @@ def _notes_block(notes: str) -> str:
     return f"{NOTES_START}\n{notes}\n{NOTES_END}"
 
 
-def _parts(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
+def _rejected(porcelain: str, ref: str) -> bool:
+    """Whether `git push --porcelain` reports `ref` rejected: flag `!` on the line of the ref, whatever the locale."""
+    for line in porcelain.splitlines():
+        flag, _, rest = line.partition("\t")
+        if flag == "!" and rest.split("\t", 1)[0].endswith(f":{ref}"):
+            return True
+    return False
 
 
 def _run_git(repo: Path, *args: str, remote: bool = False) -> subprocess.CompletedProcess[str]:

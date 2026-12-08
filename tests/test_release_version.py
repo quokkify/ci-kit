@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ci_kit.release.commits import parse_commit
 from ci_kit.release.config import DEFAULT_RELEASE_TYPES, ReleaseConfig
 from ci_kit.release.errors import NothingToRelease, ReleaseError
-from ci_kit.release.version import next_version
+from ci_kit.release.version import is_after, next_version
 
 Q4J = ("feat", "fix", "deps", "docs", "perf", "refactor")
 
@@ -101,6 +101,21 @@ class ReleaseVersionTest(unittest.TestCase):
             with self.subTest(kwargs=kwargs, last=last), self.assertRaisesRegex(ReleaseError, re.escape(fragment)) as caught:
                 next_version(last, commits, cfg(), **kwargs)
             self.assertNotIsInstance(caught.exception, NothingToRelease)
+
+
+
+class IsAfterTest(unittest.TestCase):
+    def test_compares_numerically_against_a_tag_or_a_version(self):
+        self.assertTrue(is_after("1.3.0", "v1.2.0"))
+        self.assertTrue(is_after("1.10.0", "1.9.9"))
+        self.assertTrue(is_after("0.1.0", None))
+        self.assertFalse(is_after("1.2.0", "v1.2.0"))
+        self.assertFalse(is_after("1.1.9", "v1.2.0"))
+
+    def test_refuses_what_is_not_a_version(self):
+        for version, last in (("1.3", "v1.2.0"), ("1.3.0", "release-1.2.0")):
+            with self.subTest(version=version, last=last), self.assertRaises(ReleaseError):
+                is_after(version, last)
 
 
 if __name__ == "__main__":
