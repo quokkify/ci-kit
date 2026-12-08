@@ -40,7 +40,7 @@ CONFIG = ReleaseConfig(
 DEV_COMMITS = (("feat(api): add search", 11), ("fix(api): handle empty query", 12))
 PR_BODY = """This pull request releases 1.3.0. Merge it with a merge commit; `main` allows no other method.
 
-Merging tags the merge commit `v1.3.0`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v1.3.0` into `dev`, which merges itself.
+Merging tags the merge commit `v1.3.0`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v1.3.0` into `dev`, which the release automation merges.
 
 Before merging
 - [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then run the `Release` workflow on `release/1.3.0`.

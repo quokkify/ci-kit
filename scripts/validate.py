@@ -1213,6 +1213,8 @@ RELEASE_FLOW_TOKEN_STEP = "Mint release token"
 RELEASE_FLOW_TOKEN_ACTION = "actions/create-github-app-token"
 # Job-level settings that reach every step, including the ones that hold the App token.
 RELEASE_FLOW_FORBIDDEN_JOB_KEYS = ("env", "defaults", "container", "services")
+RELEASE_FLOW_ROOT_KEYS = ("name", "on", "permissions", "jobs")
+RELEASE_FLOW_RUNNER = "ubuntu-latest"
 RELEASE_FLOW_PLAIN_INSTALL_RUN = 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'
 # The jobs that mint the App token import only hash-locked code: the fleet locks, then the toolkit without dependencies.
 RELEASE_FLOW_LOCKED_INSTALL_RUN = (
@@ -1239,6 +1241,9 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     if not isinstance(jobs, dict) or not all(isinstance(job, dict) for job in jobs.values()):
         return [f"{rel}: jobs must be a mapping of job mappings"]
     errors: list[str] = []
+    for key in workflow:
+        if ("on" if key is True else key) not in RELEASE_FLOW_ROOT_KEYS:
+            errors.append(f"{rel}: workflow root key {key} is forbidden; only {', '.join(RELEASE_FLOW_ROOT_KEYS)} are allowed")
     if workflow.get("permissions") != {"contents": "read"}:
         errors.append(f"{rel}: top-level permissions must be exactly contents: read")
     triggers = workflow.get("on", workflow.get(True))
@@ -1314,6 +1319,8 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
                 f"{rel}: job {name}: Install ci-kit must pip-install .toolkit isolated from runner.temp"
                 + (", the hash-locked fleet requirements first and the toolkit with --no-deps" if locked else "")
             )
+        if job.get("runs-on") != RELEASE_FLOW_RUNNER:
+            errors.append(f"{rel}: job {name} must run on {RELEASE_FLOW_RUNNER}, not {job.get('runs-on')!r}")
         if job.get("secrets") == "inherit":
             errors.append(f"{rel}: job {name} must not use secrets: inherit")
         for key in RELEASE_FLOW_FORBIDDEN_JOB_KEYS:

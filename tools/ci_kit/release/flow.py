@@ -72,7 +72,7 @@ _PR_BODY = """\
 This pull request releases {version}. Merge it with a merge commit; `main` allows no other method.
 
 Merging tags the merge commit `v{version}`, creates the GitHub Release from the notes below, runs the publish job \
-when the repository has one, and opens `back-merge/v{version}` into `dev`, which merges itself.
+when the repository has one, and opens `back-merge/v{version}` into `dev`, which the release automation merges.
 
 Before merging
 - [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then \
@@ -577,17 +577,22 @@ def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
     One read of the most recently updated closed pull requests into main, matched by merge commit: no lookup by
     commit and none keyed on the CHANGELOG, so a release branch merged without its release commit is still found
     (and stopped by CIK-REL-010). A merge whose second parent is a release commit that no listed pull request
-    explains fails, naming the candidates it rejected, instead of passing as "not a release merge"."""
+    explains fails, naming the candidates it rejected, instead of passing as "not a release merge". Among several
+    accepted pull requests with this merge commit, the one with a release head wins."""
     pulls = _pull_list(run, {"state": "closed", "base": MAIN, "sort": "updated", "direction": "desc",
                              "per_page": str(PAGE_SIZE)})
     rejected = []
+    accepted = []
     for pull in pulls:
         if pull.get("merge_commit_sha") != sha:
             continue
         reason = _not_a_merged_pull_of_this_repository(run, pull)
         if reason is None:
-            return pull if RELEASE_BRANCH.fullmatch(_head_ref(pull)) else None
-        rejected.append(f"{_describe(pull)} {reason}")
+            accepted.append(pull)
+        else:
+            rejected.append(f"{_describe(pull)} {reason}")
+    if accepted:
+        return next((pull for pull in accepted if RELEASE_BRANCH.fullmatch(_head_ref(pull))), None)
     second = _parents(run, sha)[1:2]
     if second:
         subject = _git(run.repo, "log", "-1", "--format=%s", second[0], "--").strip()
@@ -595,7 +600,9 @@ def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
             named = f" (rejected: {'; '.join(rejected)})" if rejected else ""
             raise ReleaseError(f"{sha} merges the release commit {second[0]} ({subject}) but none of the last "
                                f"{PAGE_SIZE} closed pull requests into {MAIN} from {run.repository} has it as its "
-                               f"merge commit{named}: merge a release only through its release pull request")
+                               f"merge commit{named}: merge a release only through its release pull request. "
+                               "Re-run this job if the list lagged behind the merge; otherwise release the merged "
+                               "state as the next patch through a hotfix")
     return None
 
 

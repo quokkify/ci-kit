@@ -174,7 +174,9 @@ class TagTests(GuardTagFixture):
         named = f" (rejected: {rejected})" if rejected else ""
         self.assertIn(f"{self.merge} merges the release commit {release_commit} (chore(release): 1.3.0) but none of the "
                       "last 100 closed pull requests into main from acme/widget has it as its merge commit"
-                      f"{named}: merge a release only through its release pull request", self.stderr)
+                      f"{named}: merge a release only through its release pull request. Re-run this job if the list "
+                      "lagged behind the merge; otherwise release the merged state as the next patch through a hotfix",
+                      self.stderr)
         self.assertEqual(self.gh.writes(), [])
         self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
 
@@ -195,6 +197,12 @@ class TagTests(GuardTagFixture):
         fork = pull_request(0, "Release 1.3.0", repository="acme/widget-fork", head="release/1.3.0",
                             head_sha=self.origin.rev(f"{self.merge}^2"), base="main", merge_commit_sha=self.merge)
         self.gh.prs[0] = fork
+        self.assertEqual(self.tag(self.merge), 0)
+        self.assertEqual(self.outputs()["released"], "true")
+        self.assertEqual(self.origin.rev("refs/tags/v1.3.0"), self.merge)
+
+    def test_tag_prefers_the_release_head_among_pulls_with_the_same_merge_commit(self):
+        self.gh.prs[0] = pull_request(0, "Unrelated", head="feature/other", base="main", merge_commit_sha=self.merge)
         self.assertEqual(self.tag(self.merge), 0)
         self.assertEqual(self.outputs()["released"], "true")
         self.assertEqual(self.origin.rev("refs/tags/v1.3.0"), self.merge)

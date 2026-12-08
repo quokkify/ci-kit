@@ -19,7 +19,7 @@ VALIDATOR = "release_flow_workflow_errors"
 CONSTANTS = {
     "RELEASE_FLOW_JOB_PERMISSIONS", "RELEASE_FLOW_TOKEN_PERMISSIONS", "RELEASE_FLOW_PLAIN_INSTALL_RUN",
     "RELEASE_FLOW_LOCKED_INSTALL_RUN", "RELEASE_FLOW_STEP_SHAPES", "RELEASE_FLOW_TOKEN_STEP", "RELEASE_FLOW_TOKEN_ACTION",
-    "RELEASE_FLOW_FORBIDDEN_JOB_KEYS",
+    "RELEASE_FLOW_FORBIDDEN_JOB_KEYS", "RELEASE_FLOW_ROOT_KEYS", "RELEASE_FLOW_RUNNER",
 }
 EXPECTED_ERRORS = {
     "release-branch/invalid-persist-credentials.yml": "persist-credentials: false",
@@ -46,6 +46,9 @@ EXPECTED_ERRORS = {
     "release-branch/invalid-job-defaults.yml": "job-level defaults",
     "release-branch/invalid-job-container.yml": "job-level container",
     "release-branch/invalid-job-services.yml": "job-level services",
+    "release-branch/invalid-root-env.yml": "root key env",
+    "release-branch/invalid-root-defaults.yml": "root key defaults",
+    "release-branch/invalid-runs-on.yml": "must run on ubuntu-latest",
 }
 ACTIONLINT_IGNORE = 'property "workflow_(repository|sha)" is not defined'
 
