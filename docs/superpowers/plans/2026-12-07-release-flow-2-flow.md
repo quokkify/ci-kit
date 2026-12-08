@@ -394,7 +394,7 @@ def test_report_escapes_workflow_commands(self):
 ```text
 This pull request releases {version}. Merge it with a merge commit; `main` allows no other method.
 
-Merging tags the merge commit `v{version}`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v{version}` into `dev`, which merges itself.
+Merging tags the merge commit `v{version}`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v{version}` into `dev`, which the release automation merges.
 
 Before merging
 - [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then run the `Release` workflow on `release/{version}`.
@@ -494,12 +494,15 @@ def test_tag_not_a_release_merge(self):                  # push of a non-release
     self.assertIn("not a release merge, nothing to do", stdout)
     self.assertEqual(outputs(run), {"released": "false", "version": "", "tag": "", "sha": ""})
     self.assertEqual(gh.writes(), [])
-def test_tag_ignores_fork_release_head(self):             # PR 1 head.repo.full_name = "fork/widget"
-    self.assertEqual(tag(run, sha=merge), 0)
-    self.assertEqual(outputs(run)["released"], "false"); self.assertEqual(gh.writes(), [])
-def test_tag_ignores_pr_whose_merge_commit_is_another_sha(self):   # PR 1 merge_commit_sha = "f" * 40
-    self.assertEqual(tag(run, sha=merge), 0)
-    self.assertEqual(outputs(run)["released"], "false"); self.assertEqual(gh.writes(), [])
+def test_tag_rejects_fork_release_head(self):             # PR 1 head.repo.full_name = "acme/widget-fork"
+    self.assertEqual(tag(run, sha=merge), 1)               # a merged release commit no pull request explains
+    self.assertIn("has it as its merge commit (rejected: https://github.com/acme/widget/pull/1 has its head in "
+                  "acme/widget-fork): merge a release only through its release pull request", stderr)
+    self.assertEqual(gh.writes(), [])
+def test_tag_rejects_pr_whose_merge_commit_is_another_sha(self):   # PR 1 merge_commit_sha = "f" * 40
+    self.assertEqual(tag(run, sha=merge), 1)
+    self.assertIn("has it as its merge commit: merge a release only through its release pull request", stderr)
+    self.assertEqual(gh.writes(), [])
 def test_tag_accepts_existing_tag_at_the_same_sha(self):  # refs/tags/v1.3.0 pre-created at merge
     self.assertEqual(tag(run, sha=merge), 0)
     self.assertEqual([c[:2] for c in gh.writes()], [("POST", "repos/acme/widget/releases")])
