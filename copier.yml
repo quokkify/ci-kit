@@ -13,6 +13,8 @@ _exclude:
   # The security module renders each workflow only when its flag is set.
   - "{% if module == 'security' and not codeql %}.github/workflows/codeql.yml{% endif %}"
   - "{% if module == 'security' and not gitleaks %}.github/workflows/gitleaks.yml{% endif %}"
+  # The release-branch flow has no Release Please configuration.
+  - "{% if module == 'release' and release_flow == 'branch' %}.github/release-please{% endif %}"
 
 # Written once when the project is generated, then owned by the project.
 # The modules ship a starter README and a minimal Renovate config; real
@@ -291,6 +293,89 @@ allure_group_by:
     {% if label is not string or not (label | trim) %}Every allure_group_by entry must be a non-empty string.{% endif %}
     {% endfor %}
     {% endif %}
+release_flow:
+  type: str
+  help: "Release flow: release-please for the Release Please pull request on main, branch for release branches cut from dev."
+  default: release-please
+  choices:
+    - release-please
+    - branch
+  when: "{{ module == 'release' }}"
+release_bump_minor_pre_major:
+  type: bool
+  help: Bump the minor version, not the major, for a breaking change before 1.0.0.
+  default: true
+  when: "{{ module == 'release' and release_flow == 'branch' }}"
+release_types:
+  type: yaml
+  help: Conventional Commit types that make a release on their own (a breaking change always does).
+  default: [feat, fix, deps, perf, refactor, revert, chore]
+  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  validator: >-
+    {% if release_types is string or release_types is mapping or release_types is not sequence %}
+    release_types must be a YAML list of Conventional Commit types.
+    {% elif not release_types %}
+    release_types must name at least one type.
+    {% else %}
+    {% set release_types_check = namespace(bad=false) %}
+    {% for item in release_types %}
+    {% if item is not string or not (item | regex_search('^[a-z][a-z0-9-]*$')) or '\n' in item %}{% set release_types_check.bad = true %}{% endif %}
+    {% endfor %}
+    {% if release_types_check.bad %}
+    Every release_types entry must be a lowercase type such as feat or fix.
+    {% elif (release_types | unique | list | length) != (release_types | length) %}
+    release_types must not name a type twice.
+    {% endif %}
+    {% endif %}
+release_version_files:
+  type: yaml
+  help: "Files the release writes its version into, as a list of {path, kind} with kind plain or annotated."
+  default: []
+  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  validator: >-
+    {% if release_version_files is string or release_version_files is mapping or release_version_files is not sequence %}
+    release_version_files must be a YAML list of {path, kind} mappings.
+    {% else %}
+    {% for entry in release_version_files %}
+    {% if entry is not mapping or (entry.keys() | list | sort) != ['kind', 'path'] %}
+    Every release_version_files entry must have exactly the keys path and kind.
+    {% elif entry.path is not string or not entry.path or entry.path.startswith('/') or '\\' in entry.path or '\n' in entry.path or '..' in entry.path.split('/') %}
+    Every release_version_files path must be a relative path without .. segments.
+    {% elif entry.kind not in ['plain', 'annotated'] %}
+    Every release_version_files kind must be plain or annotated.
+    {% endif %}
+    {% endfor %}
+    {% endif %}
+release_publish_workflow:
+  type: str
+  help: The repository's own workflow that publishes a release (for example .github/workflows/publish.yml); empty for none.
+  default: ""
+  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  validator: >-
+    {% if release_publish_workflow and (not (release_publish_workflow | regex_search('^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$')) or '\n' in release_publish_workflow) %}
+    release_publish_workflow must be empty or a workflow file under .github/workflows such as .github/workflows/publish.yml.
+    {% endif %}
+release_publish_permissions:
+  type: yaml
+  help: GITHUB_TOKEN permissions of the publish job, as a mapping of scope to read, write or none.
+  default:
+    contents: read
+  when: "{{ module == 'release' and release_flow == 'branch' and release_publish_workflow }}"
+  validator: >-
+    {% set allowed_scopes = ['actions', 'attestations', 'checks', 'contents', 'deployments', 'discussions', 'id-token', 'issues', 'packages', 'pages', 'pull-requests', 'security-events', 'statuses'] %}
+    {% if release_publish_permissions is not mapping %}
+    release_publish_permissions must be a YAML mapping of scope to read, write or none.
+    {% elif 'contents' not in release_publish_permissions %}
+    release_publish_permissions must set contents.
+    {% else %}
+    {% for scope, level in release_publish_permissions.items() %}
+    {% if scope not in allowed_scopes %}
+    release_publish_permissions scope {{ scope }} is not supported; use one of {{ allowed_scopes | join(', ') }}.
+    {% elif level not in ['read', 'write', 'none'] %}
+    release_publish_permissions {{ scope }} must be read, write or none.
+    {% endif %}
+    {% endfor %}
+    {% endif %}
 release_mode:
   type: str
   help: "Release Please mode: single for one version, manifest for independently versioned components."
@@ -298,7 +383,7 @@ release_mode:
   choices:
     - single
     - manifest
-  when: "{{ module == 'release' }}"
+  when: "{{ module == 'release' and release_flow == 'release-please' }}"
 
 renovate_config_repository:
   when: "{{ module == 'renovate' }}"

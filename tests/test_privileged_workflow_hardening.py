@@ -11,11 +11,16 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import sys
 import tomllib
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from module_test_support import render_tree, shared_template_repo
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -240,8 +245,8 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
                 self.assertEqual(jobs[name].get("permissions"), permissions)
 
     def test_callers_grant_everything_the_jobs_request(self) -> None:
-        template = (ROOT / "modules/release/template/.github/workflows/release.yml.jinja").read_text(encoding="utf-8")
-        caller = yaml.safe_load(re.sub(r"\{\{.*?\}\}", "x", re.sub(r"\{%-?.*?%\}", "", template)))
+        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})
+        caller = yaml.safe_load(tree[".github/workflows/release.yml"])
         granted = caller["permissions"]
         ranks = {"none": 0, "read": 1, "write": 2}
         for name, permissions in self.EXPECTED.items():
@@ -251,6 +256,25 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
         self.assertLessEqual(
             {"contents", "pull-requests"}, set(load(RELEASE_WORKFLOW)["permissions"])
         )
+
+    def test_branch_callers_grant_what_each_called_job_requests(self) -> None:
+        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"})
+        caller = yaml.safe_load(tree[".github/workflows/release.yml"])
+        self.assertEqual(caller["permissions"], {"contents": "read"})
+        ranks = {"none": 0, "read": 1, "write": 2}
+        called = 0
+        for name, job in caller["jobs"].items():
+            uses = str(job.get("uses", ""))
+            if not uses.startswith("quokkify/ci-kit/.github/workflows/"):
+                continue
+            called += 1
+            workflow = load(WORKFLOWS / uses.rsplit("/", 1)[1].split("@")[0])
+            granted = job.get("permissions", {})
+            for inner_name, inner in workflow["jobs"].items():
+                for scope, level in (inner.get("permissions") or workflow.get("permissions") or {}).items():
+                    with self.subTest(job=name, called_job=inner_name, scope=scope):
+                        self.assertLessEqual(ranks[level], ranks[granted.get(scope, "none")])
+        self.assertEqual(called, 5)
 
     def test_no_checkout_persists_the_job_token(self) -> None:
         for name, job in self.workflow["jobs"].items():
