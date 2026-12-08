@@ -28,7 +28,7 @@ The `PR contract` check reads only the PR event: it re-runs when the title, body
 
 This chapter applies when the `release` module answers `release_flow: branch`. With `release-please` (the default), releases are Release Please pull requests on the default branch.
 
-Work lands on `dev`. A release is a branch `release/X.Y.Z` cut from `dev` and merged into `main` with a merge commit; `main` always holds the last release. One release is open at a time.
+Work lands on `dev`. A release is a branch `release/X.Y.Z` cut from `dev` and merged into `main` with a merge commit; `main` always holds the last release. One release is cut from `dev` at a time.
 
 ### One-time setup
 
@@ -36,7 +36,7 @@ Work lands on `dev`. A release is a branch `release/X.Y.Z` cut from `dev` and me
 
 ### Normal release
 
-1. Run the `Release` workflow from `dev`. Its inputs: `bump` (`auto`, `patch`, `minor` or `major`; `auto` derives the bump from the commit types), `version` (an exact `X.Y.Z` that overrides `bump`) and `dry-run`. On a new repository, start with `dry-run: true`: the run writes the version, the commit list and the notes to the job summary and changes nothing.
+1. Run the `Release` workflow from `dev`; only a run from `dev` cuts a release. Its inputs: `bump` (`auto`, `patch`, `minor` or `major`; `auto` derives the bump from the commit types), `version` (an exact `X.Y.Z` that overrides `bump`) and `dry-run`. On a new repository, start with `dry-run: true`: the run writes the version, the commit list and the notes to the job summary and changes nothing.
 
    ```bash
    gh workflow run release.yml --ref dev -f bump=auto -f dry-run=true
@@ -50,7 +50,7 @@ The next release can be cut once the back-merge has merged.
 
 ### Fix before release
 
-The version of an open release never changes. To ship a fix in it, merge the fix pull request into `dev` first, then cherry-pick its commit onto the release branch and push:
+The version of an open release never changes. To ship a fix in it, squash-merge the fix pull request into `dev` first, then cherry-pick its squash commit (`<sha>`) onto the release branch and push:
 
 ```bash
 git fetch origin
@@ -59,7 +59,13 @@ git cherry-pick -x <sha>
 git push origin release/1.3.0
 ```
 
-The push starts `refresh-release-branch`, which re-renders the notes, commits them as `chore(release): refresh X.Y.Z` and updates the notes block of the release pull request; ticked checklist items stay ticked. A cherry-picked `feat` does not raise the version. To fix a notes entry, edit the source pull request's title or body, then push to the release branch or re-run the refresh job.
+The push starts `refresh-release-branch`, which re-renders the notes, commits them as `chore(release): refresh X.Y.Z` and updates the notes block of the release pull request; ticked checklist items stay ticked. A cherry-picked `feat` does not raise the version.
+
+To fix a notes entry, edit the source pull request's title or body, then run the `Release` workflow on the release branch; on a release branch the run refreshes the notes and ignores the `bump`, `version` and `dry-run` inputs:
+
+```bash
+gh workflow run release.yml --ref release/1.3.0
+```
 
 ### Cancel
 
@@ -97,11 +103,11 @@ Never move or delete a release tag: `vX.Y.Z` names one released commit for every
 
 ### Pull request bodies
 
-A merged pull request's body stays a release input until its release is cut. A `BEGIN_COMMIT_OVERRIDE` block in it replaces the message of the commit that pull request merged, also when the block is added after the merge; the block is read only when `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` each stand alone on a line. The override decides the version bump, but the notes entry still comes from the pull request's title and body, so a patch release can list an entry under New after an override. Every applied override prints a `::notice::` line in the job log naming the commit and the pull request. A `BEGIN_NESTED_COMMIT` marker inside the block, or a begin line without its end line, added late stops the cut, and the refresh of an open release, until the body is edited.
+A merged pull request's body stays a release input until its release is merged; after the cut it no longer changes the version. A `BEGIN_COMMIT_OVERRIDE` block in it replaces the message of the commit that pull request merged, also when the block is added after the merge; the block is read only when `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` each stand alone on a line. The override decides the version bump, but the notes entry still comes from the pull request's title and body, so a patch release can list an entry under New after an override. Every applied override prints a `::notice::` line in the job log naming the commit and the pull request. A `BEGIN_NESTED_COMMIT` marker inside the block, or a begin line without its end line, added late stops the cut, and the refresh of an open release, until the body is edited.
 
 ### When a job fails
 
-The toolkit's jobs are safe to re-run. A failure without a code (a GitHub API error, a cancelled run) is recovered by re-running the failed job.
+The toolkit's jobs are safe to re-run. The message names the cause; a re-run fixes only a transient failure (a GitHub API error, a cancelled run).
 
 | Job | Failure leaves | Recovery | Code |
 |---|---|---|---|
@@ -110,8 +116,8 @@ The toolkit's jobs are safe to re-run. A failure without a code (a GitHub API er
 | `create-release-branch` | nothing: `main` is not an ancestor of `dev`, the last back-merge is pending | Merge the back-merge pull request the message links to, or re-run the back-merge job of the last release; then run again. | [`CIK-REL-003`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-003.md) |
 | `create-release-branch` | nothing: the computed or given version is already tagged | Run again with `version` set to an untagged version greater than the last release. | [`CIK-REL-004`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-004.md) |
 | `create-release-branch` after the push | `release/X.Y.Z` with its release commit, no pull request | Re-run the job; it resumes at the pull request step. Or delete the branch to cancel. | none |
-| `refresh-release-branch` | stale notes on the branch; `Release guard` blocks the merge | Re-run the job. | none |
-| `refresh-release-branch` | nothing: the branch is not `release/X.Y.Z`, or its version is not greater than the last release | Move the work to a branch `release/X.Y.Z` with an unreleased version and delete the wrong one; when the last release already has this version, close the pull request and delete the branch. | [`CIK-REL-005`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-005.md) |
+| `refresh-release-branch` | stale notes on the branch; `Release guard` blocks the merge | Re-run the job, or run the `Release` workflow on the release branch. | none |
+| `refresh-release-branch` | nothing: the branch is not `release/X.Y.Z`, or its version is not greater than the last release | Move the work to a branch `release/X.Y.Z` with an unreleased version and delete the wrong one; when the last release already has this version or a later one, close the pull request and delete the branch. | [`CIK-REL-005`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-005.md) |
 | `refresh-release-branch` | nothing: the branch names a released version | Close its pull request, delete the branch, and release the changes under an unreleased version. | [`CIK-REL-004`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-004.md) |
 | `Release guard` | pull request not mergeable: its head is not a `release/X.Y.Z` branch of this repository | Change the pull request's base to `dev`. | [`CIK-REL-006`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-006.md) |
 | `Release guard` | pull request not mergeable: its version is not greater than the last release | Close the pull request and delete the branch, or move the work to a branch with an unreleased version. | [`CIK-REL-005`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-005.md) |
