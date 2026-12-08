@@ -97,6 +97,25 @@ class IsGeneratedTest(unittest.TestCase):
                         "chore(main): release notes"):
             self.assertFalse(is_generated(subject), subject)
 
+    def test_merged_release_and_back_merge_pull_requests_are_generated(self):
+        for subject in ("Release 1.3.0 (#41)", "Back-merge release 1.3.0 (#42)"):
+            self.assertTrue(is_generated(subject), subject)
+        for subject in ("Release 1.3.0", "Release notes for 1.3.0 (#41)", "Back-merge release 1.3 (#42)"):
+            self.assertFalse(is_generated(subject), subject)
+
+    def test_regression_guard_a_human_chore_release_subject_is_not_generated(self):
+        for subject in ("chore(release): bump the release tooling (#7)", "chore(release): 1.3.0 tidy",
+                        "chore(release): refresh notes", "chore(release): refresh 1.3"):
+            self.assertFalse(is_generated(subject), subject)
+
+    def test_regression_guard_a_human_chore_release_commit_stays_in_the_range(self):
+        repo = GitRepo(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        repo.commit("feat: init"); repo.tag("v1.0.0")
+        repo.commit("chore(release): bump the release tooling (#7)"); repo.commit("chore(release): 1.1.0")
+        repo.set_origin_main()
+        self.assertEqual([c.subject for c in release_range(repo.root, "v1.0.0", "HEAD", FakeGh(missing_pulls=True))],
+                         ["chore(release): bump the release tooling (#7)"])
+
 
 class RenderJsonTest(unittest.TestCase):
     def test_render_json_shape(self):
@@ -300,6 +319,17 @@ class ReleaseRangeTest(unittest.TestCase):
                          [(squash, "feat(selenide)!: remove dropdown component layer (#869)", "feat", True, 869)])
         self.assertEqual(gh.calls, pulls(869))
         self.assertEqual(err, notice(squash, 869))
+        self.assertEqual(commits[0].override_pr, 869)
+
+    def test_override_pr_names_the_pull_request_of_every_message_and_only_those(self):
+        self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
+        first = self.repo.commit("test: a (#7)"); self.repo.commit("docs: b (#8)")
+        self.repo.set_origin_main()
+        gh = FakeGh(responses={("GET", "repos/acme/widget/pulls/7"): merged_pull(7, first, block("fix: a\n\nfeat: a2 (#70)"))},
+                    missing_pulls=True)
+        commits, _ = range_and_stderr(self.repo.root, "v0.1.0", "HEAD", gh)
+        self.assertEqual([(c.subject, c.override_pr) for c in commits],
+                         [("docs: b (#8)", None), ("fix: a", 7), ("feat: a2 (#70)", 7)])
 
     def test_regression_guard_every_applied_override_prints_one_notice(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0")

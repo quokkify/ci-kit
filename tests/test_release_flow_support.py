@@ -58,6 +58,26 @@ class OriginTests(HarnessTestCase):
         self.assertEqual(self.origin.rev(f"{merge}^2"), feature)
         self.assertEqual(self.origin.subject("refs/heads/main"), "Release 1.0.0 (#1)")
 
+    def test_cherry_pick_records_the_trailer_on_the_branch(self):
+        fix = self.origin.commit("fix: e (#5)", files={"e.txt": "e\n"})
+        self.origin.branch("release/1.0.0", self.base)
+        picked = self.origin.cherry_pick(fix, branch="release/1.0.0")
+        self.assertEqual(self.origin.rev("refs/heads/release/1.0.0"), picked)
+        self.assertEqual(self.origin.rev(f"{picked}^"), self.base)
+        self.assertIn(f"(cherry picked from commit {fix})", git(self.origin.path, "log", "-1", "--format=%B", picked))
+        self.assertEqual(self.origin.show(picked, "e.txt"), "e\n")
+
+    def test_merge_resolves_conflicts_with_the_given_contents(self):
+        self.origin.commit("feat: dev side", files={"a.txt": "dev\n"})
+        self.origin.commit("fix: main side", files={"a.txt": "main\n", "m.txt": "m\n"}, branch="main")
+        with self.assertRaises(AssertionError):
+            self.origin.merge("main", "dev", "Merge main")
+        merge = self.origin.merge("main", "dev", "Merge main", resolve={"a.txt": "both\n"})
+        self.assertEqual(self.origin.rev(f"{merge}^2"), self.origin.rev("refs/heads/main"))
+        self.assertEqual(self.origin.show(merge, "a.txt"), "both\n")
+        self.assertEqual(self.origin.show(merge, "m.txt"), "m\n")
+        self.assertEqual(self.origin.subject("refs/heads/dev"), "Merge main")
+
     def test_checkout_is_a_fresh_clone_at_the_ref_with_tags(self):
         self.origin.tag("v1.0.0", self.base)
         dev = self.origin.checkout()
@@ -97,6 +117,15 @@ class StatefulGhRefTests(HarnessTestCase):
         refs = self.gh.api("GET", f"{R}/git/matching-refs/heads/release/")
         self.assertEqual(refs, [{"ref": "refs/heads/release/1.3.0", "object": {"sha": self.base, "type": "commit"}}])
         self.assertEqual(self.gh.api("GET", f"{R}/git/matching-refs/heads/back-merge/"), [])
+
+    def test_matching_refs_can_hide_refs_that_the_bare_repository_holds(self):
+        self.origin.branch("release/1.3.0", "refs/heads/main")
+        self.origin.branch("back-merge/v1.2.0", "refs/heads/main")
+        self.gh.hidden_matching_refs = ("refs/heads/release/",)
+        self.assertEqual(self.gh.api("GET", f"{R}/git/matching-refs/heads/release/"), [])
+        self.assertEqual([ref["ref"] for ref in self.gh.api("GET", f"{R}/git/matching-refs/heads/")],
+                         ["refs/heads/back-merge/v1.2.0", "refs/heads/dev", "refs/heads/main"])
+        self.assertEqual(self.gh.api("GET", f"{R}/git/ref/heads/release/1.3.0")["object"]["sha"], self.base)
 
     def test_calls_writes_and_injected_failures(self):
         self.gh.fail[("GET", f"{R}/git/ref/heads/dev")] = ReleaseError("boom", status=502)

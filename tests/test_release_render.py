@@ -176,6 +176,22 @@ class RenderReleaseTests(unittest.TestCase):
         result = notes.write_release_section(notes.write_release_section(OLD, H, N), later, N)
         self.assertEqual(result, f"# Changelog\n\n{later}\n\n{N}\n\n" + OLDER)
 
+    def test_same_version_below_the_top_moves_to_the_top(self):
+        hotfix = "## [1.4.1](https://github.com/acme/widget/compare/v1.4.0...v1.4.1) (2026-12-05)\n\nhotfix\n"
+        resolved = "# Changelog\n\n" + hotfix + f"\n{H}\n\nstale\n\n" + OLDER
+        moved = notes.write_release_section(resolved, H, N)
+        self.assertEqual(moved, f"# Changelog\n\n{H}\n\n{N}\n\n" + hotfix + "\n" + OLDER)
+        self.assertEqual(notes.write_release_section(moved, H, N), moved)
+
+    def test_same_version_as_the_last_section_moves_to_the_top(self):
+        resolved = OLD + f"\n{H}\n\nstale\n"
+        self.assertEqual(notes.write_release_section(resolved, H, N), f"# Changelog\n\n{H}\n\n{N}\n\n" + OLDER)
+
+    def test_every_section_of_the_version_is_replaced_by_one(self):
+        resolved = f"# Changelog\n\n{H}\n\nfirst\n\n" + OLDER + f"\n{H}\n\nsecond\n"
+        written = notes.write_release_section(resolved, H, N)
+        self.assertEqual(written, f"# Changelog\n\n{H}\n\n{N}\n\n" + OLDER)
+
     def test_fenced_heading_in_the_preamble_is_not_a_version(self):
         preamble = "# Changelog\n\n```\n## 9.9.9\n```\n\n"
         self.assertEqual(notes.write_release_section(preamble + OLDER, H, N), preamble + f"{H}\n\n{N}\n\n" + OLDER)

@@ -88,6 +88,37 @@ class ReleaseGhTest(unittest.TestCase):
                 self.assertEqual(caught.exception.exit_code, 1)
                 self.assertIn(f"GET repos/acme/widget/pulls/9 failed: HTTP {status}", str(caught.exception))
 
+    def test_regression_guard_http_failure_keeps_the_api_error_detail(self):
+        run = self.run
+        answer = json.dumps({"message": "Validation Failed", "errors": [
+            {"resource": "PullRequest", "code": "custom", "message": "A pull request already exists for acme:release/1.3.0."},
+            {"resource": "PullRequest", "field": "base", "code": "invalid"}]})
+        run.return_value = completed(returncode=1, stdout=answer, stderr="gh: Validation Failed (HTTP 422)\n")
+        with self.assertRaises(ReleaseError) as caught:
+            Gh("acme/widget").api("POST", "repos/acme/widget/pulls", {"title": "t"})
+        self.assertEqual(str(caught.exception),
+                         "gh api POST repos/acme/widget/pulls failed: HTTP 422: Validation Failed; "
+                         "A pull request already exists for acme:release/1.3.0.; PullRequest base invalid")
+        self.assertEqual(caught.exception.status, 422)
+
+    def test_http_failure_detail_comes_from_stderr_when_the_answer_is_not_json(self):
+        run = self.run
+        run.return_value = completed(returncode=1, stdout="<html>",
+                                     stderr="gh: Server Error (HTTP 502)\nupstream\n  timed   out\n")
+        with self.assertRaises(ReleaseError) as caught:
+            Gh("acme/widget").api("GET", "repos/acme/widget")
+        self.assertEqual(str(caught.exception), "gh api GET repos/acme/widget failed: HTTP 502: Server Error; upstream; timed out")
+
+    def test_http_failure_detail_is_one_bounded_line(self):
+        run = self.run
+        run.return_value = completed(returncode=1, stdout=json.dumps({"message": "x\n" * 500}), stderr="(HTTP 422)\n")
+        with self.assertRaises(ReleaseError) as caught:
+            Gh("acme/widget").api("GET", "repos/acme/widget")
+        message = str(caught.exception)
+        self.assertNotIn("\n", message)
+        self.assertTrue(message.startswith("gh api GET repos/acme/widget failed: HTTP 422: x x"))
+        self.assertLessEqual(len(message), len("gh api GET repos/acme/widget failed: HTTP 422: ") + 200)
+
     def test_failure_without_http_status_has_none(self):
         run = self.run
         run.return_value = completed(returncode=1, stderr="connection reset\n")

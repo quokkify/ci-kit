@@ -18,5 +18,10 @@ CODES: dict[str, str] = {
     "CIK-CORE-020": "Gate found a failing or missing module job",
     "CIK-CORE-030": "Legacy answers still render files",
     "CIK-CORE-031": "Template update changes workflow files that the Actions token cannot push",
+    "CIK-REL-001": "Release branch can only be cut from dev",
+    "CIK-REL-002": "Another release is open",
+    "CIK-REL-003": "main is not an ancestor of dev",
+    "CIK-REL-004": "The release tag already exists",
+    "CIK-REL-005": "Release branch name or version is invalid",
     "CIK-UPDATE-001": "Module update failed or left conflicts",
 }

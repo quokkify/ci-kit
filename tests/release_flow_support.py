@@ -64,10 +64,26 @@ class Origin:
         git(self.seed, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
         return sha
 
-    def merge(self, head: str, base: str, title: str) -> str:
+    def merge(self, head: str, base: str, title: str, *, resolve: Mapping[str, str] | None = None) -> str:
+        """Merge `head` into `base` with a merge commit; a conflict is resolved with the contents in `resolve`."""
         self._switch_seed(base)
-        git(self.seed, "merge", "-q", "--no-ff", "-m", title, f"origin/{head}")
+        merged = _git_raw(self.seed, "merge", "-q", "--no-ff", "-m", title, f"origin/{head}", check=False)
+        if merged.returncode != 0:
+            if resolve is None:
+                _git_raw(self.seed, "merge", "--abort", check=False)
+                raise AssertionError(f"merging {head} into {base} conflicts: {merged.stdout.strip()}")
+            for name, content in resolve.items():
+                (self.seed / name).write_text(content, encoding="utf-8")
+            git(self.seed, "add", "-A")
+            git(self.seed, "commit", "-q", "--no-edit")
         git(self.seed, "push", "-q", "origin", f"HEAD:refs/heads/{base}")
+        return git(self.seed, "rev-parse", "HEAD")
+
+    def cherry_pick(self, sha: str, *, branch: str) -> str:
+        """`git cherry-pick -x` of `sha` onto `branch`, pushed."""
+        self._switch_seed(branch)
+        git(self.seed, "cherry-pick", "-x", sha)
+        git(self.seed, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
         return git(self.seed, "rev-parse", "HEAD")
 
     def tag(self, name: str, rev: str) -> None:
@@ -160,6 +176,8 @@ class StatefulGh:
         self.releases: dict[str, dict] = {}
         self.pr_script: dict[int, list[dict]] = {}
         self.fail: dict[tuple[str, str], ReleaseError] = {}
+        # Refs under these prefixes are left out of matching-refs answers, as a ref created concurrently would be.
+        self.hidden_matching_refs: tuple[str, ...] = ()
         # Set to a message to make enablePullRequestAutoMerge fail the way `Gh` reports a GraphQL error.
         self.auto_merge_error: str | None = None
         self._auto_merge: dict[int, str] = {}
@@ -236,7 +254,8 @@ class StatefulGh:
     def _matching_refs(self, method, path, query, payload, prefix):
         out = git(self.origin.path, "for-each-ref", "--format=%(refname) %(objectname)", "refs/")
         refs = [line.split(" ") for line in out.splitlines()]
-        return [self._ref_object(ref, sha) for ref, sha in refs if ref.startswith(f"refs/{prefix}")]
+        return [self._ref_object(ref, sha) for ref, sha in refs
+                if ref.startswith(f"refs/{prefix}") and not ref.startswith(self.hidden_matching_refs)]
 
     def _list_pulls(self, method, path, query, payload):
         state = query.get("state", ["open"])[0]

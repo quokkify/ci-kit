@@ -945,20 +945,26 @@ def render_release(
 
 
 def write_release_section(changelog: str, heading: str, notes: str) -> str:
-    """Put the section at the top; a section of the same version is replaced, never duplicated."""
+    """Put the section at the top; every section of the same version, wherever it is, is removed first, so the
+    changelog keeps one section per version."""
     section = heading + "\n\n" + notes
     if not changelog.strip():
         return "# Changelog\n\n" + section + "\n"
     ranges = _version_ranges(changelog)
     if not ranges:
         return changelog.rstrip("\n") + "\n\n" + section + "\n"
-    start, end = ranges[0]
-    current = VERSION_HEADING.match(changelog[start:end])
     new = VERSION_HEADING.match(heading)
-    if current and new and current.group(1) == new.group(1):
-        trailer = "\n\n" if end < len(changelog) else "\n"
-        return changelog[:start] + section + trailer + changelog[end:]
-    return changelog[:start] + section + "\n\n" + changelog[start:]
+
+    def same_version(start: int, end: int) -> bool:
+        current = VERSION_HEADING.match(changelog[start:end])
+        return bool(current and new and current.group(1) == new.group(1))
+
+    kept = [(start, end) for start, end in ranges if not same_version(start, end)]
+    rest = changelog[ranges[0][0]:]
+    if len(kept) < len(ranges):
+        rest = "".join(changelog[start:end] for start, end in kept)
+        rest = rest.rstrip("\n") + "\n" if rest else ""
+    return changelog[:ranges[0][0]] + section + ("\n\n" + rest if rest else "\n")
 
 
 def top_section_info(changelog_text: str) -> tuple[str, str | None] | None:
