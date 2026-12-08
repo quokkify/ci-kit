@@ -48,7 +48,7 @@ _RETRYABLE_MERGE = (405, 409)
 LEASE_REJECTED = "[rejected] (stale info)"
 
 _BACK_MERGE_BODY = ("Merges release {version} (`{tag}`, {sha}) back into `dev` so that `main` is an ancestor of `dev` "
-                    "again. Auto-merge is armed with a merge commit; do not squash.")
+                    "again. The release automation merges it with a merge commit; do not squash or rebase it.")
 
 _CONFLICT_COMMENT = """\
 {marker}
@@ -62,9 +62,11 @@ git merge origin/dev
 git push origin {branch}
 ```
 
-Auto-merge stays armed: once the push is green, this pull request merges itself with a merge commit. Do not squash \
-or rebase it, so that `main` stays an ancestor of `dev`.
+{next_step} Do not squash or rebase it, so that `main` stays an ancestor of `dev`.
 """
+_ARMED_NEXT = "Auto-merge stays armed: once the push is green, this pull request merges itself with a merge commit."
+_DIRECT_NEXT = ("Auto-merge is not armed: once the push is green, re-run the back-merge job of the Release run; it "
+                "merges this pull request with a merge commit.")
 
 _PR_BODY = """\
 This pull request releases {version}. Merge it with a merge commit; `main` allows no other method.
@@ -281,7 +283,8 @@ def _guard(run: Run, *, head_ref: str, head_repository: str) -> int:
     except VersionFileError as error:
         raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {error}; fix it on the branch and push") from error
     if problems:
-        raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {'; '.join(problems)}; re-run the refresh job")
+        raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {'; '.join(problems)}; "
+                           f"run the `Release` workflow on {head_ref}")
     print(f"{head_ref} is a prepared release of {version}")
     return 0
 
@@ -445,7 +448,7 @@ def _wait_merged(run: Run, wait: _Wait, pull: dict[str, Any] | None, *, deadline
             if pull.get("state") == "closed":
                 raise ReleaseError(f"CIK-REL-014 {wait.url} was closed without merging")
             if pull.get("mergeable") is False:
-                _comment_conflict(run, wait.number, wait.branch)
+                _comment_conflict(run, wait.number, wait.branch, armed=wait.refusal is None)
                 tail = ("auto-merge stays armed" if wait.refusal is None
                         else "auto-merge is not armed, re-run the back-merge job after resolving the conflict")
                 raise ReleaseError(f"CIK-REL-013 {wait.branch} conflicts with {DEV}: resolution steps are on "
@@ -473,6 +476,7 @@ def _poll(run: Run, wait: _Wait) -> dict[str, Any] | None:
         pull = _api(run, "GET", f"pulls/{wait.number}")
         if not isinstance(pull, dict):
             raise ReleaseError(f"pulls/{wait.number}: expected a pull request object from the API")
+        wait.poll_failure = None
         return pull
     except ReleaseError as error:
         if error.status is not None and error.status < 500:
@@ -504,14 +508,15 @@ def _require_merge_commit(run: Run, wait: _Wait) -> None:
     print(f"{wait.url} merged")
 
 
-def _comment_conflict(run: Run, number: Any, branch: str) -> None:
+def _comment_conflict(run: Run, number: Any, branch: str, *, armed: bool) -> None:
     comments = _api(run, "GET", f"issues/{number}/comments?per_page={PAGE_SIZE}")
     if not isinstance(comments, list):
         raise ReleaseError(f"issues/{number}/comments: expected a JSON list of comments from the API")
     if any(isinstance(item, dict) and str(item.get("body") or "").startswith(CONFLICT_MARKER) for item in comments):
         return
     _api(run, "POST", f"issues/{number}/comments",
-         {"body": _CONFLICT_COMMENT.format(marker=CONFLICT_MARKER, branch=branch)})
+         {"body": _CONFLICT_COMMENT.format(marker=CONFLICT_MARKER, branch=branch,
+                                           next_step=_ARMED_NEXT if armed else _DIRECT_NEXT)})
 
 
 def _ended(pull: Mapping[str, Any]) -> bool:
@@ -667,13 +672,27 @@ def _resumable(run: Run, version: str) -> bool:
         _git(run.repo, "fetch", "--quiet", "origin", f"+{HEADS}{branch}:refs/remotes/origin/{branch}", remote=True)
         subject = _git(run.repo, "log", "-1", "--format=%s", f"refs/remotes/origin/{branch}", "--").strip()
         if subject == f"chore(release): {version}" and _open_pull(run, branch, MAIN) is None:
+            _require_cut_from_head(run, branch)
             return True
     raise _open_release_error(run, branches)
+
+
+def _require_cut_from_head(run: Run, branch: str) -> None:
+    """A resumed cut is a re-run of the cut that pushed the branch: its release commit sits on this run's commit."""
+    parent = _git(run.repo, "rev-parse", f"refs/remotes/origin/{branch}^").strip()
+    head = _git(run.repo, "rev-parse", "HEAD").strip()
+    if parent != head:
+        raise ReleaseError(f"CIK-REL-002 finish or cancel the open release first: {branch} was cut from {parent}, "
+                           f"not from {head}: delete the branch to cut again")
 
 
 def _open_release_error(run: Run, branches: Sequence[str]) -> ReleaseError:
     described = []
     for branch in branches:
+        match = RELEASE_BRANCH.fullmatch(branch)
+        if match is not None and _has_local_tag(run, match.group(1)):
+            described.append(f"{branch} (released as v{match.group(1)}: delete the branch)")
+            continue
         pull = _open_pull(run, branch, MAIN)
         described.append(f"{branch} ({_html_url(pull)})" if pull else branch)
     return ReleaseError(f"CIK-REL-002 finish or cancel the open release first: {', '.join(described)}")
@@ -689,8 +708,10 @@ def _require_main_in_dev(run: Run) -> None:
     pulls = _pull_list(run, {"state": "open", "base": DEV, "per_page": str(PAGE_SIZE)})
     back_merge = next((pull for pull in pulls
                        if _head_ref(pull).startswith(BACK_MERGE_PREFIX) and _from_this_repository(run, pull)), None)
+    last = last_tag(run.repo)
     action = (f"merge {_html_url(back_merge)}" if back_merge else
-              "open a back-merge pull request from main into dev and merge it with a merge commit")
+              f"re-run the back-merge job of the last Release run, or create {BACK_MERGE_PREFIX}{last or 'vX.Y.Z'} at "
+              f"origin/{MAIN}, open its pull request into {DEV} and merge it with a merge commit")
     raise ReleaseError(f"CIK-REL-003 back-merge pending: main is not an ancestor of dev; {action}")
 
 

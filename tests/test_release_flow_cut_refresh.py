@@ -153,8 +153,10 @@ class CutTests(FlowFixture):
     def test_cut_back_merge_pending_without_pr_says_how_to_open_one(self):
         self.origin.commit("fix: hotfix", files={"hot.txt": "h\n"}, branch="main")
         self.assertEqual(self.cut(), 1)
-        self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; open a back-merge pull request "
-                      "from main into dev and merge it with a merge commit", self.stderr)
+        self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; re-run the back-merge job of the "
+                      "last Release run, or create back-merge/v1.2.0 at origin/main, open its pull request into dev "
+                      "and merge it with a merge commit", self.stderr)
+        self.assertNotIn("from main into dev", self.stderr)
 
     def test_cut_back_merge_link_ignores_a_pull_request_from_another_repository(self):
         self.origin.commit("fix: hotfix", files={"hot.txt": "h\n"}, branch="main")
@@ -304,6 +306,23 @@ class CutTests(FlowFixture):
         self.add_commit("feat(api)!: drop v1 search", 14)
         self.assertEqual(self.cut(), 1)
         self.assertIn("CIK-REL-002 finish or cancel the open release first: release/1.3.0", self.stderr)
+        self.assertEqual(self.gh.writes(), [])
+
+    def test_cut_rerun_refuses_a_release_branch_cut_from_another_commit(self):
+        self.cut_without_pr()
+        cut_from = self.origin.rev("refs/heads/release/1.3.0^")
+        self.add_commit("fix(api): later fix", 18)
+        head = self.origin.rev("refs/heads/dev")
+        self.assertEqual(self.cut(), 1)
+        self.assertIn(f"CIK-REL-002 finish or cancel the open release first: release/1.3.0 was cut from {cut_from}, "
+                      f"not from {head}: delete the branch to cut again", self.stderr)
+        self.assertEqual(self.gh.writes(), [])
+
+    def test_cut_reports_a_merged_release_branch_as_released(self):
+        self.origin.branch("release/1.2.0", "refs/heads/main")
+        self.assertEqual(self.cut(), 1)
+        self.assertIn("CIK-REL-002 finish or cancel the open release first: release/1.2.0 (released as v1.2.0: "
+                      "delete the branch)", self.stderr)
         self.assertEqual(self.gh.writes(), [])
 
     def test_cut_refuses_when_the_resumable_branch_already_has_a_pr(self):

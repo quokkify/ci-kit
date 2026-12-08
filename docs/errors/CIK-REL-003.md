@@ -8,10 +8,14 @@ Every release ends with a back-merge pull request `back-merge/vX.Y.Z` from `main
 
 ## Fix
 
-Merge the pending back-merge pull request that the message links to. When there is none (the back-merge job failed or its pull request was closed), re-run the back-merge job of the last Release run, or open the pull request by hand and merge it with a merge commit:
+Merge the pending back-merge pull request that the message links to. When there is none (the back-merge job failed or its pull request was closed), first re-run the back-merge job of the last Release run: it is safe to re-run and opens the pull request again.
+
+When that run cannot be re-run, create the back-merge branch at `origin/main` by hand and open the pull request from it, never from `main` itself, so that a conflict can be resolved by pushing to the branch. Merge it with a merge commit:
 
 ```bash
-gh pr create --base dev --head main --title "Back-merge release 1.2.1" --body "Back-merge after v1.2.1."
+git fetch origin
+git push origin origin/main:refs/heads/back-merge/v1.2.1
+gh pr create --base dev --head back-merge/v1.2.1 --title "Back-merge release 1.2.1" --body "Back-merge after v1.2.1."
 gh pr merge --merge <number>
 ```
 

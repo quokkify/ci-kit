@@ -8,7 +8,9 @@ The job waits for the back-merge pull request for `timeout-minutes` (default 45,
 
 - `auto-merge stays armed`: the pull request still merges itself once its checks pass.
 - `auto-merge is not armed (<reason>), re-run the back-merge job`: the repository refused auto-merge, so the job merges the pull request itself while it runs. The reason is the last refusal: why auto-merge could not be armed, or why GitHub refused the direct merge, for example `Merge commits are not allowed on this repository`.
-- `; the last poll failed: <error>` at the end: reading the pull request failed during the wait, and the job could not see its last state. A pull request closed without merging leaves `dev` without the release, and `cut` refuses the next release until `main` is an ancestor of `dev` again.
+- `; the last poll failed: <error>` at the end: the last reading of the pull request failed, and the job could not see its last state.
+
+A pull request closed without merging leaves `dev` without the release, and `cut` refuses the next release until `main` is an ancestor of `dev` again.
 
 ## Fix
 

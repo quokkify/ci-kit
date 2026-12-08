@@ -93,7 +93,7 @@ class BackMergeTests(BackMergeFixture):
         self.assertEqual(self.gh.created_prs[0]["head"], BRANCH)
         self.assertEqual(self.gh.created_prs[0]["body"],
                          f"Merges release 1.3.0 (`v1.3.0`, {self.m}) back into `dev` so that `main` is an ancestor of "
-                         "`dev` again. Auto-merge is armed with a merge commit; do not squash.")
+                         "`dev` again. The release automation merges it with a merge commit; do not squash or rebase it.")
         self.assertTrue(self.gh.auto_merge_armed(1, "MERGE"))
         self.assertEqual(self.outputs(), {"pull-request": URL.format(1)})
         self.assertEqual(self.gh.comments, {})
@@ -167,6 +167,7 @@ class BackMergeTests(BackMergeFixture):
         self.assertTrue(comments[0].startswith(CONFLICT_MARKER))
         self.assertIn(f"git switch {BRANCH}", comments[0])
         self.assertIn("git merge origin/dev", comments[0])
+        self.assertIn("Auto-merge stays armed: once the push is green, this pull request merges itself", comments[0])
         self.assertEqual(len(self.gh.created_prs), 1)
         self.assertEqual(self.clock.sleeps, [])
 
@@ -350,6 +351,13 @@ class DirectModeTests(BackMergeFixture):
                       "auto-merge is not armed, re-run the back-merge job after resolving the conflict", self.stderr)
         self.assertNotIn("auto-merge stays armed", self.stderr)
         self.assertEqual(len(self.gh.comments[1]), 1)
+        comment = self.gh.comments[1][0]
+        self.assertNotIn("merges itself", comment)
+        self.assertNotIn("Auto-merge stays armed", comment)
+        self.assertIn("Auto-merge is not armed: once the push is green, re-run the back-merge job of the Release run; "
+                      "it merges this pull request with a merge commit.", comment)
+        self.assertIn("Do not squash or rebase it, so that `main` stays an ancestor of `dev`.", comment)
+        self.assertNotIn("armed", self.gh.created_prs[0]["body"])
 
 
 class TransientFailureTests(BackMergeFixture):
@@ -379,6 +387,16 @@ class TransientFailureTests(BackMergeFixture):
         self.assertEqual(self.back_merge(timeout_minutes=1), 1)
         self.assertIn(f"CIK-REL-014 {URL.format(1)} was not merged within 1 minutes; auto-merge stays armed; "
                       f"the last poll failed: gh api GET {R}/pulls/1 timed out after 60s", self.stderr)
+
+    def test_back_merge_timeout_forgets_a_poll_failure_that_a_later_poll_recovered(self):
+        self.gh.pr_script[1] = [{"mergeable": True, "mergeable_state": "blocked"}]
+        self.clock.at.append((1, lambda: self.fail_reads(ReleaseError(f"gh api GET {R}/pulls/1 timed out after 60s"))))
+        self.clock.at.append((40, self.gh.fail.clear))
+        self.assertEqual(self.back_merge(timeout_minutes=2), 1)
+        self.assertIn("timed out after 60s); polling again", self.stdout)
+        self.assertIn(f"CIK-REL-014 {URL.format(1)} was not merged within 2 minutes; auto-merge stays armed\n",
+                      self.stderr)
+        self.assertNotIn("the last poll failed", self.stderr)
 
     def test_back_merge_client_error_fails_at_once(self):
         self.fail_reads(ReleaseError(f"gh api GET {R}/pulls/1 failed: HTTP 404", status=404))

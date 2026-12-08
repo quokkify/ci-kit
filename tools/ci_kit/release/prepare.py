@@ -114,6 +114,10 @@ def prepare(repo: Path, *, version: str, repository: str, date: str, config: Rel
 
     `commits` is the release range when the caller already computed it; otherwise it is read through `gh`."""
     changelog = repo / CHANGELOG
+    if changelog.is_symlink():
+        raise ReleaseError(f"{CHANGELOG} is a symbolic link; a release writes only a regular file")
+    if changelog.exists() and not changelog.is_file():
+        raise ReleaseError(f"{CHANGELOG} is not a regular file")
     renderer = _renderer_path()
     last = last_tag(repo)
     if commits is None:

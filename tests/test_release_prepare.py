@@ -159,6 +159,23 @@ class PrepareTests(ReleaseFixture):
         self.assertTrue(self.prepare().changed)
         self.assertIn("handle empty query", (self.repo / CHANGELOG).read_text())
 
+    def test_prepare_refuses_a_symlinked_changelog(self):
+        outside = self.tmp / "outside.md"
+        outside.write_text("not the changelog\n", encoding="utf-8")
+        (self.repo / CHANGELOG).unlink()
+        (self.repo / CHANGELOG).symlink_to(outside)
+        with self.assertRaises(ReleaseError) as refused:
+            self.prepare()
+        self.assertEqual(str(refused.exception), f"{CHANGELOG} is a symbolic link; a release writes only a regular file")
+        self.assertEqual(outside.read_text(encoding="utf-8"), "not the changelog\n")
+
+    def test_prepare_refuses_a_changelog_that_is_not_a_regular_file(self):
+        (self.repo / CHANGELOG).unlink()
+        (self.repo / CHANGELOG).mkdir()
+        with self.assertRaises(ReleaseError) as refused:
+            self.prepare()
+        self.assertEqual(str(refused.exception), f"{CHANGELOG} is not a regular file")
+
     def test_prepare_removes_the_changelog_it_created_when_rendering_fails(self):
         self.build(changelog=False)
         self.serve_pulls(failures={11: 503})

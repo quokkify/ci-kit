@@ -96,7 +96,7 @@ class GuardTests(GuardTagFixture):
         new = self.origin.cherry_pick(self.add_commit("fix(api): trim input", 15), branch="release/1.3.0")
         self.assertEqual(self.guard(), 1)
         self.assertIn(f"CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from {old}, "
-                      f"the branch head is {new}; re-run the refresh job", self.stderr)
+                      f"the branch head is {new}; run the `Release` workflow on release/1.3.0", self.stderr)
         self.assertEqual(self.gh.calls, [])
 
     def test_guard_rejects_stale_version_file(self):

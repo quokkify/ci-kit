@@ -8,13 +8,12 @@ The guard checks offline that the top section of `CHANGELOG.md` is this release'
 
 ## Fix
 
-Re-run the refresh job of the last push to the release branch (the Release workflow run on `release/X.Y.Z`), or push again; the guard runs again on the new head. When the message names a version file that cannot be read, fix that file on the branch first, then push.
+Run the `Release` workflow on the release branch named in the message. On a release branch the run refreshes the branch tip, whether the last refresh failed, was skipped or was superseded by a later push; the guard runs again on the new head. When the message names a version file that cannot be read, fix that file on the branch first, then push.
 
 ```bash
-gh run list --workflow release.yml --branch release/1.3.0 --limit 1
-gh run rerun <run-id> --failed
+gh workflow run release.yml --ref release/1.3.0
 ```
 
 ## Example
 
-A fix was cherry-picked onto `release/1.3.0` and the refresh job failed; the pull request reports `CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from <old>, the branch head is <new>; re-run the refresh job`.
+A fix was cherry-picked onto `release/1.3.0` and the refresh job failed; the pull request reports `CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from <old>, the branch head is <new>; run the `Release` workflow on release/1.3.0`.
