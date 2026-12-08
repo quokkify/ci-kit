@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import sys
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import test_release_flow_cut_refresh as base
 from ci_kit.release.errors import ReleaseError
 from ci_kit.release.files import check_version_files
 from ci_kit.release.flow import Run, guard, tag
-from ci_kit.release.prepare import CHANGELOG, section_at
+from ci_kit.release.prepare import section_at
 from module_test_support import git
 from release_flow_support import pull_request
 
@@ -96,6 +97,7 @@ class GuardTests(GuardTagFixture):
         self.assertEqual(self.guard(), 1)
         self.assertIn(f"CIK-REL-008 release/1.3.0 is not prepared: CHANGELOG.md top section was rendered from {old}, "
                       f"the branch head is {new}; re-run the refresh job", self.stderr)
+        self.assertEqual(self.gh.calls, [])
 
     def test_guard_rejects_stale_version_file(self):
         self.origin.commit("chore: reset version", files={"version.txt": "1.2.0\n"}, branch="release/1.3.0")
@@ -104,12 +106,22 @@ class GuardTests(GuardTagFixture):
         self.assertEqual(problems, ["version.txt: expected 1.3.0, found 1.2.0"])
         self.assertIn("CIK-REL-008 release/1.3.0 is not prepared: ", self.stderr)
         self.assertIn(problems[-1], self.stderr)
+        self.assertEqual(self.gh.calls, [])
 
     def test_guard_refuses_an_unreadable_plain_version_file(self):
         self.origin.commit("chore: break version", files={"version.txt": "one point three\n"}, branch="release/1.3.0")
         self.assertEqual(self.guard(), 1)
         self.assertIn("CIK-REL-008 release/1.3.0 is not prepared: version.txt: a plain version file must hold a "
                       "single X.Y.Z line; fix it on the branch and push", self.stderr)
+        self.assertEqual(self.gh.calls, [])
+
+
+    def test_guard_reports_a_failure_of_the_check_with_its_own_message(self):
+        failure = ReleaseError("git log --first-parent --format=%H%x00%s HEAD -- failed: fatal: bad object HEAD")
+        with mock.patch("ci_kit.release.flow.check", side_effect=failure):
+            self.assertEqual(self.guard(), 1)
+        self.assertIn(str(failure), self.stderr)
+        self.assertNotIn("CIK-REL-008", self.stderr)
         self.assertEqual(self.gh.calls, [])
 
 
@@ -251,9 +263,44 @@ class TagTests(GuardTagFixture):
         self.assertEqual(self.gh.calls, [])
 
     def test_tag_refuses_a_single_parent_commit(self):
-        self.mark_merged(self.merge, self.origin.rev(f"{self.merge}^2"))
-        self.assertEqual(self.tag(self.origin.rev(f"{self.merge}^2")), 1)
-        self.assertIn("CIK-REL-011", self.stderr)
+        tip = self.origin.rev(f"{self.merge}^2")
+        self.mark_merged(self.merge, tip)
+        self.assertEqual(self.tag(tip), 1)
+        self.assertIn(f"CIK-REL-011 merge commit {tip} does not have the tree of release/1.3.0: it is not a merge commit",
+                      self.stderr)
+        self.assertEqual(self.gh.writes(), [])
+        self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
+
+    def test_tag_refuses_a_merge_of_a_commit_beyond_the_reviewed_head(self):
+        self.build()
+        self.assertEqual(self.cut(), 0)
+        reviewed = self.origin.rev("refs/heads/release/1.3.0")
+        clone = self.origin.checkout("release/1.3.0")
+        (clone / "unreviewed.txt").write_text("never pushed\n", encoding="utf-8")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", "fix: unreviewed")
+        beyond = git(clone, "rev-parse", "HEAD")
+        git(clone, "switch", "-q", "-C", "main", "origin/main")
+        git(clone, "merge", "-q", "--no-ff", "-m", "Release 1.3.0 (#1)", beyond)
+        git(clone, "push", "-q", "origin", "HEAD:refs/heads/main")
+        self.merge = git(clone, "rev-parse", "HEAD")
+        self.mark_merged(reviewed, self.merge)
+        self.assertEqual(self.origin.rev("refs/heads/release/1.3.0"), reviewed)
+        self.assertEqual(self.tag(self.merge), 1)
+        self.assertIn(f"CIK-REL-011 merge commit {self.merge} does not have the tree of release/1.3.0: its second "
+                      f"parent is {beyond}, the reviewed head is {reviewed}", self.stderr)
+        self.assertEqual(self.gh.writes(), [])
+        self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
+
+    def test_tag_names_a_shallow_checkout_instead_of_a_tree_mismatch(self):
+        shallow = self.tmp / "shallow"
+        git(self.tmp, "clone", "-q", "--depth", "1", "--branch", "main", self.origin.path.as_uri(), str(shallow))
+        run = Run(repo=shallow, repository="acme/widget", gh=self.gh, config=CONFIG, today="2026-12-07",
+                  github_output=self.tmp / "out-shallow", step_summary=self.tmp / "summary-shallow")
+        self.assertEqual(self.call(tag, run, sha=self.merge), 1)
+        self.assertIn(f"the parents of release merge {self.merge} are not in this checkout: check it out with its "
+                      "full history (fetch-depth: 0)", self.stderr)
+        self.assertNotIn("CIK-REL-011", self.stderr)
         self.assertEqual(self.gh.writes(), [])
 
 

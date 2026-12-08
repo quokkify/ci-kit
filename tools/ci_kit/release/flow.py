@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from ci_kit.cli import _annotations, _escape_data, _escape_property
 from ci_kit.release.commits import Commit, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
-from ci_kit.release.errors import ReleaseError
+from ci_kit.release.errors import ReleaseError, VersionFileError
 from ci_kit.release.gh import Gh
 from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at
 from ci_kit.release.version import Bump, is_after, next_version
@@ -215,7 +215,7 @@ def _guard(run: Run, *, head_ref: str, head_repository: str) -> int:
         raise _git_failure(args, contained)
     try:
         problems = check(run.repo, version=version, config=run.config)
-    except ReleaseError as error:
+    except VersionFileError as error:
         raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {error}; fix it on the branch and push") from error
     if problems:
         raise ReleaseError(f"CIK-REL-008 {head_ref} is not prepared: {'; '.join(problems)}; re-run the refresh job")
@@ -234,10 +234,7 @@ def _tag(run: Run, *, sha: str) -> int:
     branch = _head_ref(pull)
     version = branch.removeprefix(RELEASE_PREFIX)
     name = f"v{version}"
-    tree = _run_git(run.repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{tree}}")
-    released = _run_git(run.repo, "rev-parse", "--verify", "--quiet", f"{sha}^2^{{tree}}")
-    if tree.returncode != 0 or released.returncode != 0 or tree.stdout != released.stdout:
-        raise ReleaseError(f"CIK-REL-011 merge commit {sha} does not have the tree of {branch}")
+    _require_reviewed_tree(run, sha, branch, _head_sha(pull))
     notes = section_at(run.repo, sha, version)
     if notes is None:
         raise ReleaseError(f"CIK-REL-010 {CHANGELOG} at {sha} has no {version} section on top")
@@ -245,6 +242,31 @@ def _tag(run: Run, *, sha: str) -> int:
     _ensure_release(run, name, notes)
     write_outputs(run.github_output, {"released": "true", "version": version, "tag": name, "sha": sha})
     return 0
+
+
+def _require_reviewed_tree(run: Run, sha: str, branch: str, head: str) -> None:
+    """The merge commit's second parent is the pull request head that was reviewed, and the merge has its tree."""
+    mismatch = f"CIK-REL-011 merge commit {sha} does not have the tree of {branch}"
+    parents = [line.split(" ", 1)[1] for line in _git(run.repo, "cat-file", "commit", sha).split("\n\n", 1)[0]
+               .splitlines() if line.startswith("parent ")]
+    if len(parents) < 2:
+        raise ReleaseError(f"{mismatch}: it is not a merge commit")
+    second = parents[1]
+    if _run_git(run.repo, "cat-file", "-e", f"{second}^{{commit}}").returncode != 0:
+        raise ReleaseError(f"the parents of release merge {sha} are not in this checkout: "
+                           "check it out with its full history (fetch-depth: 0)")
+    if second != head:
+        raise ReleaseError(f"{mismatch}: its second parent is {second}, the reviewed head is {head}")
+    if _git(run.repo, "rev-parse", f"{sha}^{{tree}}") != _git(run.repo, "rev-parse", f"{second}^{{tree}}"):
+        raise ReleaseError(mismatch)
+
+
+def _head_sha(pull: Mapping[str, Any]) -> str:
+    head = pull.get("head")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+        raise ReleaseError("pull request: the API answer has no head.sha")
+    return sha
 
 
 def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
@@ -366,13 +388,8 @@ def _require_after_last_release(run: Run, version: str) -> None:
 
 
 def _require_untagged(run: Run, version: str, hint: str) -> None:
-    try:
-        _api(run, "GET", f"git/ref/tags/v{version}")
-    except ReleaseError as error:
-        if error.status == 404:
-            return
-        raise
-    raise _tag_exists_error(version, hint)
+    if _remote_tag(run, f"v{version}") is not None:
+        raise _tag_exists_error(version, hint)
 
 
 def _tag_exists_error(version: str, hint: str) -> ReleaseError:

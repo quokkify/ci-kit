@@ -4,7 +4,7 @@ The `tag-release` job refused to tag a release merge because the merge commit's 
 
 ## Cause
 
-The guard requires `main` to be an ancestor of the release branch, so the merge commit should carry exactly the release branch's tree: what was reviewed and what the notes describe. A different tree means the merge added changes of its own (a merge made by hand, a merge method other than a merge commit, or a platform that merges differently), or the commit has no second parent at all. Tagging it would release an unreviewed tree.
+The guard requires `main` to be an ancestor of the release branch, so the merge commit should carry exactly the release branch's tree: what was reviewed and what the notes describe. A different tree or parent means the merge added changes of its own (a merge made by hand, a merge method other than a merge commit, or a platform that merges differently), its second parent is not the pull request head that `Release guard` passed (a commit beyond the reviewed head was merged), or the commit has no second parent at all. Tagging it would release an unreviewed tree.
 
 ## Fix
 
