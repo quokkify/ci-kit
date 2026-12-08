@@ -1,0 +1,173 @@
+[
+ {
+  "sha": "9eb0c39e46746fdbb8b9c63c271789cc2c98cced",
+  "subject": "deps(github-actions): update github actions non-major updates (#615)",
+  "type": "deps",
+  "scope": "github-actions",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 615
+ },
+ {
+  "sha": "9acd08e9d2c9b587598cac07b740ffe18c0b76e0",
+  "subject": "deps(allure-report-action): update quokkify/allure-report-action to v0.5.5 (#613)",
+  "type": "deps",
+  "scope": "allure-report-action",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 613
+ },
+ {
+  "sha": "eb4931ed67f5bca569d1c2849bbaff44956a9204",
+  "subject": "deps(gh-pages-subdir-action): update quokkify/gh-pages-subdir-action to v0.1.3 (#614)",
+  "type": "deps",
+  "scope": "gh-pages-subdir-action",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 614
+ },
+ {
+  "sha": "1c819ebf96a14211aaa20f768a2d28d9ce75e8a1",
+  "subject": "ci(renovate): adopt the supply-chain hardening and stack grouping presets (#612)",
+  "type": "ci",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 612
+ },
+ {
+  "sha": "bf5d76d6c5b1550c074029e21fe80c7621035ea2",
+  "subject": "deps(renovate): update renovate to v44.256.1 (#609)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 609
+ },
+ {
+  "sha": "71072d9c468154c02a6a0150b99160db882ed685",
+  "subject": "deps(github-actions): update github/codeql-action digest to 1bd86f2 (#610)",
+  "type": "deps",
+  "scope": "github-actions",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 610
+ },
+ {
+  "sha": "ad8cac5169a1552031af32b0954564aaa80cd619",
+  "subject": "deps(pyyaml): update pyyaml to v6.0.4 (#611)",
+  "type": "deps",
+  "scope": "pyyaml",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 611
+ },
+ {
+  "sha": "916788d0e8212d73dfbcdb7b5e4ff5688c2bc168",
+  "subject": "fix(fleet): merge only verified template PRs, never via auto-merge (#604)",
+  "type": "fix",
+  "scope": "fleet",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 604
+ },
+ {
+  "sha": "1c89f5a8e274fe672f9a69898c678e7900366404",
+  "subject": "fix(validate): keep pull request modules out of Validate's plan job (#608)",
+  "type": "fix",
+  "scope": "validate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 608
+ },
+ {
+  "sha": "eb9df4c6ab7ee8766db248392ca3164f4bb73091",
+  "subject": "fix(core): let template updates push workflow changes via a secret (#601)",
+  "type": "fix",
+  "scope": "core",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 601
+ },
+ {
+  "sha": "0fe9434eea048a63d9f92a3af1f48658b9206e6a",
+  "subject": "fix(security): lock fleet installs and narrow release token permissions (#603)",
+  "type": "fix",
+  "scope": "security",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 603
+ },
+ {
+  "sha": "38492224b89baee17ed4a330582cbdc0efc97fc1",
+  "subject": "fix(security): keep scanning languages a PR's base branch declares (#602)",
+  "type": "fix",
+  "scope": "security",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 602
+ },
+ {
+  "sha": "9118c2a960e5b9c4063d04783c397199035c771c",
+  "subject": "fix(release): publish legacy Release notes PR sections (#600)",
+  "type": "fix",
+  "scope": "release",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 600
+ },
+ {
+  "sha": "ebd2ad46e319da078734af22fc2d3b01e928d14c",
+  "subject": "fix(fleet): merge template PRs held back by a replaced cancelled check (#599)",
+  "type": "fix",
+  "scope": "fleet",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 599
+ },
+ {
+  "sha": "eb594fd500e712aea722dbff147285f509e08917",
+  "subject": "test(suites): stop unit tests failing when Git repacks a fixture mid-clone (#598)",
+  "type": "test",
+  "scope": "suites",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 598
+ },
+ {
+  "sha": "5bfbc47f9dfa33eef141f31307e2c5bc6c5eaacf",
+  "subject": "fix(gradle-retry): ride out Maven Central throttling (#597)",
+  "type": "fix",
+  "scope": "gradle-retry",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 597
+ },
+ {
+  "sha": "37e5046362f3d67cd975b612236dfbf3028e26cc",
+  "subject": "deps(renovate): update renovate to v44.255.2 (#607)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 607
+ },
+ {
+  "sha": "dccefbd57af1814a123b561bd61986aa43cd9f86",
+  "subject": "deps(renovate): update renovate to v44.255.1 (#593)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 593
+ },
+ {
+  "sha": "bfe80ed65b3ff03c887e280d533aa66372f56129",
+  "subject": "docs: update quokkify/ci-kit to v4.3.6 (#592)",
+  "type": "docs",
+  "scope": null,
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 592
+ }
+]

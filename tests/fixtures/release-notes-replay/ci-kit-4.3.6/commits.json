@@ -1,0 +1,137 @@
+[
+ {
+  "sha": "3f61c81667386f87a2ad93fa0b44a0602a671e77",
+  "subject": "deps(uv): update uv to v0.13.9 (#590)",
+  "type": "deps",
+  "scope": "uv",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 590
+ },
+ {
+  "sha": "42e20448c735de31c3b87a4b7a3ce047b08d8445",
+  "subject": "deps(renovate): update renovate to v44.252.8 (#591)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 591
+ },
+ {
+  "sha": "b385597c695ac0cafec67e22de972a6a91fae8c0",
+  "subject": "deps(pip): update pip to v26.3 (#589)",
+  "type": "deps",
+  "scope": "pip",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 589
+ },
+ {
+  "sha": "48c420341b88e7067c968f1e7e44b9ef16532fde",
+  "subject": "fix(renovate): stop pip updates failing on two-part releases like 26.3 (#588)",
+  "type": "fix",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 588
+ },
+ {
+  "sha": "12cf8ee16e11f2fcaed4ec70569974196976945a",
+  "subject": "deps(renovate): update renovate to v44.251.0 (#587)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 587
+ },
+ {
+  "sha": "13916fc5c22bb96ba04350a94f5055ec2aed5299",
+  "subject": "deps(renovate): update renovate to v44.239.1 (#586)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 586
+ },
+ {
+  "sha": "4b791e4026a01b01937b78cce255dddc235954ae",
+  "subject": "deps(uv): update uv to v0.13.8 (#584)",
+  "type": "deps",
+  "scope": "uv",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 584
+ },
+ {
+  "sha": "fcca87871392b10ff663a04e6223d25ee42db2a7",
+  "subject": "deps(github-actions): update github actions non-major updates (#585)",
+  "type": "deps",
+  "scope": "github-actions",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 585
+ },
+ {
+  "sha": "02ac60388a0adaa7a064d4299eeefd7d54557b98",
+  "subject": "deps(renovate): update renovate to v44.235.2 (#583)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 583
+ },
+ {
+  "sha": "dbb9f44d2e14c000ee4accef67e759e5261254ce",
+  "subject": "deps(renovate): update renovate to v44.234.1 (#582)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 582
+ },
+ {
+  "sha": "102ce54fc5f3accf1c5b6e22e230f5cfea17c5e1",
+  "subject": "deps(renovate): update renovate to v44.227.4 (#581)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 581
+ },
+ {
+  "sha": "9064b52bc9a3bf16ad970762af71dd8e86f62fe4",
+  "subject": "deps(renovate): update renovate to v44.225.1 (#580)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 580
+ },
+ {
+  "sha": "27111366f63eaf3d898e4b2a64e7b4261fa09ed5",
+  "subject": "deps(renovate): update renovate to v44.222.5 (#579)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 579
+ },
+ {
+  "sha": "3d49bbdfe9de6fd2bf9c5e0ea119d3ed5610d400",
+  "subject": "docs: update quokkify/ci-kit to v4.3.5 (#577)",
+  "type": "docs",
+  "scope": null,
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 577
+ },
+ {
+  "sha": "386fef69c1f51526f400e205f2645b5bddb208ac",
+  "subject": "deps(renovate): update renovate to v44.222.2 (#576)",
+  "type": "deps",
+  "scope": "renovate",
+  "breaking": false,
+  "breaking_notes": [],
+  "pr": 576
+ }
+]

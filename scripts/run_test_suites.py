@@ -27,6 +27,7 @@ SUITE_WEIGHTS: dict[str, int] = {
     "test_composite_actions.py": 12,
     "test_modules_render.py": 9,
     "test_release_notes_config.py": 7,
+    "test_release_parity.py": 8,
 }
 DEFAULT_WEIGHT = 3
 # Suites commit to fixture repos and copier then clones them by local path, which

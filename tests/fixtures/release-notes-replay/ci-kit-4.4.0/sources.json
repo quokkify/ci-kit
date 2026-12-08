@@ -1,0 +1,56 @@
+{
+ "616": {
+  "title": "docs: update quokkify/ci-kit to v4.3.7",
+  "body": "| Package | Update | Change |\n|---|---|---|\n| [quokkify/ci-kit](https://redirect.github.com/quokkify/ci-kit) | patch | `v4.3.6` → `v4.3.7` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-21T21:07:04Z"
+ },
+ "618": {
+  "title": "deps(pip-compile): refresh pip-compile outputs",
+  "body": "",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-26T08:24:28Z"
+ },
+ "620": {
+  "title": "deps(github-actions): update github/codeql-action digest to 915412f",
+  "body": "| Package | Type | Update | Change |\n|---|---|---|---|\n| [github/codeql-action](https://redirect.github.com/github/codeql-action) ([changelog](https://redirect.github.com/github/codeql-action/compare/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea..915412ff23e8b7659517e607487dbeae018f2934)) | action | digest | `1bd86f2` → `915412f` |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-26T11:39:01Z"
+ },
+ "621": {
+  "title": "deps(pip-compile): update cython to v3.3.2",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [Cython](https://cython.org/) ([source](https://redirect.github.com/cython/cython)) | `==3.3.1` → `==3.3.2` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/cython/3.3.2?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/cython/3.3.2?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/cython/3.3.1/3.3.2?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/cython/3.3.1/3.3.2?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-26T11:38:31Z"
+ },
+ "622": {
+  "title": "deps(poetry): update poetry to v2.5.2",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [poetry](https://redirect.github.com/python-poetry/poetry) ([changelog](https://python-poetry.org/history/)) | `2.5.1` → `2.5.2` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/poetry/2.5.2?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/poetry/2.5.2?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/poetry/2.5.1/2.5.2?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/poetry/2.5.1/2.5.2?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-26T11:38:15Z"
+ },
+ "623": {
+  "title": "deps(uv): update uv to v0.13.10",
+  "body": "| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Adoption](https://docs.renovatebot.com/merge-confidence/) | [Passing](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|---|---|\n| [uv](https://pypi.org/project/uv/) ([source](https://redirect.github.com/astral-sh/uv), [changelog](https://redirect.github.com/astral-sh/uv/blob/main/CHANGELOG.md)) | `0.13.9` → `0.13.10` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/uv/0.13.10?slim=true) | ![adoption](https://developer.mend.io/api/mc/badges/adoption/pypi/uv/0.13.10?slim=true) | ![passing](https://developer.mend.io/api/mc/badges/compatibility/pypi/uv/0.13.9/0.13.10?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/uv/0.13.9/0.13.10?slim=true) |",
+  "labels": [
+   "dependencies"
+  ],
+  "merged_at": "2026-11-26T11:38:44Z"
+ },
+ "625": {
+  "title": "feat(setup-java-gradle): warm one Gradle cache for a whole matrix",
+  "body": "## Release note\n\n`setup-java-gradle` can now warm one complete Gradle dependency cache per run: a `warm` job resolves every dependency and saves it, `restore` jobs read it without saving, and a changed build file downloads only the difference. Opt in with `dependency-cache-mode`; the default is unchanged.\n\n## Usage example\n\n```yaml\njobs:\n  warm-gradle-cache:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: quokkify/ci-kit/actions/checkout@<sha> # vX.Y.Z\n      - id: setup\n        uses: quokkify/ci-kit/actions/setup-java-gradle@<sha> # vX.Y.Z\n        with:\n          dependency-cache-mode: warm\n      - uses: quokkify/ci-kit/actions/gradle-retry@<sha> # vX.Y.Z\n        with:\n          command: ${{ steps.setup.outputs.resolve-dependencies-command }}\n\n  build:\n    needs: warm-gradle-cache\n    runs-on: ubuntu-latest\n    steps:\n      - uses: quokkify/ci-kit/actions/checkout@<sha> # vX.Y.Z\n      - uses: quokkify/ci-kit/actions/setup-java-gradle@<sha> # vX.Y.Z\n        with:\n          dependency-cache-mode: restore\n```",
+  "labels": [],
+  "merged_at": "2026-12-03T21:06:07Z"
+ }
+}

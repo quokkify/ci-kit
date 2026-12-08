@@ -17,7 +17,7 @@ ci-kit = "ci_kit.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "tools"}
-packages = ["ci_kit"]
+packages = ["ci_kit", "ci_kit.release"]
 
 [tool.setuptools.package-data]
 ci_kit = ["schemas/*.json", "workflow_inputs.json"]
