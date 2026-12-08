@@ -213,7 +213,31 @@ class StatefulGhPullTests(HarnessTestCase):
         self.assertEqual(self.origin.subject(merge), "Merge pull request #1 from acme/release/1.3.0")
         self.assertEqual((self.gh.prs[1]["merge_commit_sha"], self.gh.prs[1]["merged_at"]),
                          (merge, "2026-12-01T00:00:00Z"))
+        self.assertEqual(self.gh.api("GET", f"{R}/commits/{merge}/pulls"), [])
+        self.gh.default_branch = "main"
         self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{merge}/pulls")], [1])
+
+    def test_commit_pulls_lists_only_open_pulls_outside_the_default_branch(self):
+        self.origin.branch("release/1.3.0", "refs/heads/main")
+        head = self.origin.commit("chore(release): 1.3.0", branch="release/1.3.0")
+        self.gh.api("POST", f"{R}/pulls", {"title": "Release 1.3.0", "head": "release/1.3.0", "base": "main"})
+        self.assertEqual(self.gh.default_branch, "dev")
+        self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{head}/pulls")], [1])
+        self.gh.merge(1)
+        self.assertEqual(self.gh.api("GET", f"{R}/commits/{head}/pulls"), [])
+        self.origin.merge("main", "dev", "Back-merge release 1.3.0 (#2)")
+        self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{head}/pulls")], [1])
+
+    def test_head_filter_matches_the_owner_of_the_head_repository(self):
+        self.origin.branch("back-merge/v1.3.0", "refs/heads/main")
+        self.gh.prs[9] = pull_request(9, "Back-merge release 1.3.0", repository="acme/widget-fork",
+                                      head="back-merge/v1.3.0", merged=False)
+        self.gh.prs[10] = pull_request(10, "Back-merge release 1.3.0", repository="other/widget",
+                                       head="back-merge/v1.3.0", merged=False)
+        listed = self.gh.api("GET", f"{R}/pulls?state=open&head=acme:back-merge/v1.3.0&base=dev")
+        self.assertEqual([pull["number"] for pull in listed], [9])
+        listed = self.gh.api("GET", f"{R}/pulls?state=open&head=other:back-merge/v1.3.0&base=dev")
+        self.assertEqual([pull["number"] for pull in listed], [10])
 
     def test_scripted_merged_state_merges_the_head_with_a_merge_commit(self):
         self.origin.branch("release/1.3.0", "refs/heads/main")

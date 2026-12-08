@@ -13,11 +13,11 @@ from typing import Any
 from urllib.parse import urlencode
 
 from ci_kit.cli import _annotations, _escape_data, _escape_property
-from ci_kit.release.commits import Commit, last_tag, release_range
+from ci_kit.release.commits import Commit, is_generated, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError, VersionFileError
 from ci_kit.release.gh import Gh
-from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at
+from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at, top_version
 from ci_kit.release.version import Bump, is_after, next_version
 
 DEV = "dev"
@@ -498,8 +498,7 @@ def _ended(pull: Mapping[str, Any]) -> bool:
 def _require_reviewed_tree(run: Run, sha: str, branch: str, head: str) -> None:
     """The merge commit's second parent is the pull request head that was reviewed, and the merge has its tree."""
     mismatch = f"CIK-REL-011 merge commit {sha} does not have the tree of {branch}"
-    parents = [line.split(" ", 1)[1] for line in _git(run.repo, "cat-file", "commit", sha).split("\n\n", 1)[0]
-               .splitlines() if line.startswith("parent ")]
+    parents = _parents(run, sha)
     if len(parents) < 2:
         raise ReleaseError(f"{mismatch}: it is not a merge commit")
     second = parents[1]
@@ -521,20 +520,59 @@ def _head_sha(pull: Mapping[str, Any]) -> str:
 
 
 def _release_pull(run: Run, sha: str) -> dict[str, Any] | None:
-    """The merged same-repository `release/X.Y.Z` pull request into main whose merge commit is `sha`."""
-    pulls = _api(run, "GET", f"commits/{sha}/pulls")
-    if not isinstance(pulls, list) or not all(isinstance(pull, dict) for pull in pulls):
-        raise ReleaseError(f"commits/{sha}/pulls: expected a JSON list of pull request objects from the API")
-    for pull in pulls:
-        head = pull.get("head")
-        base = pull.get("base")
-        repo = head.get("repo") if isinstance(head, dict) else None
-        if (pull.get("merged_at") and pull.get("merge_commit_sha") == sha
-                and isinstance(base, dict) and base.get("ref") == MAIN
-                and isinstance(repo, dict) and repo.get("full_name") == run.repository
-                and RELEASE_BRANCH.fullmatch(_head_ref(pull))):
-            return pull
+    """The merged same-repository `release/X.Y.Z` pull request into main whose merge commit is `sha`.
+
+    `commits/{sha}/pulls` cannot find it: GitHub lists only open pull requests for a commit outside the default
+    branch, and `dev` is the default. The version comes from the top CHANGELOG section at `sha`, the pull request
+    from the list of closed pull requests of `release/<version>` into main. A merge whose second parent is a
+    release commit and that no such pull request explains fails instead of passing as "not a release merge"."""
+    version = top_version(run.repo, sha)
+    if version is not None and re.fullmatch(_VERSION, version, re.ASCII):
+        branch = f"{RELEASE_PREFIX}{version}"
+        owner = run.repository.split("/", 1)[0]
+        pulls = _pull_list(run, {"state": "closed", "base": MAIN, "head": f"{owner}:{branch}",
+                                 "per_page": str(PAGE_SIZE)})
+        for pull in pulls:
+            reason = _not_this_release(run, pull, sha, branch)
+            if reason is None:
+                return pull
+            print(f"pull request {_describe(pull)} is not the release merge {sha}: {reason}")
+    second = _parents(run, sha)[1:2]
+    if second:
+        subject = _git(run.repo, "log", "-1", "--format=%s", second[0], "--").strip()
+        if is_generated(subject):
+            raise ReleaseError(f"{sha} merges the release commit {second[0]} ({subject}) but no merged pull request "
+                               f"of {RELEASE_PREFIX}X.Y.Z from {run.repository} into {MAIN} has it as its merge "
+                               "commit: merge a release only through its release pull request")
     return None
+
+
+def _not_this_release(run: Run, pull: Mapping[str, Any], sha: str, branch: str) -> str | None:
+    head = pull.get("head")
+    repo = head.get("repo") if isinstance(head, dict) else None
+    base = pull.get("base")
+    if not pull.get("merged_at"):
+        return "it was closed without merging"
+    if pull.get("merge_commit_sha") != sha:
+        return f"its merge commit is {pull.get('merge_commit_sha')}"
+    if not isinstance(base, dict) or base.get("ref") != MAIN:
+        return f"it does not merge into {MAIN}"
+    if _head_ref(pull) != branch:
+        return f"its head is not {branch}"
+    if not isinstance(repo, dict) or repo.get("full_name") != run.repository:
+        full_name = repo.get("full_name") if isinstance(repo, dict) else None
+        return f"its head is in {full_name}, not {run.repository}"
+    return None
+
+
+def _describe(pull: Mapping[str, Any]) -> str:
+    url = pull.get("html_url")
+    return url if isinstance(url, str) and url else f"#{pull.get('number')}"
+
+
+def _parents(run: Run, sha: str) -> list[str]:
+    header = _git(run.repo, "cat-file", "commit", sha).split("\n\n", 1)[0]
+    return [line.split(" ", 1)[1] for line in header.splitlines() if line.startswith("parent ")]
 
 
 def _ensure_tag(run: Run, name: str, sha: str) -> None:

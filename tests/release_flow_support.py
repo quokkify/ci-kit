@@ -177,6 +177,8 @@ class StatefulGh:
     def __init__(self, origin: Origin) -> None:
         self.origin = origin
         self.repository = origin.repository
+        # GitHub's default branch: `commits/{sha}/pulls` lists merged pull requests only for its ancestors.
+        self.default_branch = "dev"
         self.calls: list[tuple[str, str, dict | None]] = []
         self.prs: dict[int, dict] = {}
         self.created_prs: list[dict] = []
@@ -268,14 +270,15 @@ class StatefulGh:
                 if ref.startswith(f"refs/{prefix}") and not ref.startswith(self.hidden_matching_refs)]
 
     def _list_pulls(self, method, path, query, payload):
+        """`head=owner:branch` matches the owner of the head repository, as on GitHub: a fork owned by the same
+        account matches too."""
         state = query.get("state", ["open"])[0]
         head = query.get("head", [None])[0]
         base = query.get("base", [None])[0]
-        owner = self.repository.split("/")[0]
         return [
             pull for _, pull in sorted(self.prs.items())
             if state in ("all", pull["state"])
-            and (head is None or head == f"{owner}:{pull['head']['ref']}")
+            and (head is None or head == f"{pull['head']['repo']['full_name'].split('/')[0]}:{pull['head']['ref']}")
             and (base is None or base == pull["base"]["ref"])
         ]
 
@@ -333,8 +336,16 @@ class StatefulGh:
         return {"sha": self.merge(int(number)), "merged": True}
 
     def _commit_pulls(self, method, path, query, payload, sha):
+        """As GitHub documents it: for a commit outside the default branch only open pull requests are listed."""
+        listed = self._in_default_branch(sha)
         return [pull for _, pull in sorted(self.prs.items())
-                if sha in (pull.get("merge_commit_sha"), pull["head"]["sha"])]
+                if sha in (pull.get("merge_commit_sha"), pull["head"]["sha"]) and (listed or pull["state"] == "open")]
+
+    def _in_default_branch(self, sha: str) -> bool:
+        if self.origin.rev_or_none(sha) is None:
+            return False
+        return _git_raw(self.origin.path, "merge-base", "--is-ancestor", sha, f"refs/heads/{self.default_branch}",
+                        check=False).returncode == 0
 
     def _list_comments(self, method, path, query, payload, number):
         self._pull(method, path, number)

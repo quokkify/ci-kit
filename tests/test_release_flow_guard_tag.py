@@ -167,27 +167,49 @@ class TagTests(GuardTagFixture):
         self.assertEqual(self.outputs(), {"released": "false", "version": "", "tag": "", "sha": ""})
         self.assertEqual(self.gh.writes(), [])
 
-    def test_tag_ignores_fork_release_head(self):
-        self.mark_merged(self.origin.rev("refs/heads/release/1.3.0"), self.merge, "fork/widget")
-        self.assertEqual(self.tag(self.merge), 0)
-        self.assertEqual(self.outputs()["released"], "false")
+    def assert_release_shaped_miss(self, rejection: str | None) -> None:
+        """A merge of a release commit that no pull request explains fails and names each rejected candidate."""
+        self.stdout = ""
+        self.assertEqual(self.tag(self.merge), 1)
+        release_commit = self.origin.rev(f"{self.merge}^2")
+        self.assertIn(f"{self.merge} merges the release commit {release_commit} (chore(release): 1.3.0) but no merged "
+                      "pull request of release/X.Y.Z from acme/widget into main has it as its merge commit: merge a "
+                      "release only through its release pull request", self.stderr)
+        if rejection is not None:
+            self.assertIn(f"pull request https://github.com/acme/widget/pull/1 is not the release merge {self.merge}: "
+                          f"{rejection}", self.stdout)
         self.assertEqual(self.gh.writes(), [])
+        self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
 
-    def test_tag_ignores_pr_whose_merge_commit_is_another_sha(self):
+    def test_tag_finds_the_release_merge_when_main_is_not_the_default_branch(self):
+        self.assertEqual(self.gh.default_branch, "dev")
+        self.assertEqual(self.gh.api("GET", f"{R}/commits/{self.merge}/pulls"), [])
+        self.gh.calls.clear()
+        self.assertEqual(self.tag(self.merge), 0)
+        self.assertEqual(self.outputs()["released"], "true")
+        self.assertEqual(self.gh.calls[0][:2], ("GET", f"{R}/pulls?state=closed&base=main&head=acme%3Arelease%2F1.3.0"
+                                                       "&per_page=100"))
+        self.assertNotIn("/commits/", " ".join(path for _, path, _ in self.gh.calls))
+
+    def test_tag_fails_on_a_release_shaped_merge_without_a_pull_request(self):
+        self.gh.prs = {}
+        self.assert_release_shaped_miss(None)
+
+    def test_tag_rejects_fork_release_head(self):
+        self.mark_merged(self.origin.rev("refs/heads/release/1.3.0"), self.merge, "acme/widget-fork")
+        self.assert_release_shaped_miss("its head is in acme/widget-fork, not acme/widget")
+
+    def test_tag_rejects_pr_whose_merge_commit_is_another_sha(self):
         self.mark_merged(self.merge, "f" * 40)
-        self.assertEqual(self.tag(self.merge), 0)
-        self.assertEqual(self.outputs()["released"], "false")
-        self.assertEqual(self.gh.writes(), [])
+        self.assert_release_shaped_miss(f"its merge commit is {'f' * 40}")
 
-    def test_tag_ignores_unmerged_and_non_main_pulls(self):
-        for change in ({"merged_at": None}, {"base": {"ref": "dev", "repo": {"full_name": "acme/widget"}}},
-                       {"head": {"ref": "release/1.3", "sha": "0" * 40, "repo": {"full_name": "acme/widget"}}}):
+    def test_tag_rejects_unmerged_and_non_main_pulls(self):
+        for change, rejection in (({"merged_at": None}, "it was closed without merging"),
+                                  ({"base": {"ref": "dev", "repo": {"full_name": "acme/widget"}}}, None)):
             with self.subTest(change=change):
                 self.mark_merged(self.origin.rev("refs/heads/release/1.3.0"), self.merge)
                 self.gh.prs[1].update(change)
-                self.assertEqual(self.tag(self.merge), 0)
-                self.assertEqual(self.outputs()["released"], "false")
-                self.assertEqual(self.gh.writes(), [])
+                self.assert_release_shaped_miss(rejection)
 
     def test_tag_accepts_existing_tag_at_the_same_sha(self):
         self.origin.tag("v1.3.0", self.merge)
@@ -229,12 +251,16 @@ class TagTests(GuardTagFixture):
         self.assertEqual(self.tag(self.merge), 0)
         self.assertEqual(len(self.gh.writes()), 1)
 
-    def test_tag_requires_changelog_section(self):
+    def test_tag_cannot_identify_the_merge_of_a_branch_without_its_release_commit(self):
+        """The version comes from the CHANGELOG at the merge: without the release commit it names the last release,
+        whose branch has no pull request, and the second parent is not a release commit, so nothing marks the merge."""
         self.build()
         self.origin.branch("release/1.3.0", "refs/heads/dev")
         self.merge_release()
-        self.assertEqual(self.tag(self.merge), 1)
-        self.assertIn(f"CIK-REL-010 CHANGELOG.md at {self.merge} has no 1.3.0 section on top", self.stderr)
+        self.assertEqual(self.tag(self.merge), 0)
+        self.assertIn("not a release merge, nothing to do", self.stdout)
+        self.assertEqual(self.gh.calls[0][:2], ("GET", f"{R}/pulls?state=closed&base=main&head=acme%3Arelease%2F1.2.0"
+                                                       "&per_page=100"))
         self.assertEqual(self.gh.writes(), [])
         self.assertIsNone(self.origin.rev_or_none("refs/tags/v1.3.0"))
 
