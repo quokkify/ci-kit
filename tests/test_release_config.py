@@ -62,6 +62,12 @@ class LoadConfigTest(unittest.TestCase):
                 self.assertRaisesRegex(ReleaseError, r"^\.ci/modules/release\.yml: cannot read: denied"):
             load_config(root)
 
+    def test_regression_guard_a_declaration_that_is_not_utf8_is_a_release_error(self):
+        root = self.declare("schema_version: 1\n")
+        (root / ".ci/modules/release.yml").write_bytes(b"schema_version: 1\nflow: caf\xe9\n")
+        with self.assertRaisesRegex(ReleaseError, r"^\.ci/modules/release\.yml: "):
+            load_config(root)
+
     def test_unparseable_or_non_mapping_declaration(self):
         for text in ("a: [", "- 1\n"):
             with self.subTest(text=text), self.assertRaisesRegex(ReleaseError, r"^\.ci/modules/release\.yml: "):

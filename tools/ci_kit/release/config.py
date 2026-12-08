@@ -43,7 +43,7 @@ def load_config(repo_root: Path) -> ReleaseConfig:
         raise ReleaseError(f"{DECLARATION} not found: install the release module")
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         raise ReleaseError(f"{DECLARATION}: cannot read: {error}") from error
     try:
         data = yaml.safe_load(text)
