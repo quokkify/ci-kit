@@ -12,22 +12,33 @@
 
 ## Deviations from the contract
 
-None. Clarifications of points the contract leaves open (all additive):
+Rulings made during execution changed the contract in these places; the task texts below describe what was built, and the execution ledger records each ruling with its cost:
+
+- Back-merge recognised by content (its second parent adds no non-merge commit beyond its first parent and the last tag), not by ancestry of `MAIN_REF` (Task 4). `release_range` no longer uses `MAIN_REF`.
+- Dedupe against everything the last tag released beyond the range's start, not against `previous_tag..last` (Task 4, changed in the final wave: an intervening hotfix release made a cherry-pick release twice).
+- Releasable rule as release-please 17.6.0 measures it: a parsed commit with a `Release-As` footer releases whatever its type, and `feature` is not an alias of `feat` for releasing (Tasks 5 and 6). The differential has 1112 cases instead of 1024 (Tasks 6 and 9a).
+- A breaking note ends at a blank line or at the next footer line (Task 3).
+- `BEGIN_COMMIT_OVERRIDE` is ported one level (added Task 9a): bound to the pull request that merged the commit, read only from marker lines, announced by a notice; `release_range` makes one `GET pulls/N` per distinct pull request number.
+- Version file goldens carry a `.golden` suffix; `update_version_files` computes every new content before it writes; a `plain` file must hold one version line; a final `**` segment matches every file below (Task 7 and the final wave).
+- marketdesk is replayed on its root-package tag series (Task 9); four notes releases with 4.4.0 as a recorded divergence (Task 10).
+- Versions and tags are matched with ASCII digits only; the `version` input and `Release-As` refuse leading zeros. Failures of `git`, `gh` and reading the declaration are `ReleaseError` (final wave).
+
+Clarifications of points the contract leaves open (all additive):
 
 - `Gh.api` replaces the literal token `{repository}` in `path` with the instance's repository; a path that already names the repository passes unchanged. `ReleaseError` gains a keyword-only `status: int | None = None`.
 - `release_range` returns commits **newest first** (git order), the order Release Please uses for `Release-As`.
 - `next_version` is pure, so "tag must not exist" is not checked there; the caller (Plan 2) checks it. `version=""` is treated as no override (the workflow input default).
-- Extra public helpers Plan 2 may use: `commits.is_generated(subject) -> bool`, `commits.to_render_json(commits) -> list[dict]`, `commits.MAIN_REF = "origin/main"`; renderer helpers `release_marker`, `release_heading`, `write_release_section`, `render_release`.
+- Extra public helpers Plan 2 may use: `commits.is_generated(subject) -> bool`, `commits.to_render_json(commits) -> list[dict]`, `commits.MAIN_REF = "origin/main"` (the default `ref` of `last_tag`; `release_range` does not use it), and from Task 9a `commits.commit_override`, `commits.apply_override`, `commits.merged_shas`, `commits.pull_request_override`, `commits.resolve_commit`; renderer helpers `release_marker`, `release_heading`, `write_release_section`, `render_release`.
 - Test support for Plans 2 and 3: `tests/release_test_support.py` (`FakeGh`, `GitRepo`).
 
 ## Global Constraints
 
-- Branch `feat/release-engine-core` from `origin/main`. Conventional Commits with a scope (`feat(release): …`, `test(release): …`). No push, PR, tag or GitHub write from the implementer.
+- Branch `feat/release-engine-core`, based on the docs branch that carries the design and these plans (ruling at the start of execution), not on bare `origin/main`. Conventional Commits with a scope (`feat(release): …`, `test(release): …`). No push, PR, tag or GitHub write from the implementer.
 - Python floor is `requires-python = ">=3.12"`: no 3.13-only API (`PurePath.full_match`, etc.). No new runtime dependency: `requirements/fleet.in` must keep matching `[project].dependencies` (checked by `scripts/validate.py`).
 - `scripts/enrich_release_notes.py` stays stdlib-only and never imports `ci_kit` (it runs as `python -I .toolkit/scripts/enrich_release_notes.py`). It must contain no `{{`, `{%` or `{#` (the template copy is rendered through Jinja by `WorkflowAndCopyTests.test_generated_helper_is_byte_identical_and_renders_through_jinja`). After every change: `cp scripts/enrich_release_notes.py modules/release/template/.github/scripts/enrich_release_notes.py.jinja`.
-- Fixed values: `TAG_PATTERN = r"^v\d+\.\d+\.\d+$"`; `GENERATED_SUBJECT_PREFIX = "chore(release):"`; marker `<!-- project-toolkit:release-notes v2 source=<40-hex sha> -->`; first release `0.1.0`; declaration defaults `flow: release-please`, `bump_minor_pre_major: true`, `release_types: [feat, fix, deps, perf, refactor, revert, chore]`, `version_files: []`, `publish_workflow: null`, `publish_permissions: {contents: read}`; `schema_version` stays `1`, `additionalProperties: false` stays.
+- Fixed values: `TAG_PATTERN = r"^v\d+\.\d+\.\d+$"` (compiled with `re.ASCII` wherever it is matched); `GENERATED_SUBJECT_PREFIX = "chore(release):"`; marker `<!-- project-toolkit:release-notes v2 source=<40-hex sha> -->`; first release `0.1.0`; declaration defaults `flow: release-please`, `bump_minor_pre_major: true`, `release_types: [feat, fix, deps, perf, refactor, revert, chore]`, `version_files: []`, `publish_workflow: null`, `publish_permissions: {contents: read}`; `schema_version` stays `1`, `additionalProperties: false` stays.
 - Heading forms (Release Please's): `## [X.Y.Z](https://github.com/O/R/compare/vA.B.C...vX.Y.Z) (YYYY-MM-DD)`, and `## X.Y.Z (YYYY-MM-DD)` without a previous tag.
-- Not ported, on purpose: several conventional messages in one commit body (footers that look like commits), `bump-patch-for-minor-pre-major`, `BEGIN_COMMIT_OVERRIDE`, Release Please's `initial-version`/`1.0.0` first release, `x-release-please-{major,minor,patch,date,version-date}` markers (refused with an error, none is used in the fleet today).
+- Not ported, on purpose: several conventional messages in one commit body outside an override block (footers that look like commits), nested commits (`BEGIN_NESTED_COMMIT` inside an override stops the run), override markers written inside a line or in prose, `bump-patch-for-minor-pre-major`, Release Please's `initial-version`/`1.0.0` first release, `x-release-please-{major,minor,patch,date,version-date}` markers (refused with an error, none is used in the fleet today).
 - Tests are offline except the differential test's `npm install release-please@17.6.0` (same pattern as `ReleaseNotesConfigTests.test_release_please_17_stages_chore_dependencies_for_enrichment`). `Gh` is always faked in tests.
 - The repository is public: fixtures carry no e-mail addresses (`Co-authored-by:`/`Signed-off-by:` lines and any line with an address are stripped at capture), no tokens, no machine paths.
 - No workflow, no template other than the byte-identical renderer copy, no `ci-kit release` CLI command, no `docs/errors` codes in this plan (Plan 2 owns the CLI and maps `ReleaseError.exit_code`).
@@ -82,10 +93,10 @@ Test files follow `tests/test_ci_kit_gate.py`: `sys.path.insert(0, str(ROOT / "t
   - `class NothingToRelease(ReleaseError)`: `exit_code = 3`.
   - `class Gh`: `__init__(self, repository: str, *, token_env: str = "GH_TOKEN")`; `api(self, method: str, path: str, payload: Mapping[str, Any] | None = None) -> Any`; attribute `repository`. A payload is always sent as the JSON request body (`gh api --method M PATH --input -`, JSON on stdin), for REST and for `POST graphql` with `{"query": ..., "variables": ...}` alike (Plan 2 arms auto-merge that way). Every failure raises `ReleaseError` whose `.status` is the HTTP status (`404`, `403`, `422`, ...) when `gh` reports one, else `None`; a GraphQL answer with a non-empty `errors` list raises `ReleaseError(status=None)` with the first error's message.
   - `tests/release_test_support.py`:
-    - `class FakeGh`: `__init__(self, repository: str = "acme/widget", responses: Mapping[tuple[str, str], Any] | None = None)`; `api(...)` same signature as `Gh.api`; `calls: list[tuple[str, str, Any]]`; a response that is a `ReleaseError` instance is raised; an unlisted `(method, path)` raises `AssertionError("unexpected gh call METHOD PATH")`.
+    - `class FakeGh`: `__init__(self, repository: str = "acme/widget", responses: Mapping[tuple[str, str], Any] | None = None, *, missing_pulls: bool = False)`; `api(...)` same signature as `Gh.api`; `calls: list[tuple[str, str, Any]]`; a response that is a `ReleaseError` instance is raised; with `missing_pulls=True` an unlisted `GET repos/{repository}/pulls/N` raises `ReleaseError(status=404)` (added in Task 9a); any other unlisted `(method, path)` raises `AssertionError("unexpected gh call METHOD PATH")`.
     - `class GitRepo`: `__init__(self, root: Path)` (runs `git init -b main`, sets `user.name`/`user.email` to `test`/`test@example.invalid` locally, `commit.gpgsign=false`); `git(self, *args: str) -> str`; `commit(self, subject: str, body: str = "", files: Mapping[str, str] | None = None) -> str` (writes files, `git add -A`, `--allow-empty`, returns SHA); `tag(self, name: str, ref: str = "HEAD") -> None` (lightweight); `switch(self, branch: str, start: str | None = None) -> None` (`git switch -c` when `start` is given); `merge(self, branch: str, subject: str) -> str` (`--no-ff -m`); `cherry_pick(self, sha: str) -> str` (`-x`); `set_origin_main(self, ref: str = "main") -> None` (`git update-ref refs/remotes/origin/main <ref>`).
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_release_gh.py` (`mock.patch("ci_kit.release.gh.subprocess.run")` returning `subprocess.CompletedProcess`):
+- [x] **Step 1: Write the failing tests** in `tests/test_release_gh.py` (`mock.patch("ci_kit.release.gh.subprocess.run")` returning `subprocess.CompletedProcess`):
 
 ```python
 def test_get_substitutes_the_repository_and_parses_json(self):
@@ -195,10 +206,10 @@ def test_git_repo_helper_builds_history(self):
     self.assertEqual(repo.git("rev-parse", "refs/remotes/origin/main").strip(), merge)
 ```
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_gh -v`. Expected: FAIL, `ModuleNotFoundError: No module named 'ci_kit.release'`.
-- [ ] **Step 3: Implement** `errors.py` and `gh.py` (allowed methods `GET POST PATCH PUT DELETE`; repository must match `[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+`; path must not start with `/` or contain `://`; `GET` with a payload is refused; `subprocess.run(argv, input=..., text=True, capture_output=True, timeout=60, env=...)`; status from `\(HTTP (\d{3})\)` in stderr (`gh api` prints e.g. `gh: Not Found (HTTP 404)`); the error message is one line: `gh api METHOD PATH failed: HTTP N` or the last stderr line, at most 200 characters; for path `graphql` a parsed answer with a non-empty `errors` list raises `gh api POST graphql failed: <first errors[].message>`; `--input -` is `gh api`'s documented "file to use as body for the HTTP request", so the GraphQL payload reaches the endpoint as the request body unchanged). With the default `token_env` and `GH_TOKEN` unset, the environment passes unchanged so local `gh auth` works. Change `pyproject.toml` to `packages = ["ci_kit", "ci_kit.release"]`. Write `tests/release_test_support.py`.
-- [ ] **Step 4: Run** `python -m unittest tests.test_release_gh -v`; build a wheel with `python -m pip wheel . --no-deps -w <scratch dir>` and confirm `unzip -l <wheel>` lists `ci_kit/release/gh.py`; then `python scripts/validate.py --static --skip-suites` and `git diff --check`. Expected: all pass.
-- [ ] **Step 5: Commit** `feat(release): add the release package with errors and the gh wrapper`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_gh -v`. Expected: FAIL, `ModuleNotFoundError: No module named 'ci_kit.release'`.
+- [x] **Step 3: Implement** `errors.py` and `gh.py` (allowed methods `GET POST PATCH PUT DELETE`; repository must match `[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+`; path must not start with `/` or contain `://`; `GET` with a payload is refused; `subprocess.run(argv, input=..., text=True, capture_output=True, timeout=60, env=...)`; status from `\(HTTP (\d{3})\)` in stderr (`gh api` prints e.g. `gh: Not Found (HTTP 404)`); the error message is one line: `gh api METHOD PATH failed: HTTP N` or the last stderr line, at most 200 characters; for path `graphql` a parsed answer with a non-empty `errors` list raises `gh api POST graphql failed: <first errors[].message>`; `--input -` is `gh api`'s documented "file to use as body for the HTTP request", so the GraphQL payload reaches the endpoint as the request body unchanged). With the default `token_env` and `GH_TOKEN` unset, the environment passes unchanged so local `gh auth` works. Change `pyproject.toml` to `packages = ["ci_kit", "ci_kit.release"]`. Write `tests/release_test_support.py`.
+- [x] **Step 4: Run** `python -m unittest tests.test_release_gh -v`; build a wheel with `python -m pip wheel . --no-deps -w <scratch dir>` and confirm `unzip -l <wheel>` lists `ci_kit/release/gh.py`; then `python scripts/validate.py --static --skip-suites` and `git diff --check`. Expected: all pass.
+- [x] **Step 5: Commit** `feat(release): add the release package with errors and the gh wrapper`
 
 ### Task 2: Declaration schema and `load_config`
 
@@ -217,7 +228,7 @@ Schema decisions (all keys optional, `required` stays `["schema_version"]`):
 - `publish_workflow`: `null` or string `^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$`.
 - `publish_permissions`: object, `required ["contents"]` (the publish job checks out the repository), `propertyNames` enum `actions attestations checks contents deployments discussions id-token issues models packages pages pull-requests repository-projects security-events statuses`, values `enum ["read", "write", "none"]`.
 
-- [ ] **Step 1: Write the failing tests** (`tempfile.TemporaryDirectory`, write `.ci/modules/release.yml`):
+- [x] **Step 1: Write the failing tests** (`tempfile.TemporaryDirectory`, write `.ci/modules/release.yml`):
 
 ```python
 DECLARATION = """schema_version: 1
@@ -281,10 +292,10 @@ def test_config_is_immutable(self):
         config.publish_permissions["packages"] = "write"
 ```
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_config -v`. Expected: FAIL (`No module named 'ci_kit.release.config'`).
-- [ ] **Step 3: Implement** the schema and `load_config`. Load the schema with `importlib.resources.files("ci_kit").joinpath("schemas", "release.v1.json")` (as `tools/ci_kit/plan.py:_schema` does), validate with `jsonschema.Draft202012Validator`, report the first error sorted by path in the form `.ci/modules/release.yml: schema violation at <path or <root>>: <message>`.
-- [ ] **Step 4: Run** `python -m unittest tests.test_release_config tests.test_modules_render -v` (the latter's `test_declarations_match_schemas` and `test_schemas_reject_unknown_fields` must stay green), then `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(release): declare the branch flow keys in the release schema`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_config -v`. Expected: FAIL (`No module named 'ci_kit.release.config'`).
+- [x] **Step 3: Implement** the schema and `load_config`. Load the schema with `importlib.resources.files("ci_kit").joinpath("schemas", "release.v1.json")` (as `tools/ci_kit/plan.py:_schema` does), validate with `jsonschema.Draft202012Validator`, report the first error sorted by path in the form `.ci/modules/release.yml: schema violation at <path or <root>>: <message>`.
+- [x] **Step 4: Run** `python -m unittest tests.test_release_config tests.test_modules_render -v` (the latter's `test_declarations_match_schemas` and `test_schemas_reject_unknown_fields` must stay green), then `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
+- [x] **Step 5: Commit** `feat(release): declare the branch flow keys in the release schema`
 
 ### Task 3: Commit parsing and the render JSON
 
@@ -292,16 +303,16 @@ def test_config_is_immutable(self):
 - Create: `tools/ci_kit/release/commits.py` (pure part), `tests/test_release_commits.py`
 
 **Interfaces:**
-- Produces: `TAG_PATTERN`, `GENERATED_SUBJECT_PREFIX`, `MAIN_REF = "origin/main"`, `Commit` (fields exactly as the contract), `parse_commit(sha: str, subject: str, body: str) -> Commit`, `is_generated(subject: str) -> bool`, `to_render_json(commits: Sequence[Commit]) -> list[dict[str, Any]]` (keys `sha, subject, type, scope, breaking, breaking_notes, pr`; `breaking_notes` a list).
+- Produces: `TAG_PATTERN`, `GENERATED_SUBJECT_PREFIX`, `MAIN_REF = "origin/main"`, `Commit` (fields exactly as the contract), `parse_commit(sha: str, subject: str, body: str) -> Commit`, `is_generated(subject: str) -> bool`, `to_render_json(commits: Sequence[Commit]) -> list[dict[str, Any]]` (keys `sha, subject, type, scope, breaking, breaking_notes, pr`; `breaking_notes` a list). Task 9a adds the override helpers `commit_override`, `apply_override`, `merged_shas`, `pull_request_override` and `resolve_commit` to this module.
 
 Parsing rules (Release Please 17.6.0 semantics, verified against `build/src/commit.js` and a probe):
 - Subject: `^(?P<type>[A-Za-z][\w-]*)(?:\((?P<scope>[^()\r\n]*)\))?(?P<bang>!)?: (?P<summary>\S.*)$`. `type` keeps its case (Release Please compares `feat` case-sensitively for the bump but section types case-insensitively, see Task 5). No match: `type = scope = None`, `breaking = False`.
 - `pr`: trailing `\(#(\d+)\)$` of the subject, also on non-conventional subjects.
-- Breaking footer: a body line `^BREAKING[ -]CHANGE:\s*(.*)$`; its note is that line's text joined with the following non-blank lines by single spaces, up to the first blank line. Only counted when the subject is conventional.
+- Breaking footer: a body line `^BREAKING[ -]CHANGE:\s*(.*)$`; its note is that line's text joined with the following non-blank lines by single spaces, up to the first blank line or the next footer line (`^(?:BREAKING[ -]CHANGE|[A-Za-z][A-Za-z0-9-]*)(?::\s| #)`; ruling of Task 3, so a note never carries the text of a following `Release-As:` or second breaking footer). Only counted when the subject is conventional.
 - `release_as`: footer `^release-as:\s*(\S+)\s*$`, case-insensitive, last occurrence in the body; value kept raw (validated in Task 5).
-- `is_generated`: true for subjects starting with `GENERATED_SUBJECT_PREFIX`, and for Release Please's own release commits `^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$` (needed for history replay and the first range after migration).
+- `is_generated`: true for subjects starting with `GENERATED_SUBJECT_PREFIX`, and for Release Please's own release commits `^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$` (needed for history replay and the first range after migration). Every subject that starts with `chore(release):` counts as generated, so the prefix is reserved for the commands' own commits; narrowing it to the exact subjects the commands write is an open item of Plan 2.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 S = "a" * 40
@@ -336,10 +347,10 @@ def test_render_json_shape(self):
           "breaking": True, "breaking_notes": ["gone"], "pr": 12}])
 ```
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_commits -v`. Expected: FAIL (module missing).
-- [ ] **Step 3: Implement** the pure part of `commits.py`.
-- [ ] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(release): parse conventional commits for the release engine`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_commits -v`. Expected: FAIL (module missing).
+- [x] **Step 3: Implement** the pure part of `commits.py`.
+- [x] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
+- [x] **Step 5: Commit** `feat(release): parse conventional commits for the release engine`
 
 ### Task 4: Last tag, previous tag, release range
 
@@ -347,15 +358,15 @@ def test_render_json_shape(self):
 - Modify: `tools/ci_kit/release/commits.py`, `tests/test_release_commits.py`
 
 **Interfaces:**
-- Consumes: `Gh`/`FakeGh`, `GitRepo` (Task 1), `parse_commit`, `is_generated` (Task 3).
+- Consumes: `Gh`/`FakeGh`, `GitRepo` (Task 1), `parse_commit`, `is_generated` (Task 3); from Task 9a, `resolve_commit` and the override helpers.
 - Produces: `last_tag(repo: Path, ref: str = "origin/main") -> str | None`, `previous_tag(repo: Path, tag: str) -> str | None`, `release_range(repo: Path, last: str | None, head: str, gh: Gh) -> list[Commit]` (newest first).
 
 Algorithms (decided here):
-- `last_tag`: walk `git log --first-parent --decorate-refs=refs/tags/ --format=%H%x00%D <ref>`; the first commit carrying a tag that matches `TAG_PATTERN` wins; several strict tags on that commit → the highest version. Equivalent to the design's `git describe --tags --abbrev=0 --first-parent` re-filtered by the strict pattern, but it does not stop at a nearer non-matching tag (`assets-v0.21.1`, `v1.0.0-rc.1`).
+- `last_tag`: walk `git log --first-parent --decorate-refs=refs/tags/ --format=%H%x00%D <ref>`; the first commit carrying a tag that matches `TAG_PATTERN` (ASCII digits) wins; several strict tags on that commit → the highest version. This is the design's rule; unlike `git describe --tags --abbrev=0 --first-parent` re-filtered by the strict pattern, it does not stop at a nearer non-matching tag (`assets-v0.21.1`, `v1.0.0-rc.1`).
 - `previous_tag(repo, tag)`: `last_tag(repo, f"{tag}^1")`, `None` when `tag` has no parent.
-- `release_range`: `git log --first-parent --format=%H%x00%P%x00%s%x00%b%x1e` over `last..head` (whole history of `head` when `last is None`). For a commit with two or more parents: if the second parent is an ancestor of `MAIN_REF` (`git merge-base --is-ancestor`) it is a back-merge and is dropped; otherwise `gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")` and the PR whose `merge_commit_sha == sha` becomes the entry: subject `f"{title} (#{number})"`, body `""` (a merge commit's body is not read; `!` in the title signals breaking). No such PR → the merge commit's own subject and body are parsed as is, and a `::warning::` line is printed to stderr. Then drop `is_generated` subjects. Then, when `last` is not `None`, dedupe against the previous release: collect over **all** commits of `previous_tag(repo, last)..last` (all of `last`'s history when there is no previous tag) their `(#N)` numbers, their SHAs, and the SHAs named by `(cherry picked from commit <sha>)` lines; drop a range commit whose `pr` is in the numbers, whose SHA is named by a trailer, or whose own trailer names a SHA of that set.
+- `release_range` (as built, after the rulings of Tasks 4 and 9a and the final wave): `git log -z --first-parent --format=%H%x00%P%x00%s%x00%b` over `last..head` (whole history of `head` when `last is None`); every field and every record ends in NUL, which a commit message cannot hold, and any other framing raises `ReleaseError`. A commit M with two or more parents is a back-merge, and is dropped, when its second parent adds no non-merge commit beyond its first parent and `last` (`git rev-list --no-merges --max-count=1 M^2 --not M^1 last` prints nothing); the earlier rule "second parent is an ancestor of `MAIN_REF`" also dropped every merge-committed PR that already reached `main`, and was replaced. Any other merge: `gh.api("GET", f"repos/{gh.repository}/commits/{sha}/pulls")` and the PR whose `merge_commit_sha == sha` becomes the entry: subject `f"{title} (#{number})"`, body `""` (the branch's commits are not read; `!` in the title signals breaking); an answer that is not a list of objects, or a matching PR without an integer `number` and a string `title`, raises `ReleaseError`. No such PR → the merge commit's own subject and body are parsed as is, and a `::warning::` line is printed to stderr. Every entry then goes through the commit override of Task 9a (one `GET repos/{repository}/pulls/N` per distinct PR number, the merge's own answer reused). Then drop `is_generated` subjects. Then, when `last` is not `None` and the range is not empty, dedupe against what `last` released beyond the range's start: collect over every commit of `git log last --not P`, where P is the first parent of the oldest range commit (all of `last`'s history when that commit is a root), their `(#N)` numbers, their SHAs, and the SHAs named by `(cherry picked from commit <40-hex sha>)` lines; drop a range commit whose `pr` is in the numbers, whose SHA is in the set, or whose own trailer names a SHA of the set. The first version of this task collected over `previous_tag(repo, last)..last`; a hotfix released between a cherry-pick and the next cut moved the pick out of that span, and the final wave replaced it.
 
-- [ ] **Step 1: Write the failing tests** (each builds a `GitRepo` in a temp directory and calls `set_origin_main`; `FakeGh()` with no responses proves squash-only ranges make no API call):
+- [x] **Step 1: Write the failing tests** (each builds a `GitRepo` in a temp directory and calls `set_origin_main`; since Task 9a a range asks `GET pulls/N` for every distinct `(#N)`, so the squash-only ranges use `FakeGh(missing_pulls=True)`, which answers those lookups with 404 and fails on any other call):
 
 ```python
 def test_last_tag_follows_the_first_parent_and_the_strict_pattern(self):
@@ -385,14 +396,14 @@ def test_range_drops_generated_commits_and_is_newest_first(self):
     self.repo.commit("feat: init"); self.repo.tag("v0.1.0")
     self.repo.commit("fix: a (#2)"); self.repo.commit("chore(release): 0.2.0"); self.repo.commit("feat: b (#3)")
     self.repo.set_origin_main()
-    self.assertEqual([c.subject for c in release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh())], ["feat: b (#3)", "fix: a (#2)"])
+    self.assertEqual([c.subject for c in release_range(self.repo.root, "v0.1.0", "HEAD", FakeGh(missing_pulls=True))], ["feat: b (#3)", "fix: a (#2)"])
 
 def test_back_merge_is_dropped(self):
     self.repo.commit("feat: init"); self.repo.tag("v1.0.0")
     self.repo.switch("dev", start="main"); self.repo.commit("feat: d (#5)")
     self.repo.switch("main"); self.repo.commit("fix: hotfix (#6)"); self.repo.tag("v1.0.1"); self.repo.set_origin_main()
     self.repo.switch("dev"); self.repo.merge("main", "Back-merge release 1.0.1 (#7)"); self.repo.commit("feat: e (#8)")
-    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh())], ["feat: e (#8)", "feat: d (#5)"])
+    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", FakeGh(missing_pulls=True))], ["feat: e (#8)", "feat: d (#5)"])
 
 def test_merge_committed_pr_is_one_entry_under_its_title(self):
     self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()
@@ -425,23 +436,23 @@ def build_cherry_pick_history(self, fix_subject: str) -> None:   # design 5.1 sc
 
 def test_cherry_pick_is_not_released_twice(self):
     self.build_cherry_pick_history("fix: x (#42)")
-    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())], ["feat: b (#43)"])
+    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh(missing_pulls=True))], ["feat: b (#43)"])
 
 def test_cherry_pick_without_pr_number_is_caught_by_its_trailer(self):
     self.build_cherry_pick_history("fix: x")
-    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh())], ["feat: b (#43)"])
+    self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.5.0", "dev", FakeGh(missing_pulls=True))], ["feat: b (#43)"])
 
 def test_first_release_range_is_the_whole_history(self):
     self.repo.commit("feat: a (#1)"); self.repo.commit("fix: b (#2)"); self.repo.set_origin_main()
-    self.assertEqual([c.subject for c in release_range(self.repo.root, None, "HEAD", FakeGh())], ["fix: b (#2)", "feat: a (#1)"])
+    self.assertEqual([c.subject for c in release_range(self.repo.root, None, "HEAD", FakeGh(missing_pulls=True))], ["fix: b (#2)", "feat: a (#1)"])
 ```
 
-`setUp` creates `self.repo = GitRepo(Path(<temp dir>))`; `FakeGh()` without responses fails on any API call, so every squash-only range above also proves no lookup happened.
+`setUp` creates `self.repo = GitRepo(Path(<temp dir>))`. `FakeGh(missing_pulls=True)` fails on any call other than a pull request lookup, so every squash-only range above also proves that no other API call happened. As built, the suite adds `test_merge_committed_pr_already_on_origin_main_is_kept` and `test_back_merge_whose_branch_carries_a_conflict_resolution_merge_is_dropped` (back-merge ruling), and the final wave adds `test_regression_guard_a_cherry_pick_stays_released_after_a_hotfix_release` (release 1.5.0 with a pick, hotfix 1.5.1, back-merge, cut), `test_regression_guard_a_hotfix_picked_back_to_dev_is_not_released_again`, and guards for a record separator in a body, a non-UTF-8 body, a missing `git` and a malformed `commits/{sha}/pulls` answer.
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_commits -v`. Expected: the new tests FAIL (`last_tag` not defined), Task 3 tests pass.
-- [ ] **Step 3: Implement** the three functions as decided above. All git calls go through one private `_git(repo: Path, *args: str) -> str` that raises `ReleaseError("git <args> failed: <last stderr line>")`.
-- [ ] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(release): compute the release range with back-merge and cherry-pick dedupe`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_commits -v`. Expected: the new tests FAIL (`last_tag` not defined), Task 3 tests pass.
+- [x] **Step 3: Implement** the three functions as decided above. All git calls go through one private `_git(repo: Path, *args: str) -> str` that raises `ReleaseError("git <args> failed: <last stderr line>")`; output is decoded as UTF-8 with replacement, and an `OSError` (no `git`) becomes `ReleaseError("cannot run git in <repo>: ...")`.
+- [x] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
+- [x] **Step 5: Commit** `feat(release): compute the release range with back-merge and cherry-pick dedupe`
 
 ### Task 5: Version calculation
 
@@ -454,14 +465,14 @@ def test_first_release_range_is_the_whole_history(self):
 
 Rules (design 5.1 "Version calculation", checked against `build/src/versioning-strategies/default.js`, `build/src/strategies/base.js:buildNewVersion` and `DefaultChangelogNotes` of 17.6.0):
 - `last` is `vX.Y.Z` or `X.Y.Z`; anything else → `ReleaseError`.
-- Releasable: any commit with `breaking`, or with `type.casefold()` in `config.release_types` (Release Please lists breaking commits of any type, and matches section types case-insensitively).
-- Auto bump: any breaking → major, or minor when major is 0 and `bump_minor_pre_major`; else any commit with `type in ("feat", "feature")` (case-sensitive, as Release Please) → minor; else patch. Lower parts reset.
-- `Release-As`: the newest commit (first in the sequence) carrying `release_as` wins, only when the set is releasable; value must match `^\d+\.\d+\.\d+$` and be greater than `last`, else `ReleaseError`.
-- Precedence: `version` (non-empty) > forced `bump` > `Release-As` > auto. A forced bump releases even when nothing is releasable. `version` must match `^\d+\.\d+\.\d+$` and be greater than `last`.
+- Releasable: any commit with `breaking`, or with `type.casefold()` in `config.release_types` (Release Please lists breaking commits of any type, and matches section types case-insensitively), or a parsed commit (`type` not `None`) with `release_as`, whatever its type (measured in Task 6: Release Please keeps a commit with a `Release-As` footer in the changelog). `feature` releases only when it is itself in `release_types`; it is not an alias of `feat` here.
+- Auto bump (once the set is releasable): any breaking → major, or minor when major is 0 and `bump_minor_pre_major`; else any commit with `type in ("feat", "feature")` (case-sensitive, as Release Please) → minor; else patch. Lower parts reset.
+- `Release-As`: the newest parsed commit (first in the sequence) carrying `release_as` wins; such a commit makes the set releasable by itself. The value must match `(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}` (ASCII digits, no leading zeros; ruling of Task 5) and be greater than `last`, else `ReleaseError`.
+- Precedence: `version` (non-empty) > forced `bump` > `Release-As` > auto. A forced bump releases even when nothing is releasable. `version` follows the same pattern as `Release-As` and must be greater than `last`. An existing last tag with leading zeros is still read.
 - No `last`: `"0.1.0"` for auto (when releasable) and for any forced bump; `version` and `Release-As` still apply.
 - Nothing releasable with `bump="auto"` and no `version`: `NothingToRelease(f"nothing to release since {last}: no breaking commit and no commit of type {', '.join(config.release_types)}")` (`"since the beginning"` when `last is None`).
 
-- [ ] **Step 1: Write the failing tests.** Helper `cfg(types=DEFAULT_RELEASE_TYPES, pre_major=True)` builds a `ReleaseConfig("branch", pre_major, types, (), None, MappingProxyType({"contents": "read"}))`; `c(subject, body="")` = `parse_commit("a" * 40, subject, body)`. `Q4J = ("feat", "fix", "deps", "docs", "perf", "refactor")`.
+- [x] **Step 1: Write the failing tests.** Helper `cfg(types=DEFAULT_RELEASE_TYPES, pre_major=True)` builds a `ReleaseConfig("branch", pre_major, types, (), None, MappingProxyType({"contents": "read"}))`; `c(subject, body="")` = `parse_commit("a" * 40, subject, body)`. `Q4J = ("feat", "fix", "deps", "docs", "perf", "refactor")`.
 
 ```python
 CASES = [  # (name, last, subjects (newest first), config, expected)
@@ -475,15 +486,18 @@ CASES = [  # (name, last, subjects (newest first), config, expected)
     ("hidden breaking releases", "v1.2.3", ["docs!: a"], cfg(), "2.0.0"),
     ("footer breaking", "v1.2.3", [("fix: a", "BREAKING CHANGE: b")], cfg(), "2.0.0"),
     ("docs visible in q4j", "v1.2.3", ["docs: a"], cfg(Q4J), "1.2.4"),
-    ("feature alias", "v1.2.3", ["feature: a"], cfg(), "1.3.0"),
+    ("feature releases when configured as a type", "v1.2.3", ["feature: a"], cfg((*DEFAULT_RELEASE_TYPES, "feature")), "1.3.0"),
     ("capitalised Feat releases but bumps patch", "v1.2.3", ["Feat: a"], cfg(), "1.2.4"),
     ("release-as", "v1.2.3", [("fix: a", "Release-As: 3.0.0")], cfg(), "3.0.0"),
     ("newest release-as wins", "v1.2.3", [("fix: a", "Release-As: 3.0.0"), ("fix: b", "Release-As: 2.5.0")], cfg(), "3.0.0"),
+    ("release-as on a hidden type releases", "v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg(), "3.0.0"),
     ("first release", None, ["fix: a"], cfg(), "0.1.0"),
     ("first release with breaking", None, ["feat!: a"], cfg(), "0.1.0"),
 ]
 NOTHING = [("v1.2.3", ["docs: a"], cfg()), ("v1.2.3", ["chore: a"], cfg(Q4J)), ("v1.2.3", ["Merge branch 'x'"], cfg()),
-           ("v1.2.3", [], cfg()), (None, [], cfg()), ("v1.2.3", [("docs: a", "Release-As: 3.0.0")], cfg())]
+           ("v1.2.3", [], cfg()), (None, [], cfg()),
+           ("v1.2.3", ["feature: a"], cfg()),  # regression guard: "feature" is not an alias of "feat" (Task 6 differential)
+           ("v1.2.3", [("Merge branch 'x'", "Release-As: 3.0.0")], cfg())]  # an unparsed commit cannot carry Release-As
 
 def test_table(self):
     for name, last, subjects, config, expected in CASES:
@@ -522,10 +536,10 @@ def test_invalid_overrides(self):
         self.assertNotIsInstance(caught.exception, NothingToRelease)
 ```
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_version -v`. Expected: FAIL (module missing).
-- [ ] **Step 3: Implement** `next_version` (no I/O; versions compared as integer tuples).
-- [ ] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(release): calculate the next version from conventional commits`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_version -v`. Expected: FAIL (module missing).
+- [x] **Step 3: Implement** `next_version` (no I/O; versions compared as integer tuples).
+- [x] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
+- [x] **Step 5: Commit** `feat(release): calculate the next version from conventional commits`
 
 ### Task 6: Differential test against release-please 17.6.0
 
@@ -537,35 +551,35 @@ def test_invalid_overrides(self):
 - Consumes: `parse_commit` (Task 3), `next_version` (Task 5), `ReleaseConfig` (Task 2).
 - Produces: harness CLI `node tests/release_please_17_versioning.cjs RELEASE_PLEASE_ROOT CASES_JSON` printing one JSON array `[{"id": str, "version": str | null}]`.
 
-Harness (mirrors `tests/release_please_17_contract.cjs`: checks `package.json` version is `17.6.0` and loads files from `build/src/`): for each case `{id, last, bumpMinorPreMajor, sections, messages}` it builds raw commits `{sha, message, files: []}` (newest first), runs `parseConventionalCommits` (`build/src/commit.js`), computes `new DefaultVersioningStrategy({bumpMinorPreMajor}).bump(Version.parse(last), commits)` (`build/src/versioning-strategies/default.js`, `build/src/version.js`) and the release decision of `BaseStrategy.buildReleasePullRequest`: no parsed commits → `null`; otherwise `await new DefaultChangelogNotes().buildNotes(commits, {owner: "acme", repository: "widget", version, currentTag: "v" + version, changelogSections: sections, commits: []})` and `null` when `notes.split("\n").length <= 1` (`BaseStrategy.changelogEmpty`).
+Harness (mirrors `tests/release_please_17_contract.cjs`: checks `package.json` version is `17.6.0` and loads files from `build/src/`): for each case `{id, last, bumpMinorPreMajor, types, sections, messages}` plus an optional `prBodies` (one pull request body per message, added in Task 9a and read by release-please as `commit.pullRequest.body`) it builds raw commits `{sha, message, files: []}` (newest first), runs `parseConventionalCommits` (`build/src/commit.js`), computes `new DefaultVersioningStrategy({bumpMinorPreMajor}).bump(Version.parse(last), commits)` (`build/src/versioning-strategies/default.js`, `build/src/version.js`) and the release decision of `BaseStrategy.buildReleasePullRequest`: no parsed commits → `null`; otherwise `await new DefaultChangelogNotes().buildNotes(commits, {owner: "acme", repository: "widget", version, currentTag: "v" + version, changelogSections: sections, commits: []})` and `null` when `notes.split("\n").length <= 1` (`BaseStrategy.changelogEmpty`).
 
 Case generator `parity_cases() -> list[dict]` in the test module:
-- `TYPES = ["feat", "feature", "Feat", "fix", "deps(gradle)", "chore", "chore(deps)", "docs", "perf", "refactor", "revert", "ci", "test", "build", "style"]`; each in four forms: `"{t}: a"`, `"{t}!: a"`, `"{t}: a\n\nBREAKING CHANGE: b"`, `"{t}: a\n\nBREAKING-CHANGE: b"` (60), plus `"Merge branch 'x'"`, `"fix: a\n\nRelease-As: 3.0.0"`, `"docs: a\n\nRelease-As: 3.0.0"` → 63 one-commit sets; all 64 ordered pairs of `["feat: a", "fix: a", "docs: a", "docs!: a", "chore: a", "deps(gradle): a", "Merge branch 'x'", "fix: a\n\nRelease-As: 3.0.0"]`; and the empty set → 128 sets.
-- × `last` in `("0.4.2", "1.2.3")` × `bumpMinorPreMajor` in `(True, False)` × release types in `(DEFAULT_RELEASE_TYPES, Q4J)` → **1024 cases**. `sections` = one `{type, section: type}` per release type plus `{type, section: type, hidden: true}` for each of `chore docs style refactor test build ci deps perf revert feat fix` not in the release types.
-- Python side of each case: `next_version("v" + last, [parse_commit(f"{i:040x}", subject, body) ...], config)`, `None` on `NothingToRelease`.
+- `TYPES = ["feat", "feature", "Feat", "fix", "deps(gradle)", "chore", "chore(deps)", "docs", "perf", "refactor", "revert", "ci", "test", "build", "style"]`; each in four forms: `"{t}: a"`, `"{t}!: a"`, `"{t}: a\n\nBREAKING CHANGE: b"`, `"{t}: a\n\nBREAKING-CHANGE: b"` (60), plus `"Merge branch 'x'"`, `"fix: a\n\nRelease-As: 3.0.0"`, `"docs: a\n\nRelease-As: 3.0.0"`, and (ruling of Task 6, so the engine's guard rests on a run) `"Merge branch 'x'\n\nRelease-As: 3.0.0"` and `"wip: a\n\nRelease-As: 3.0.0"` → 65 one-commit sets; all 64 ordered pairs of `["feat: a", "fix: a", "docs: a", "docs!: a", "chore: a", "deps(gradle): a", "Merge branch 'x'", "fix: a\n\nRelease-As: 3.0.0"]`; and the empty set → 130 sets. Task 9a adds 9 one-commit sets with a pull request body (`OVERRIDE_SETS`: an override into `feat`, into a breaking change by `!` and by footer, into `fix`, a `feat` lowered to `docs`, an empty block, two blocks of two messages each (one with a breaking footer), and a body that only mentions a conventional message in prose).
+- × `last` in `("0.4.2", "1.2.3")` × `bumpMinorPreMajor` in `(True, False)` × release types in `(DEFAULT_RELEASE_TYPES, Q4J)` → 1040 cases, plus 72 override cases → **1112 cases**. `sections` = one `{type, section: type}` per release type plus `{type, section: type, hidden: true}` for each of `chore docs style refactor test build ci deps perf revert feat fix` not in the release types.
+- Python side of each case: `next_version("v" + last, [parse_commit(f"{i:040x}", subject, body) ...], config)`, each commit first passed through `commit_override`/`apply_override` when the case has a body, `None` on `NothingToRelease`.
 
-- [ ] **Step 1: Write the failing test** `ReleasePleaseParityTests` with `setUpClass` doing the `npm install --prefix <tmp> --no-package-lock --ignore-scripts release-please@17.6.0` exactly as `tests/test_release_notes_config.py` lines 160-183; skip when `node`/`npm` is missing **only if** `os.environ.get("GITHUB_ACTIONS") != "true"`, otherwise `self.fail`.
+- [x] **Step 1: Write the failing test** `ReleasePleaseParityTests` with `setUpClass` doing the `npm install --prefix <tmp> --no-package-lock --ignore-scripts release-please@17.6.0` exactly as `tests/test_release_notes_config.py` lines 160-183; skip when `node`/`npm` is missing **only if** `os.environ.get("GITHUB_ACTIONS") != "true"`, otherwise `self.fail`.
 
 ```python
 def test_generator_size(self):
-    self.assertEqual(len(parity_cases()), 1024)
+    self.assertEqual(len(parity_cases()), 1112)
 def test_version_py_matches_release_please(self):
     expected = {row["id"]: row["version"] for row in run_harness(cases)}
     mismatches = [(case["id"], expected[case["id"]], ours(case)) for case in cases if expected[case["id"]] != ours(case)]
     self.assertEqual(mismatches[:20], [])
-    self.assertEqual(len(expected), 1024)
+    self.assertEqual(len(expected), 1112)
 ```
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_parity -v`. Expected: FAIL (harness file missing) — or, if written first, mismatches listed; every mismatch is a bug in Task 3/5 code unless it is one of the Global Constraints' "not ported" items, which the generator must not produce. Fix the engine, never the expectation.
-- [ ] **Step 3: Implement** the harness and the generator; add the `SUITE_WEIGHTS` entry.
-- [ ] **Step 4: Run** `python -m unittest tests.test_release_parity -v` (needs Node 24 and network for `npm`), `python scripts/run_test_suites.py --list-shards 4`, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: 1024 cases, no mismatch; shard listing contains `test_release_parity.py` once.
-- [ ] **Step 5: Commit** `test(release): prove version parity with release-please 17.6.0`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_parity -v`. Expected: FAIL (harness file missing) — or, if written first, mismatches listed; every mismatch is a bug in Task 3/5 code unless it is one of the Global Constraints' "not ported" items, which the generator must not produce. Fix the engine, never the expectation. As run: the first run had 12 mismatches of 1024; two engine fixes (`feature` is not an alias of `feat` for releasing; a `Release-As` commit of a conventional type releases whatever its type) and the two Task 5 expectations that release-please refuted were changed to its answers.
+- [x] **Step 3: Implement** the harness and the generator; add the `SUITE_WEIGHTS` entry.
+- [x] **Step 4: Run** `python -m unittest tests.test_release_parity -v` (needs Node 24 and network for `npm`), `python scripts/run_test_suites.py --list-shards 4`, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: 1112 cases (1024 when this task was first run), no mismatch; shard listing contains `test_release_parity.py` once.
+- [x] **Step 5: Commit** `test(release): prove version parity with release-please 17.6.0`
 
 ### Task 7: Version files and updater goldens
 
 **Files:**
 - Create: `tools/ci_kit/release/files.py`, `tests/test_release_files.py`
-- Create: `tests/fixtures/release-version-files/archgate-0.4.0/`, `tests/fixtures/release-version-files/q4j-0.17.0/` (each: `config.json`, `before/…`, `after/…`)
+- Create: `tests/fixtures/release-version-files/archgate-0.4.0/`, `tests/fixtures/release-version-files/q4j-0.17.0/` (each: `config.json`, `before/<path>.golden`, `after/<path>.golden`)
 - Modify: `tests/fixtures/README.md` (append a "Release version file fixtures" section)
 
 **Interfaces:**
@@ -573,17 +587,18 @@ def test_version_py_matches_release_please(self):
 - Produces: `update_version_files(repo: Path, config: ReleaseConfig, version: str) -> list[Path]` (sorted repository-relative paths whose content changed), `check_version_files(repo: Path, config: ReleaseConfig, version: str) -> list[str]`.
 
 Decisions (design section 7 left these to the builder):
-- Candidates are `git ls-files -z` of `repo` (tracked files only). Glob: `**/` matches zero or more directories, `*` and `?` never cross `/`, everything else literal; a path without glob characters must be tracked. A tracked symlink → `ReleaseError`.
+- Candidates are `git ls-files -z` of `repo` (tracked files only). Glob: `**/` at the start of a segment matches zero or more directories, a final `**` segment matches every file below (as minimatch, which release-please 17.6.0 uses for `extra-files`, reads it; final wave), a `**` inside a segment is two `*`, `*` and `?` never cross `/`, everything else literal; a path without glob characters must be tracked. A tracked symlink → `ReleaseError`.
 - An entry matching nothing → `ReleaseError("version file pattern <path> matched no tracked file")`. An `annotated` entry whose matched files contain no `x-release-please-version` / `x-release-please-start-version` marker at all → `ReleaseError("version file pattern <path> has no x-release-please marker")`.
-- `plain`: content becomes `f"{version}\n"`.
+- `plain`: the file must hold a single `X.Y.Z` line (optionally ending in `\n` or `\r\n`), else `ReleaseError("<path>: a plain version file must hold a single X.Y.Z line")` from both functions; content becomes `f"{version}\n"`, what release-please's `DefaultUpdater` writes (final wave).
+- Two phases: every entry is resolved and every new content computed before any file is written, so a failing entry leaves the working tree untouched (Task 7 review). Every failure, I/O included, is a `ReleaseError`.
 - `annotated`: port of `build/src/updaters/generic.js` `updateContent` restricted to the `version` scope: per line, if `x-release-please-(major|minor|patch|version-date|version|date)` matches, replace the first `(\d+)\.(\d+)\.(\d+)(-[\w.]+)?(\+[-\w.]+)?` (ASCII) with `version`; inside a block (opened by a line matching `x-release-please-start-(…same scopes…)`, the opening line itself untouched) replace on every line including the one matching `x-release-please-end`, which closes the block; an unterminated block runs to end of file. Any scope other than `version` → `ReleaseError("<path>:<line>: unsupported marker x-release-please-<scope>")`. Line endings are preserved (Release Please would rewrite CRLF to LF; no fleet file has CRLF — unverified, check with `git ls-files --eol | grep crlf` in each repository at capture time).
-- `check_version_files` problems, sorted by path then line: `"<path>: expected <version>, found <first line>"` for `plain`; `"<path>:<line>: expected <version>, found <first semver on that line>"` for `annotated`. `version` must match `^\d+\.\d+\.\d+$` in both functions.
+- `check_version_files` problems, sorted by path then line: `"<path>: expected <version>, found <version in the file>"` for `plain`, and `"<path>: expected <version> ending in a single LF"` when only the line ending differs (the check reports exactly what the update would change); `"<path>:<line>: expected <version>, found <first semver on that line>"` for `annotated`. `version` must match `[0-9]+\.[0-9]+\.[0-9]+` (ASCII) in both functions.
 
-Golden capture (read-only, from local clones of the public repositories): `before/<p>` = `git show <tag>^1:<p>`, `after/<p>` = `git show <tag>:<p>`.
+Golden capture (read-only, from local clones of the public repositories): `before/<p>.golden` = `git show <tag>^1:<p>`, `after/<p>.golden` = `git show <tag>:<p>`; the test strips the `.golden` suffix (ruling of Task 7: verbatim third-party Markdown with relative links cannot pass this repository's link check under its own name).
 - `archgate-0.4.0` (tag `v0.4.0`, Release Please commit `chore(main): release 0.4.0 (#65)`): `version.txt` (plain), `README.md`, `docs/configuration.md` (annotated). `config.json` = `{"version": "0.4.0", "version_files": [{"path": "version.txt", "kind": "plain"}, {"path": "README.md", "kind": "annotated"}, {"path": "docs/configuration.md", "kind": "annotated"}]}`.
-- `q4j-0.17.0` (tag `v0.17.0`, `chore(main): release 0.17.0 (#904)`, 36 README files changed): the four `extra-files` patterns of q4j's `.github/release-please/config.json` (`common-utils/**/README.md`, `data-utils/**/README.md`, `integrations/**/README.md`, `testng-extensions/README.md`) as `annotated` entries, and one file per pattern: `common-utils/jackson/json/README.md` (nested), `data-utils/nosql/redis/README.md`, the first `integrations/**/README.md` listed by `git show --stat v0.17.0`, `testng-extensions/README.md` (if it is not in that commit's diff, keep it: an unchanged golden proves no false rewrite).
+- `q4j-0.17.0` (tag `v0.17.0`, `chore(main): release 0.17.0 (#904)`, 36 README files changed): the four `extra-files` patterns of q4j's `.github/release-please/config.json` (`common-utils/**/README.md`, `data-utils/**/README.md`, `integrations/**/README.md`, `testng-extensions/README.md`) as `annotated` entries, and one file per pattern: `common-utils/jackson/json/README.md` (nested), `data-utils/nosql/redis/README.md`, the first `integrations/**/README.md` listed by `git show --stat v0.17.0`, `testng-extensions/README.md`. As captured, every golden file is changed by its release (the fixtures README says so); lines without a marker outside a block stay byte-identical inside the changed files.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```python
 def write(self, files: dict[str, str]) -> Path:   # helper: GitRepo with these files committed, returns its root
@@ -626,6 +641,8 @@ def test_globs(self):
         ("common-utils/**/README.md", [Path("common-utils/core/README.md"), Path("common-utils/jackson/json/README.md")]),
         ("**/README.md", [Path("README.md"), Path("common-utils/core/README.md"), Path("common-utils/jackson/json/README.md"), Path("docs/README.md")]),
         ("docs/*.md", [Path("docs/README.md")]),
+        ("docs/**", [Path("docs/README.md"), Path("docs/a/b.md")]),
+        ("**", sorted(Path(p) for p in files)),
     ):
         with self.subTest(pattern=pattern):
             root = self.write(files)
@@ -686,11 +703,11 @@ def test_release_please_goldens(self):
         with self.subTest(name):
             golden = FIXTURES / "release-version-files" / name
             spec = json.loads((golden / "config.json").read_text())
-            before = {p.relative_to(golden / "before").as_posix(): p.read_text() for p in (golden / "before").rglob("*") if p.is_file()}
+            before = {p.relative_to(golden / "before").as_posix().removesuffix(".golden"): p.read_text() for p in (golden / "before").rglob("*") if p.is_file()}
             root = self.write(before)
             config = cfg(*((entry["path"], entry["kind"]) for entry in spec["version_files"]))
             changed = update_version_files(root, config, spec["version"])
-            after = {p.relative_to(golden / "after").as_posix(): p.read_text() for p in (golden / "after").rglob("*") if p.is_file()}
+            after = {p.relative_to(golden / "after").as_posix().removesuffix(".golden"): p.read_text() for p in (golden / "after").rglob("*") if p.is_file()}
             self.assertEqual({path: (root / path).read_text() for path in after}, after)
             self.assertEqual(changed, sorted(Path(p) for p in after if after[p] != before[p]))
             self.assertEqual(check_version_files(root, config, spec["version"]), [])
@@ -698,10 +715,10 @@ def test_release_please_goldens(self):
 
 Helper `cfg(*entries)` = `ReleaseConfig("branch", True, DEFAULT_RELEASE_TYPES, tuple(VersionFile(p, k) for p, k in entries), None, MappingProxyType({"contents": "read"}))`.
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_files -v`. Expected: FAIL (module missing).
-- [ ] **Step 3: Implement** `files.py`; capture the goldens; append provenance (repository, tag, release commit subject, capture date, "files copied verbatim, no edits") to `tests/fixtures/README.md`.
-- [ ] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS. Copied files are never edited: if one fails `git diff --check` (trailing whitespace), pick another file of the same pattern.
-- [ ] **Step 5: Commit** `feat(release): update plain and annotated version files`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_files -v`. Expected: FAIL (module missing).
+- [x] **Step 3: Implement** `files.py`; capture the goldens; append provenance (repository, tag, release commit subject, capture date, "files copied verbatim, no edits") to `tests/fixtures/README.md`.
+- [x] **Step 4: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS. Copied files are never edited: if one fails `git diff --check` (trailing whitespace), pick another file of the same pattern.
+- [x] **Step 5: Commit** `feat(release): update plain and annotated version files`
 
 ### Task 8: Renderer `--render-release`
 
@@ -733,7 +750,7 @@ Decisions:
 - `rendered_notes_of` accepts both markers (`RELEASE_MARKER_PATTERN.fullmatch` on the first line) so a new-flow section is recognised as rendered.
 - CLI validation (each an `EnrichmentError`, so `main`'s wrapper prints `enrich_release_notes: <message>` and exits non-zero): repository `REPOSITORY_PATTERN`; version `^\d+\.\d+\.\d+$`; previous tag `^v\d+\.\d+\.\d+$`; date `^\d{4}-\d{2}-\d{2}$` and a real date (`datetime.date.fromisoformat`); source SHA `SHA_PATTERN`; `commits.json` a list of objects with exactly the seven keys and types (`sha` 40-hex, `subject` str, `type`/`scope` str or null, `breaking` bool, `breaking_notes` list of str, `pr` positive int or null). Sources come from `_source_prs(repository, prs, strict=False)`. Writes the changelog with `newline="\n"` and `notes-out` = `heading + "\n\n" + notes + "\n"`.
 
-- [ ] **Step 1: Write the failing tests** (`REPO = "acme/widget"`, `SHA = "a" * 40`; `commit(...)` builds one `commits.json` row):
+- [x] **Step 1: Write the failing tests** (`REPO = "acme/widget"`, `SHA = "a" * 40`; `commit(...)` builds one `commits.json` row):
 
 ```python
 REPO, SHA = "acme/widget", "a" * 40
@@ -869,10 +886,34 @@ def test_script_has_no_jinja_delimiters(self):
 
 `setUp` writes `self.commits` (rows: `commit("b" * 40, "feat(api): add search (#12)", "feat", "api", 12)`), `self.changelog` = `OLD`, `self.notes_out`; `self.source_12` is a `PrepareTests._pull(12, title="feat(api): add search")`-shaped payload and `fake_pull(arguments)` returns it for `["api", "repos/acme/widget/pulls/12"]`. `run_cli_main_wrapper(*extra)` runs `main()` the way the script's `if __name__ == "__main__"` block does (catching `EnrichmentError` into `SystemExit(f"enrich_release_notes: {error}")`); extract that block into `def cli() -> None` in the script so the test calls it.
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_render -v`. Expected: FAIL (`AttributeError: module 'enrich_release_notes' has no attribute 'release_heading'`).
-- [ ] **Step 3: Implement** the functions and the CLI branch in `main` (checked before `--prepare`; `--prepare`, `--sync-releases` and the `--changelog --pull-requests` path stay unchanged). Copy the script to the `.jinja` file.
-- [ ] **Step 4: Run** `python -m unittest tests.test_release_render tests.test_enrich_release_notes tests.test_pr_contract tests.test_release_notes_config -v` (existing goldens and `test_generated_helper_is_byte_identical_and_renders_through_jinja` stay green), `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat(release): render a release section from the engine's commit list`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_render -v`. Expected: FAIL (`AttributeError: module 'enrich_release_notes' has no attribute 'release_heading'`).
+- [x] **Step 3: Implement** the functions and the CLI branch in `main` (checked before `--prepare`; `--prepare`, `--sync-releases` and the `--changelog --pull-requests` path stay unchanged). Copy the script to the `.jinja` file.
+- [x] **Step 4: Run** `python -m unittest tests.test_release_render tests.test_enrich_release_notes tests.test_pr_contract tests.test_release_notes_config -v` (existing goldens and `test_generated_helper_is_byte_identical_and_renders_through_jinja` stay green), `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS.
+- [x] **Step 5: Commit** `feat(release): render a release section from the engine's commit list`
+
+### Task 9a (added during execution): honour `BEGIN_COMMIT_OVERRIDE` from the pull request body
+
+Why: the replay of Task 9 found q4j `v0.14.1 → v0.15.0`, inside the repository's last ten transitions, explained only by this Release Please feature, so design 5.9 item 1 required the port. Committed before Task 9.
+
+**Files:**
+- Modify: `tools/ci_kit/release/commits.py`, `tests/test_release_commits.py`, `tests/release_test_support.py` (`missing_pulls`)
+- Modify: `tests/release_please_17_versioning.cjs`, `tests/test_release_parity.py` (`prBodies`, `OVERRIDE_SETS`)
+
+**Interfaces:**
+- Produces: `commit_override(pr_body: str | None) -> str | None`, `apply_override(commit: Commit, override: str) -> list[Commit]`, `merged_shas(sha: str, body: str) -> set[str]`, `pull_request_override(pull: Any, number: int, shas: set[str]) -> str | None`, `resolve_commit(sha, parents, subject, body, gh, pulls_by_number) -> list[Commit]` (a first-parent commit as Release Please sees it; `pulls_by_number` caches pull requests across one range).
+
+Decisions as built (the rulings of Task 9a and the final wave included):
+- Extraction: the text between the first line that holds only `BEGIN_COMMIT_OVERRIDE` and the next line that holds only `END_COMMIT_OVERRIDE` (whitespace around a marker allowed, CRLF works), trimmed with JavaScript's whitespace set as release-please trims it; `None` for no block or an empty one. A marker inside a line or in prose is not a marker (deliberate difference from Release Please); a begin line without an end line raises `ReleaseError`.
+- Application: the block replaces the commit's message; several conventional messages in one block are split as release-please's `splitMessages` splits them, one `Commit` per message, each keeping the original SHA. A `(#N)` in an overriding subject wins; without one, the entry keeps the commit's number.
+- Binding: one `GET repos/{repository}/pulls/N` per distinct number in a range (a 404 is cached as "no pull request"; any other failure propagates); a merge-committed PR reuses its `commits/{sha}/pulls` answer. The override counts only when the pull request is merged and its `merge_commit_sha` is the commit's SHA or the 40-character SHA of the commit's cherry-pick trailer. `BEGIN_NESTED_COMMIT` inside the block raises `ReleaseError`.
+- Visibility (final wave): every applied override writes `::notice::commit <sha12> is released as the commit override in the body of pull request #N` to stderr.
+- Order in `release_range`: resolve merges, apply overrides, drop generated, dedupe.
+
+- [x] **Step 1: Write the failing tests:** extraction (`CommitOverrideTest`), application (`ApplyOverrideTest`), and in `ReleaseRangeTest` the q4j shape (`test(selenide): tidy (#869)` overridden to a breaking `feat`), a 404 lookup, a failing lookup, an open PR, a PR merged as another commit, a cherry-pick keeping the original PR's override, a nested commit, a merge-committed PR reusing its body, and from the final wave the notice, a prose mention, a missing end line and an abbreviated trailer.
+- [x] **Step 2: Run** `python -m unittest tests.test_release_commits -v`. Expected: FAIL.
+- [x] **Step 3: Implement** the helpers and the parity extension (`prBodies`, 9 override sets, 1112 cases).
+- [x] **Step 4: Run** `python -m unittest tests.test_release_commits tests.test_release_parity -v`, `python scripts/validate.py --static --skip-suites`, `git diff --check`. Expected: PASS, zero parity mismatches.
+- [x] **Step 5: Commit** `feat(release): honour BEGIN_COMMIT_OVERRIDE from the pull request body`
 
 ### Task 9: Replay over real history and classification of misses
 
@@ -882,8 +923,8 @@ def test_script_has_no_jinja_delimiters(self):
 - Modify: `tests/fixtures/README.md` (append "Release history fixtures")
 
 **Interfaces:**
-- Consumes: `parse_commit`, `is_generated`, `TAG_PATTERN` (Task 3), `next_version` (Task 5), `ReleaseConfig` (Task 2), `Gh` (Task 1).
-- Produces: `scripts/capture_release_fixtures.py history --repository O/R --clone DIR --out FILE [--tag-pattern REGEX]` and (used in Task 10) `notes --repository O/R --clone DIR --tag vX.Y.Z --out DIR`; pure helpers `sanitize_body(body: str) -> str` and `release_config_at(clone: Path, ref: str) -> dict` tested in the suite. The script inserts `tools/` into `sys.path` like `scripts/verify_ci_gate.py` line 16, only reads (`git`, `gh api` GET), and writes only under `--out`.
+- Consumes: `parse_commit`, `is_generated`, `TAG_PATTERN` (Task 3), `next_version` (Task 5), `ReleaseConfig` (Task 2), `Gh` (Task 1) in the replay test; the capture script uses `TAG_PATTERN`, `previous_tag`, `release_range`, `resolve_commit` (Task 9a), `to_render_json` and, since the final wave, the engine's log reader `_log_records`.
+- Produces: `scripts/capture_release_fixtures.py history --repository O/R --clone DIR --out FILE [--tag-pattern REGEX] [--captured YYYY-MM-DD]` and (used in Task 10) `notes --repository O/R --clone DIR --tag vX.Y.Z --out DIR [--with-rendered]`; pure helpers `sanitize_body(body: str) -> str` and `release_config_at(clone: Path, ref: str) -> dict` tested in the suite. The script inserts `tools/` into `sys.path` like `scripts/verify_ci_gate.py` line 16, only reads (`git`, `gh api` GET), and writes only under `--out`.
 
 Fixture format (one file per repository, name = repository name):
 
@@ -894,25 +935,25 @@ Fixture format (one file per repository, name = repository name):
                   "commits": [{"sha": "…", "subject": "…", "body": "…"}]}]}
 ```
 
-Capture decisions: tags matching the pattern (default `TAG_PATTERN`; marketdesk `^assets-v\d+\.\d+\.\d+$`) on the first-parent history of `origin/<default branch>`, oldest first; consecutive pairs; commits = first-parent `from..to`, newest first, with merge commits already resolved to their PR title through `gh api repos/O/R/commits/SHA/pulls` (subject `"<title> (#N)"`, body `""`), Release Please's release commits kept (the replay drops them with `is_generated`). Config is read at `to` from `.github/release-please/config.json` (`packages["."]` keys, then top-level keys), else `release-please-config.json`; `bump_minor_pre_major` defaults to `false`; `release_types` = non-hidden `changelog-sections` types, or `["feat", "fix", "perf", "revert"]` when none are configured (Release Please's `DEFAULT_CHANGELOG_SECTIONS` in `build/src/util/filter-commits.js`). `sanitize_body` drops `Co-authored-by:`/`Signed-off-by:` lines and any line containing `\S+@\S+\.\S+`. Repositories not cloned locally are cloned read-only into a scratch directory outside the worktree (`git clone --filter=blob:none https://github.com/O/R`). The 12 repositories: `ci-kit, q4j, archgate, marketdesk, path-of-exile-starter, allure-report-action, gh-pages-subdir-action, compose-health-check-action, skills, renovate-presets, java-test-automation-template, car-service-platform` (owner `quokkify`).
+Capture decisions: tags matching the pattern (default `TAG_PATTERN`, matched with ASCII digits; marketdesk `^(?:hermes-)?marketdesk-v\d+\.\d+\.\d+$`, its root-package series, by ruling of Task 9: the brief's `^assets-v…` series would give one transition of one component) on the first-parent history of `origin/<default branch>`, oldest first; consecutive pairs; commits = first-parent `from..to`, newest first, each resolved by the engine's `resolve_commit` (merge commits under their PR title through `gh api repos/O/R/commits/SHA/pulls`, subject `"<title> (#N)"`, body `""`; a commit override of Task 9a applied, so the fixture holds the messages as Release Please saw them), Release Please's release commits kept (the replay drops them with `is_generated`). Config is read at `to` from `.github/release-please/config.json` (`packages["."]` keys, then top-level keys), else `release-please-config.json`; `bump_minor_pre_major` defaults to `false`; `release_types` = non-hidden `changelog-sections` types, or `["feat", "fix", "perf", "revert"]` when none are configured (Release Please's `DEFAULT_CHANGELOG_SECTIONS` in `build/src/util/filter-commits.js`). `sanitize_body` drops `Co-authored-by:`/`Signed-off-by:` lines and any line containing `\S+@\S+\.\S+`. Repositories not cloned locally are cloned read-only into a scratch directory outside the worktree (`git clone --filter=blob:none https://github.com/O/R`). The 12 repositories: `ci-kit, q4j, archgate, marketdesk, path-of-exile-starter, allure-report-action, gh-pages-subdir-action, compose-health-check-action, skills, renovate-presets, java-test-automation-template, car-service-platform` (owner `quokkify`).
 
 Exclusions (`exclusions.json`, a list of `{"repository", "from", "to", "category", "reason"}` plus `"feature"` for one category). Allowed categories:
 - `manual-version`: the version was set by hand (reset, configured `release-as`), with the evidence in `reason`.
 - `missing-tag`: an intermediate release has no tag, so the transition spans two releases.
-- `deliberate-deviation`: the design changes the outcome on purpose (one version per repository for marketdesk's component tags; merge-committed PR counted once; first release `0.1.0`).
-- `unported-feature` (+ `"feature"`: `multi-message-body`, `begin-commit-override` or `bump-patch-for-minor-pre-major`): allowed only when the transition is not among its repository's last ten transitions. If an unported feature caused a miss in any repository's last ten releases, **stop and add a task to this plan that ports it** (test first, in `commits.py`/`version.py`, and extend the Task 6 generator), as design 5.9 item 1 requires.
-There is no "unexplained" category: classifying every miss is the phase-1 exit criterion. A miss that cannot be explained after the steps below is a blocker to report, not an exclusion.
+- `deliberate-deviation`: the design changes the outcome on purpose (merge-committed PR counted once; first release `0.1.0`). Allowed, but no exclusion uses it as captured.
+- `unported-feature` (+ `"feature"`: `multi-message-body` or `bump-patch-for-minor-pre-major`; `begin-commit-override` was removed when Task 9a ported it): allowed only when the transition is not among its repository's last ten transitions. If an unported feature caused a miss in any repository's last ten releases, **stop and add a task to this plan that ports it** (test first, in `commits.py`/`version.py`, and extend the Task 6 generator), as design 5.9 item 1 requires.
+There is no "unexplained" category: classifying every miss is the phase-1 exit criterion. A miss that cannot be explained after the steps below is a blocker to report, not an exclusion. Outcome: 233 transitions over the 12 repositories, 10 exclusions (9 `manual-version`, 1 `missing-tag`), every other transition replays clean; the only miss caused by an unported feature (q4j `v0.14.1 → v0.15.0`) led to Task 9a.
 
-Starting points from a read-only probe on 2026-12-07 (current configs, nine local clones): ci-kit 93/93, archgate 6/6, gh-pages-subdir-action 3/3, skills 16/16 replay cleanly; q4j `v0.2.3 → v0.4.0` (release commit `chore(main): release 0.3.0 (#467)` exists, tag `v0.3.0` not found; confirm with `git ls-remote --tags`), q4j `v0.14.1 → v0.15.0` (only `fix`/`deps`/`chore`/`ci`/`test`/`docs` subjects; release PR #846 predates the range's PRs #847-#869: read the PR's history and its body for a `Release-As`), renovate-presets `v1.1.1 → v0.2.0` (hand-made reset). The design counts eight misses; the others are in repositories the probe could not read with current configs.
+Starting points from a read-only probe on 2026-12-07 (current configs, nine local clones): ci-kit 93/93, archgate 6/6, gh-pages-subdir-action 3/3, skills 16/16 replay cleanly; q4j `v0.2.3 → v0.4.0` (release commit `chore(main): release 0.3.0 (#467)` exists, tag `v0.3.0` not found; confirm with `git ls-remote --tags`), q4j `v0.14.1 → v0.15.0` (only `fix`/`deps`/`chore`/`ci`/`test`/`docs` subjects; release PR #846 predates the range's PRs #847-#869; found cause: the `BEGIN_COMMIT_OVERRIDE` block in the body of PR #869, which turns `test(selenide): tidy (#869)` into a breaking `feat`), renovate-presets `v1.1.1 → v0.2.0` (hand-made reset). The design counts eight misses; the others are in repositories the probe could not read with current configs.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_release_replay.py`:
+- [x] **Step 1: Write the failing tests** in `tests/test_release_replay.py`:
 
 ```python
 REPOSITORIES = {"ci-kit", "q4j", "archgate", "marketdesk", "path-of-exile-starter", "allure-report-action",
                 "gh-pages-subdir-action", "compose-health-check-action", "skills", "renovate-presets",
                 "java-test-automation-template", "car-service-platform"}
 CATEGORIES = {"manual-version", "missing-tag", "deliberate-deviation", "unported-feature"}
-FEATURES = {"multi-message-body", "begin-commit-override", "bump-patch-for-minor-pre-major"}
+FEATURES = {"multi-message-body", "bump-patch-for-minor-pre-major"}
 EMAIL = re.compile(r"\S+@\S+\.\S+")
 
 def test_every_repository_has_a_fixture(self):
@@ -952,48 +993,65 @@ def test_release_config_at_reads_package_then_top_level(self):
 
 `replay(transition)`: `next_version("v" + from, [parse_commit(c["sha"], c["subject"], c["body"]) for c in commits if not is_generated(c["subject"])], ReleaseConfig("release-please", flag, tuple(types), (), None, MappingProxyType({"contents": "read"})))`, `None` on `NothingToRelease`; a mismatch is `replay(t) != t["to"]`.
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_replay -v`. Expected: FAIL (no fixtures, no script).
-- [ ] **Step 3: Implement** the script; capture the 12 fixtures (needs `gh auth status` OK; reads only).
-- [ ] **Step 4: Classify every mismatch.** For each, record the evidence that decides the category: `git show <to>` and the release PR (`gh pr view N --repo O/R --json body,title,commits`), `git log --format=%B` of the range for footers that look like commits (`^(feat|fix|perf|revert|deps|docs|chore|refactor)(\(.*\))?!?: ` inside a body), `gh api search/issues -X GET -f q='org:quokkify is:pr BEGIN_COMMIT_OVERRIDE in:body'`, and the config at `to` for `release-as`. Write `exclusions.json`.
-- [ ] **Step 5: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`, and `gitleaks dir --redact --no-banner tests/fixtures/release-history` (CI runs gitleaks on the whole tree; if it is not installed locally, say so). Expected: PASS with every mismatch classified.
-- [ ] **Step 6: Commit** `test(release): replay real release history against the version engine`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_replay -v`. Expected: FAIL (no fixtures, no script).
+- [x] **Step 3: Implement** the script; capture the 12 fixtures (needs `gh auth status` OK; reads only).
+- [x] **Step 4: Classify every mismatch.** For each, record the evidence that decides the category: `git show <to>` and the release PR (`gh pr view N --repo O/R --json body,title,commits`), `git log --format=%B` of the range for footers that look like commits (`^(feat|fix|perf|revert|deps|docs|chore|refactor)(\(.*\))?!?: ` inside a body), `gh api search/issues -X GET -f q='org:quokkify is:pr BEGIN_COMMIT_OVERRIDE in:body'`, and the config at `to` for `release-as`. Write `exclusions.json`.
+- [x] **Step 5: Run** the suite, `python scripts/validate.py --static --skip-suites`, `git diff --check`, and `gitleaks dir --redact --no-banner tests/fixtures/release-history` (CI runs gitleaks on the whole tree; if it is not installed locally, say so). Expected: PASS with every mismatch classified.
+- [x] **Step 6: Commit** `test(release): replay real release history against the version engine`
 
 ### Task 10: Notes goldens from recent ci-kit releases
 
 **Files:**
-- Create: `tests/fixtures/release-notes-replay/ci-kit-<version>/` for the three most recent ci-kit releases at capture time (on 2026-12-07: `4.3.6`, `4.3.7`, `4.4.0`), each with `meta.json`, `commits.json`, `sources.json`, `expected-section.md`
+- Create: `tests/fixtures/release-notes-replay/ci-kit-<version>/` for four ci-kit releases (as built, by ruling of Task 10: `4.3.5`, `4.3.6`, `4.3.7` render identically and `4.4.0` is a recorded divergence), each with `meta.json`, `commits.json`, `sources.json`, `expected-section.md`; `4.4.0` also with `divergence.json` (`category` `deliberate-deviation` and the reason) and `rendered-section.md` (the renderer's section, written by `notes --with-rendered`)
 - Modify: `scripts/capture_release_fixtures.py` (`notes` mode), `tests/test_release_render.py`, `tests/fixtures/README.md`
 
 **Interfaces:**
 - Consumes: `release_range`, `previous_tag`, `to_render_json` (Tasks 3-4), `Gh` (Task 1), `render_release`, `top_section` (Task 8 and existing).
 - Produces: `notes` capture mode; `meta.json` = `{"repository": "quokkify/ci-kit", "version": "X.Y.Z", "previous_tag": "vA.B.C", "date": "YYYY-MM-DD", "source_sha": "<tag^1>"}`.
 
-Capture: `commits.json` = `to_render_json(release_range(clone, previous_tag(clone, tag), tag, Gh("quokkify/ci-kit")))`; `sources.json` = `_source_prs` output for the PR numbers, with bodies sanitized the way `tests/fixtures/release-notes/*/sources.json` are (fixture README: keep only the published sections, or the first Renovate `Package | Change` table); `expected-section.md` = `top_section(<CHANGELOG.md at tag>)[2]`, verbatim; `source_sha` = the tag's first parent (the newest non-generated commit; the tag is Release Please's release commit).
+Capture: `commits.json` = `to_render_json(release_range(clone, previous_tag(clone, tag), tag, Gh("quokkify/ci-kit")))`; `sources.json` = `_source_prs` output for the PR numbers, with bodies sanitized the way `tests/fixtures/release-notes/*/sources.json` are (fixture README: keep only the published sections, or the first Renovate `Package | Change` table), minus `Co-authored-by:`/`Signed-off-by:` lines and every line with an e-mail address (a title or label with an address is refused); `expected-section.md` = `top_section(<CHANGELOG.md at tag>)[2]`, verbatim except that the trailing blank line is dropped so the file ends with one newline (ruling of Task 10); `source_sha` = the tag's first parent (the newest non-generated commit; the tag is Release Please's release commit).
 
-- [ ] **Step 1: Write the failing test** in `tests/test_release_render.py`:
+- [x] **Step 1: Write the failing test** in `tests/test_release_render.py`:
 
 ```python
-def test_recent_ci_kit_releases_render_identically(self):
-    for directory in sorted((FIXTURES / "release-notes-replay").iterdir()):
+def test_recent_ci_kit_releases_render_identically(self):   # every directory without divergence.json
+    for directory in replay_directories(divergent=False):
         with self.subTest(directory.name):
-            meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
-            heading, rendered = notes.render_release(**meta_args(meta), commits=load("commits.json"), sources=load_sources("sources.json"))
-            self.assertEqual(mask(f"{heading}\n\n{rendered}"), mask((directory / "expected-section.md").read_text(encoding="utf-8").rstrip("\n")))
-def test_three_recent_releases_are_covered(self):
-    self.assertEqual(len(list((FIXTURES / "release-notes-replay").iterdir())), 3)
+            self.assertEqual(mask(rendered_section(directory)), mask(section_text(directory / "expected-section.md")))
+def test_three_recent_releases_render_identically(self):
+    self.assertEqual(len(replay_directories(divergent=False)), 3)
+def test_recorded_divergence_is_exact_and_not_stale(self):
+    self.assertEqual([directory.name for directory in replay_directories(divergent=True)], ["ci-kit-4.4.0"])
+    for directory in replay_directories(divergent=True):
+        divergence = load(directory / "divergence.json")
+        self.assertEqual(divergence["category"], "deliberate-deviation")
+        rendered = mask(rendered_section(directory))
+        self.assertNotEqual(rendered, mask(section_text(directory / "expected-section.md")))   # still differs: not stale
+        self.assertEqual(rendered, mask(section_text(directory / "rendered-section.md")))
 ```
 
 `mask` applies exactly two substitutions: the heading's trailing `(YYYY-MM-DD)` → `(DATE)`, and `RELEASE_MARKER_PATTERN` → `NOTES_MARKER`. No other normalisation.
 
-- [ ] **Step 2: Run** `python -m unittest tests.test_release_render -v`. Expected: FAIL (fixtures missing).
-- [ ] **Step 3: Implement** the `notes` mode and capture the three fixtures.
-- [ ] **Step 4: Run** the test. Any difference after the two masks is a bug in `render_release`/`release_entries` (fix it, test first) unless it comes from a change the design makes on purpose (the old hidden-commit recovery forced the internal label on hidden-type PRs; the new mode classifies by type). In that case **stop and report the diff** to the plan owner instead of adding a mask or editing `expected-section.md`.
-- [ ] **Step 5: Full verification:** `python scripts/validate.py` (complete canonical suite), `python -m unittest tests.test_release_parity -v` with Node available, `git diff --check`, and a scan of every changed file for `TODO`, `skip(`, `.only`, `NotImplementedError`. Expected: all pass; report the exact commands and results.
-- [ ] **Step 6: Commit** `test(release): compare rendered notes with recent ci-kit releases`
+- [x] **Step 2: Run** `python -m unittest tests.test_release_render -v`. Expected: FAIL (fixtures missing).
+- [x] **Step 3: Implement** the `notes` mode and capture the three fixtures.
+- [x] **Step 4: Run** the test. Any difference after the two masks is a bug in `render_release`/`release_entries` (fix it, test first) unless it comes from a change the design makes on purpose (the old hidden-commit recovery forced the internal label on hidden-type PRs; the new mode classifies by type). In that case **stop and report the diff** to the plan owner instead of adding a mask or editing `expected-section.md`. As run: 4.4.0 differed (the published section lists #625 twice, the engine mode once, under New); the owner's ruling kept it as the recorded divergence above and added 4.3.5, so three releases still prove identity.
+- [x] **Step 5: Full verification:** `python scripts/validate.py` (complete canonical suite), `python -m unittest tests.test_release_parity -v` with Node available, `git diff --check`, and a scan of every changed file for `TODO`, `skip(`, `.only`, `NotImplementedError`. Expected: all pass; report the exact commands and results.
+- [x] **Step 6: Commit** `test(release): compare rendered notes with recent ci-kit releases`
+
+### Final wave: fixes after the whole-branch review
+
+Changes made after Task 10, each with regression tests named `test_regression_guard_…`:
+- Dedupe span: released identities are collected over `git log <last> --not <first parent of the range's oldest commit>` (Task 4 text above), so a cherry-pick stays released after an intervening hotfix release.
+- Error contract: `git log -z` framing, UTF-8 decoding with replacement in `commits.py` and `gh.py`, a missing `git`, a malformed `commits/{sha}/pulls` answer and an unreadable declaration all raise `ReleaseError`.
+- Override: the notice line per applied override, marker lines only, a begin line without an end line stops, cherry-pick trailers must name 40 hex characters.
+- ASCII digits: `TAG_PATTERN` is compiled with `re.ASCII` in the engine, the capture script and the renderer's `--render-release` checks.
+- Version files: a `plain` file must hold one version line and the check reports exactly what the update would change; a final `**` segment matches every file below.
+- The capture script reads git history through the engine's `_log_records`; the replay's address test also scans `release-version-files/`.
+- Not taken here, by ruling: exact generated subjects (`is_generated`) and the open items of the renderer seam move to Plan 2.
 
 ---
 
 ## Self-review notes
 
-- Spec coverage: 5.1 package and packaging (T1), declaration and schema (T2), last release and range (T3-T4), version calculation and "not ported" list (T5, Global Constraints), version files (T7), renderer mode, idempotent section, marker, first-section of an empty changelog, `top_section_info` (T8); 5.9 item 1 table/differential/replay with the miss rule (T5, T6, T9), item 2 (T7), item 3 (T10). Section 7 builder items in scope decided here: updater regex port and glob semantics (T7), fixture capture script and the probe's misses (T9).
+- Spec coverage: 5.1 package and packaging (T1), declaration and schema (T2), last release and range (T3-T4), version calculation and "not ported" list (T5, Global Constraints), version files (T7), renderer mode, idempotent section, marker, first-section of an empty changelog, `top_section_info` (T8); 5.9 item 1 table/differential/replay with the miss rule (T5, T6, T9, and the override port T9a), item 2 (T7), item 3 (T10). Section 7 builder items in scope decided here: updater regex port and glob semantics (T7), fixture capture script and the probe's misses (T9).
 - Out of scope by contract: workflows, templates other than the renderer copy, CLI commands, `prepare`, error codes, docs chapters.
