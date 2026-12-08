@@ -66,7 +66,8 @@ Verified (read on 2026-12-07)
   transitions across the 9 locally cloned repositories (ci-kit 93/93, skills 16/16, archgate 6/6,
   car-service-platform 8/8, gh-pages-subdir-action 3/3). Of the 8 misses, two are plainly hand-made
   version resets (for example `v1.1.1 → v0.2.0` in renovate-presets); the other six were not
-  explained. The probe is an indication, not a proof of parity.
+  explained. The probe is an indication, not a proof of parity; the replay of phase 1 replaced
+  it (5.9 item 1: 233 transitions, 10 recorded exclusions).
 - `bump-minor-pre-major` is **not uniform**: absent (false) in `skills` and
   `gh-pages-subdir-action`, true elsewhere. Visible types differ too (`chore` releases in
   ci-kit/archgate, is hidden in q4j and five others; `docs` releases in q4j).
@@ -134,7 +135,7 @@ so tests can fake it (same style as `scripts/verify_ci_gate.py`).
 | Module | Responsibility |
 |---|---|
 | `config.py` | Load and validate `.ci/modules/release.yml` |
-| `commits.py` | Last tag, commit range, Conventional Commit parsing, cherry-pick dedupe |
+| `commits.py` | Last tag, commit range, Conventional Commit parsing, cherry-pick dedupe, pull request lookups and the commit override |
 | `version.py` | Pure function: `(last version, commits, config, override) → next version` |
 | `files.py` | Version files: `plain` and `annotated` updaters |
 | `prepare.py` | The fixed point: CHANGELOG section + version files for a release branch |
@@ -161,36 +162,93 @@ Copier questions for the `release` module (`copier.yml`): `release_flow`
 only read when `release_flow == 'release-please'`. Branch names `dev`, `main`, `release/` are
 constants of the flow, not configuration.
 
-**Last release.** `last_tag` = nearest tag matching `^v\d+\.\d+\.\d+$` on the first-parent
-history of `origin/main` (`git describe --tags --abbrev=0 --first-parent`, re-filtered by the
-strict pattern). In the new flow that is the tag on `main`'s tip. Highest-version sorting is
+**Last release.** `last_tag` = nearest tag matching `^v\d+\.\d+\.\d+$` (ASCII digits only) on
+the first-parent history of `origin/main`: the engine walks `git log --first-parent` with tag
+decorations and takes the first commit that carries a matching tag (the highest version when one
+commit carries several); a nearer tag that does not match is passed over, not a stop. In the new
+flow that is the tag on `main`'s tip. Highest-version sorting is
 wrong for two repositories (section 3). No tag → first release is `0.1.0`.
 
-**Commit range.** The first-parent history of `last_tag..<head>`. A merge commit on it is
-either a back-merge (its second parent is reachable from `origin/main`: dropped, its
-content is already released) or a feature PR that was merged with a merge commit instead
-of a squash (`dev` cannot forbid that, 5.4): it counts as one entry under its PR title,
-looked up through `GET /repos/{repo}/commits/{sha}/pulls`; the branch's own commits are
-never read. Then minus generated release commits, minus duplicates of the previous release: a commit is dropped when its `(#N)` PR number, or
-its SHA named in a `(cherry picked from commit …)` trailer, already appears in
-`previous_tag..last_tag`. This is what keeps a fix that was merged to `dev` and cherry-picked
-into `release/1.5.0` out of 1.6.0's bump and notes. (`git log --cherry-pick tag...dev` does
-not work here: after the back-merge the cherry-pick is an ancestor of `dev`.)
+**Commit range.** The first-parent history of `last_tag..<head>`. A merge commit M on it is
+either a back-merge or a feature PR that was merged with a merge commit instead of a squash
+(`dev` cannot forbid that, 5.4). M is a back-merge when its second parent adds no non-merge
+commit beyond its first parent and `last_tag` (`git rev-list --no-merges --max-count=1 M^2
+--not M^1 last_tag` prints nothing): dropped, its content is already released. The rule reads
+content, not ancestry of `origin/main`: an ancestry test would also drop every merge-committed
+PR that already reached `main` (a range recomputed on `main`'s history comes out empty), while
+this one still drops a back-merge whose branch carries a conflict-resolution merge (5.5). Any
+other merge counts as one entry under its PR title, looked up through
+`GET /repos/{repo}/commits/{sha}/pulls`; the branch's own commits are never read. Every entry
+with a PR number then passes the commit override below, which can replace it by other, possibly
+several, entries. Then minus generated release commits, minus duplicates of earlier releases:
+a commit is dropped when its `(#N)` PR number, its SHA, or a SHA named in its own
+`(cherry picked from commit …)` trailer appears among the PR numbers, SHAs and trailer SHAs of
+what `last_tag` released beyond the range's start, that is every commit of
+`git log last_tag --not P`, where P is the first parent of the range's oldest commit (the whole
+history of `last_tag` when that commit is a root). This is what keeps a fix that was merged to
+`dev` and cherry-picked into `release/1.5.0` out of 1.6.0's bump and notes. An earlier version
+of this rule looked only at `previous_tag..last_tag` and was wrong: when a hotfix 1.5.1 is
+released between the pick and the next cut from `dev`, `last_tag` is `v1.5.1`, the pick lies in
+`v1.4.0..v1.5.0`, and the fix would be released a second time. A number or SHA in history older
+than the range's start never drops a new commit. (`git log --cherry-pick tag...dev` does not
+work here: after the back-merge the cherry-pick is an ancestor of `dev`.)
+
+**Commit override.** Release Please's `BEGIN_COMMIT_OVERRIDE` is ported one level, because one
+repository used it within its last ten releases (5.9 item 1). For each entry with a `(#N)`
+number the engine reads `GET /repos/{repo}/pulls/N`, one lookup per distinct number in a range
+(a 404 means no override). The override counts only when that pull request is merged and its
+`merge_commit_sha` equals the commit's SHA or the 40-character SHA of the commit's
+`(cherry picked from commit …)` trailer, so a commit cannot borrow another pull request's body
+and a hotfix cherry-pick keeps its pull request's override. The block is read only when
+`BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` each stand alone on a line, whitespace around
+them allowed. This is a deliberate difference from Release Please, which also reads a marker
+inside a line or in prose and then takes the rest of such a body as the commit message. The text
+between the markers replaces the commit's message; it may hold several conventional messages,
+split as Release Please splits them, each with its own footers (`BREAKING CHANGE`,
+`Release-As`), whether or not the repository's squash commits have bodies. A `(#N)` written in
+the override text wins over the merging pull request's number; an entry without one keeps that
+number. `BEGIN_NESTED_COMMIT` inside the block, or a begin line without an end line after it,
+stops the run with an error instead of releasing a lower version silently. Every applied
+override prints one line `::notice::commit <sha12> is released as the commit override in the
+body of pull request #N` on stderr, so the job log shows when a pull request body, not the
+commit, decided the version. A merged pull request's body stays editable, so it remains a
+release input until the release is cut. Open items owned by Plan 2: the notes entry still
+takes its title and type from the pull request title, not from the override (an override of
+`feat: …` to `fix: …` gives a patch bump and notes that count one new feature); and the
+lookups are made for commits the generated filter and the dedupe then drop.
+
+**Generated release commits.** Every subject that starts with `chore(release):`, and Release
+Please's own release commit subjects, are treated as generated and leave the range. The prefix
+is therefore reserved: a human commit must not use it, or it vanishes from the version and the
+notes. Narrowing the rule to the exact subjects the commands write is an open item of Plan 2.
 
 **Version calculation** (`version.py`, pure, no I/O):
 
 1. Parse each subject as `type(scope)!: summary`; breaking = `!` or a `BREAKING CHANGE:` /
-   `BREAKING-CHANGE:` footer. A `Release-As: X.Y.Z` footer wins, as in Release Please.
-2. Releasable = at least one commit that is breaking or whose type is in `release_types`.
-   None → exit code 3 `nothing to release` (Release Please opens no PR in that case).
-3. Bump: breaking → major (minor when major is 0 and `bump_minor_pre_major`); else `feat` →
-   minor; else patch. `deps(...)` commits are in `release_types` and bump patch.
+   `BREAKING-CHANGE:` footer (its note runs to the first blank line or the next footer line).
+   A `Release-As: X.Y.Z` footer on a parsed commit wins, the newest one in the range, as in
+   Release Please.
+2. Releasable = at least one commit that is breaking, or whose type is in `release_types`
+   (compared case-insensitively), or a parsed commit with a `Release-As` footer whatever its
+   type (measured against release-please 17.6.0: `docs: a` with `Release-As: 3.0.0` releases
+   3.0.0 under the default types). `feature` is not an alias of `feat` here: under the default
+   types `feature: a` alone releases nothing. None → exit code 3 `nothing to release` (Release
+   Please opens no PR in that case).
+3. Bump: breaking → major (minor when major is 0 and `bump_minor_pre_major`); else a `feat` or
+   `feature` commit (type compared case-sensitively) → minor; else patch. `deps(...)` commits
+   are in `release_types` and bump patch.
 4. Override inputs: `bump: auto|patch|minor|major` (auto default; a forced bump also
    releases when step 2 found nothing) and `version: X.Y.Z` (must be greater than the last
    version; tag must not exist).
 
-Not ported, on purpose: several conventional messages inside one commit body,
-`bump-patch-for-minor-pre-major` (no repository sets it), `BEGIN_COMMIT_OVERRIDE`.
+The `version` input and a `Release-As` value must be `X.Y.Z` in ASCII digits without leading
+zeros (`01.2.3` and non-ASCII digits are refused) and greater than the last version; an
+existing last tag with leading zeros is still read.
+
+Not ported, on purpose: several conventional messages inside one commit body outside an
+override block (inside one they are split, see the commit override), nested commits
+(`BEGIN_NESTED_COMMIT` stops the run), override markers written inside a line or in prose,
+`bump-patch-for-minor-pre-major` (no repository sets it).
 
 **Version files.** `plain` rewrites the file to `X.Y.Z\n`. `annotated` ports Release Please's
 generic updater: a line containing `x-release-please-version`, or lines between
@@ -206,7 +264,7 @@ and the first section of an empty changelog are added:
 ```
 enrich_release_notes.py --render-release --repository O/R --version X.Y.Z \
     --previous-tag vA.B.C --date YYYY-MM-DD --commits commits.json \
-    --changelog CHANGELOG.md --notes-out notes.md
+    --changelog CHANGELOG.md --notes-out notes.md --source-sha <40-hex sha>
 ```
 
 `commits.json` is written by `commits.py`: `[{sha, subject, type, scope, breaking,
@@ -218,8 +276,12 @@ recovery disappears: every commit in the range is an entry, and `classify` alrea
 non-user-facing types to the collapsed Internal list. The heading keeps the Release Please
 form `## [X.Y.Z](https://github.com/O/R/compare/vA.B.C...vX.Y.Z) (DATE)`. If the top
 section of `CHANGELOG.md` is already `X.Y.Z` it is replaced, otherwise the section is
-inserted above the first version heading: that is the idempotency. The section's marker
-comment records the SHA of the newest non-generated commit it was rendered from. `notes.md` (heading +
+inserted above the first version heading: that is the idempotency. Only the top section is
+compared, so a section of the same version further down (a `CHANGELOG.md` conflict resolved
+with a hotfix section above it, 5.6) is not found and a refresh adds a second one; which of
+replace in place, move to the top or refuse is right is an open item of Plan 2. The section's
+marker comment records the SHA of the newest non-generated commit it was rendered from
+(`--source-sha`, required by the mode). `notes.md` (heading +
 notes) is the release PR's notes block and later the GitHub Release body.
 
 The engine runs the renderer **from the toolkit checkout**
@@ -439,8 +501,9 @@ Snapshots have their own concurrency group and never create tags or GitHub Relea
   `squash_merge_commit_message` keeps each repository's current value (`BLANK` in nine,
   `COMMIT_MESSAGES` in archgate, java-test-automation-template and
   path-of-exile-starter). With `BLANK` a squash commit has no body, so there, as today,
-  a breaking change is signalled by `!` in the PR title; footers only count where bodies
-  exist. `doctor` reports the value.
+  a breaking change is signalled by `!` in the PR title; commit footers only count where bodies
+  exist. A commit override block in the PR body (5.1) carries `BREAKING CHANGE` and
+  `Release-As` footers in every repository. `doctor` reports the value.
 - Four rulesets per repository (three for branches, one for release tags), managed by
   `reconcile_ruleset.py`, no bypass actors:
 
@@ -622,9 +685,22 @@ why v5 is last. ci-kit rolls back the same way plus a revert of its trunk PR.
    criterion of phase 1, before 4.5.0 ships: a miss caused by a Release Please feature this
    design does not port is ported if any repository used that feature in its last ten
    releases, and recorded as an exclusion otherwise.
+   Outcome of phase 1: the differential test runs 1112 cases (130 generated commit sets plus 9
+   sets with a pull request body carrying an override, each under 8 combinations of last
+   version, `bump_minor_pre_major` and release types) with no mismatch. The replay covers 233
+   transitions over the 12 repositories; 10 are recorded exclusions (9 manual versions chosen
+   before or outside Release Please, 1 release that was merged but never tagged), every other
+   transition matches. `BEGIN_COMMIT_OVERRIDE` was ported (5.1) because one repository used it
+   within its last ten releases. marketdesk is replayed on its root-package tag series
+   (`hermes-marketdesk-v*`, later `marketdesk-v*`), the repository-level version the engine
+   replaces; its per-component tags are not replayed.
 2. **Updater goldens** from real Release Please release commits of q4j and archgate (file before → after).
 3. **Notes goldens**: re-render recent ci-kit releases through `--render-release` from
-   recorded PR metadata and compare with the section in `CHANGELOG.md` at that tag (date masked).
+   recorded PR metadata and compare with the section in `CHANGELOG.md` at that tag (date and
+   source marker masked). As built: 4.3.5, 4.3.6 and 4.3.7 render identically; 4.4.0 is a
+   recorded divergence whose stored diff holds only the deliberate change of 5.1 (without the
+   hidden-commit recovery a pull request is listed once under New instead of twice), and its
+   test fails if the published section stops differing.
 4. **Flow commands** against local bare repositories and a fake `gh`: `cut` guards, `refresh`
    twice → one commit, cherry-pick dedupe in the next release, `guard` matrix, `tag`
    (absent / same SHA / other SHA), the back-merge state machine from every starting state.
@@ -707,7 +783,8 @@ Platform behaviour I rely on but could not verify here. Each is a rehearsal item
 Design risks
 
 - **Bump parity is by construction, not by dependency.** Mitigated by the three test layers;
-  the unported Release Please features (multi-message commit bodies) are a known, documented gap.
+  the unported Release Please features (multi-message commit bodies outside an override block,
+  nested commits, inline override markers) are a known, documented gap.
 - **Order of the default switch.** Steps 1 and 3 of the runbook exist because of two verified
   traps: required checks that only run for PRs into `main`, and the `~DEFAULT_BRANCH` ruleset
   leaving `main` unprotected. The script must refuse to continue when either is unresolved.
