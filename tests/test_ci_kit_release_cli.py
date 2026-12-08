@@ -60,6 +60,7 @@ class ReleaseCliTest(unittest.TestCase):
             main(["release", "--help"])
         for name in ("cut", "refresh", "guard", "tag", "back-merge"):
             self.assertIn(name, out.getvalue())
+        self.assertIn("cut a release branch from dev", out.getvalue())
 
     def test_release_refresh_passes_ref(self):
         main(["release", "refresh", *BASE, "--ref", "refs/heads/release/1.3.0"])
@@ -107,6 +108,13 @@ class ReleaseCliTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(main(["release", "tag", *BASE, "--sha", SHA]), 1)
         self.assertIn("bad", err.getvalue())
+        self.commands["tag"].assert_not_called()
+
+    def test_invalid_repository_is_reported_not_raised(self):
+        with redirect_stderr(io.StringIO()) as err:
+            code = main(["release", "tag", "--repo", ".", "--repository", "bad", "--sha", SHA])
+        self.assertEqual(code, 1)
+        self.assertTrue(err.getvalue().strip())
         self.commands["tag"].assert_not_called()
 
     def test_existing_commands_are_unchanged(self):

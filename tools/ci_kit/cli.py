@@ -205,17 +205,18 @@ def _release_run(args: argparse.Namespace):
     repo = Path(args.repo).resolve()
     try:
         declared = config.load_config(repo)
+        run = flow.Run(
+            repo=repo,
+            repository=args.repository,
+            gh=Gh(args.repository),
+            config=declared,
+            today=datetime.now(timezone.utc).date().isoformat(),
+            github_output=Path(args.github_output) if args.github_output else None,
+            step_summary=Path(args.summary) if args.summary else None,
+        )
     except ReleaseError as error:
         return None, flow.report(error)
-    return flow.Run(
-        repo=repo,
-        repository=args.repository,
-        gh=Gh(args.repository),
-        config=declared,
-        today=datetime.now(timezone.utc).date().isoformat(),
-        github_output=Path(args.github_output) if args.github_output else None,
-        step_summary=Path(args.summary) if args.summary else None,
-    ), 0
+    return run, 0
 
 
 def _release_command(name: str, options):
@@ -231,11 +232,11 @@ def _release_command(name: str, options):
 
 
 def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
-    release = sub.add_parser("release")
+    release = sub.add_parser("release", help="cut, guard, tag and back-merge dev/main releases")
     commands = release.add_subparsers(dest="release_command", required=True)
 
-    def command(cli_name: str, name: str, options) -> argparse.ArgumentParser:
-        parser = commands.add_parser(cli_name)
+    def command(cli_name: str, name: str, help_text: str, options) -> argparse.ArgumentParser:
+        parser = commands.add_parser(cli_name, help=help_text)
         parser.add_argument("--repo", required=True)
         parser.add_argument("--repository", required=True)
         parser.add_argument("--github-output")
@@ -243,21 +244,21 @@ def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParser
         parser.set_defaults(func=_release_command(name, options))
         return parser
 
-    cut = command("cut", "cut", lambda a: {
+    cut = command("cut", "cut", "cut a release branch from dev", lambda a: {
         "ref": a.ref, "bump": a.bump, "version": a.version or None, "dry_run": a.dry_run,
     })
     cut.add_argument("--ref", required=True)
     cut.add_argument("--bump", choices=["auto", "patch", "minor", "major"], default="auto")
     cut.add_argument("--version", default="")
     cut.add_argument("--dry-run", action="store_true")
-    refresh = command("refresh", "refresh", lambda a: {"ref": a.ref})
+    refresh = command("refresh", "refresh", "refresh the notes on a release branch", lambda a: {"ref": a.ref})
     refresh.add_argument("--ref", required=True)
-    guard = command("guard", "guard", lambda a: {"head_ref": a.head_ref, "head_repository": a.head_repository})
+    guard = command("guard", "guard", "check a pull request into main", lambda a: {"head_ref": a.head_ref, "head_repository": a.head_repository})
     guard.add_argument("--head-ref", required=True)
     guard.add_argument("--head-repository", required=True)
-    tag = command("tag", "tag", lambda a: {"sha": a.sha})
+    tag = command("tag", "tag", "tag a release merge", lambda a: {"sha": a.sha})
     tag.add_argument("--sha", required=True)
-    back_merge = command("back-merge", "back_merge", lambda a: {
+    back_merge = command("back-merge", "back_merge", "back-merge a release into dev", lambda a: {
         "tag": a.tag, "sha": a.sha, "timeout_minutes": a.timeout_minutes,
     })
     back_merge.add_argument("--tag", required=True)
