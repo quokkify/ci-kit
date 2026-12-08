@@ -243,6 +243,16 @@ class StatefulGhPullTests(HarnessTestCase):
         with self.assertRaises(ReleaseError):
             self.gh.api("POST", "graphql", {"query": query["query"], "variables": {"id": "PR_9"}})
 
+    def test_auto_merge_refusal_answers_with_graphql_errors(self):
+        self.open_release_pr()
+        mutation = {"query": "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, "
+                             "mergeMethod: MERGE}) { clientMutationId } }", "variables": {"id": "PR_1"}}
+        self.gh.auto_merge_refusal = "Pull request is in clean status"
+        answer = self.gh.api("POST", "graphql", mutation)
+        self.assertEqual(answer["errors"][0]["message"], "Pull request is in clean status")
+        self.assertIsNone(answer["data"]["enablePullRequestAutoMerge"])
+        self.assertFalse(self.gh.auto_merge_armed(1, "MERGE"))
+
 
 class StatefulGhReleaseTests(HarnessTestCase):
     def test_create_read_and_update_a_release(self):

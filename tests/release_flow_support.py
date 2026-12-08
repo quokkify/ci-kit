@@ -180,6 +180,8 @@ class StatefulGh:
         self.hidden_matching_refs: tuple[str, ...] = ()
         # Set to a message to make enablePullRequestAutoMerge fail the way `Gh` reports a GraphQL error.
         self.auto_merge_error: str | None = None
+        # Set to a message to make enablePullRequestAutoMerge answer with a GraphQL `errors` list instead.
+        self.auto_merge_refusal: str | None = None
         self._auto_merge: dict[int, str] = {}
         self._release_ids = itertools.count(1)
 
@@ -352,6 +354,9 @@ class StatefulGh:
         if "enablePullRequestAutoMerge" in query:
             if self.auto_merge_error is not None:
                 raise ReleaseError(f"gh api POST graphql failed: {self.auto_merge_error}")
+            if self.auto_merge_refusal is not None:
+                return {"data": {"enablePullRequestAutoMerge": None},
+                        "errors": [{"type": "UNPROCESSABLE", "message": self.auto_merge_refusal}]}
             method = re.search(r"mergeMethod:\s*(\w+)", query)
             self._auto_merge[number] = method.group(1) if method else "MERGE"
             return {"data": {"enablePullRequestAutoMerge": {"clientMutationId": None}}}

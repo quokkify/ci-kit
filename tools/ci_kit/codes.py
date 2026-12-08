@@ -29,5 +29,8 @@ CODES: dict[str, str] = {
     "CIK-REL-009": "Release tag points at another commit",
     "CIK-REL-010": "Release merge has no CHANGELOG section",
     "CIK-REL-011": "Release merge tree differs from the release branch",
+    "CIK-REL-012": "Back-merge branch does not contain the release",
+    "CIK-REL-013": "Back-merge conflicts with dev",
+    "CIK-REL-014": "Back-merge did not merge in time",
     "CIK-UPDATE-001": "Module update failed or left conflicts",
 }
