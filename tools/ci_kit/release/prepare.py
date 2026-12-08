@@ -1,7 +1,9 @@
 """Render the release section and the version files of a checkout, and check that a checkout holds them."""
 from __future__ import annotations
 
+import contextlib
 import functools
+import shutil
 import importlib.util
 import json
 import os
@@ -9,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import types
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +24,8 @@ from ci_kit.release.gh import Gh
 CHANGELOG = "CHANGELOG.md"
 RENDERER_ENV = "CI_KIT_RENDERER"
 _DEFAULT_RENDERER = Path(__file__).resolve().parents[3] / "scripts/enrich_release_notes.py"
+# Set by `private_renderer`: the copy every renderer use in this process goes to while it is active.
+_private_renderer: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,12 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _renderer_path() -> Path:
+    if _private_renderer is not None:
+        return _private_renderer
+    return _configured_renderer()
+
+
+def _configured_renderer() -> Path:
     path = Path(os.environ.get(RENDERER_ENV) or _DEFAULT_RENDERER)
     if not path.is_file():
         raise ReleaseError(f"renderer not found at {path}; set {RENDERER_ENV} to the toolkit's "
@@ -64,6 +74,27 @@ def _load(path: Path) -> types.ModuleType:
 
 def load_renderer() -> types.ModuleType:
     return _load(_renderer_path())
+
+
+@contextlib.contextmanager
+def private_renderer() -> Iterator[Path]:
+    """Copy the configured renderer outside any checkout and send every use in this process to the copy, both the
+    in-process load and the subprocess, until the block ends. Enter it before a command changes the work tree:
+    the toolkit may be checked out inside the caller's tree, where a switch can replace the file. Yields the
+    original path, so the caller can check that the checkout does not track it."""
+    global _private_renderer
+    original = _configured_renderer()
+    with tempfile.TemporaryDirectory(prefix="ci-kit-renderer-") as directory:
+        copy = Path(directory) / original.name
+        try:
+            shutil.copyfile(original, copy)
+        except OSError as error:
+            raise ReleaseError(f"cannot copy the renderer {original}: {error}") from error
+        previous, _private_renderer = _private_renderer, copy
+        try:
+            yield original
+        finally:
+            _private_renderer = previous
 
 
 def source_commit(repo: Path, ref: str = "HEAD") -> str:

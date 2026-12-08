@@ -17,7 +17,7 @@ from ci_kit.release.commits import Commit, is_generated, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError, VersionFileError
 from ci_kit.release.gh import Gh
-from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, section_at
+from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, private_renderer, section_at
 from ci_kit.release.version import Bump, is_after, next_version
 
 DEV = "dev"
@@ -226,7 +226,13 @@ def _refresh(run: Run, *, ref: str) -> int:
     if match is None:
         raise ReleaseError(f"CIK-REL-005 {branch} is not release/X.Y.Z")
     version = match.group(1)
-    _move_to_tip(run, branch)
+    with private_renderer() as renderer:
+        _move_to_tip(run, branch)
+        _require_renderer_untracked(run, renderer, branch)
+        return _refresh_tip(run, branch, version)
+
+
+def _refresh_tip(run: Run, branch: str, version: str) -> int:
     _require_after_last_release(run, version)
     _require_untagged(run, version, f"{branch} names a released version: close its pull request, delete the branch "
                                     "and release from an unreleased version")
@@ -246,6 +252,23 @@ def _refresh(run: Run, *, ref: str) -> int:
     url = _ensure_pull_request(run, version, prepared.notes)
     write_outputs(run.github_output, {"version": version, "branch": branch, "pull-request": url})
     return 0
+
+
+def _require_renderer_untracked(run: Run, renderer: Path, branch: str) -> None:
+    """A checkout that tracks the renderer's path could have replaced it: refuse, so that a planted file turns the
+    run red instead of being silently bypassed by the private copy."""
+    try:
+        relative = renderer.resolve().relative_to(run.repo.resolve())
+    except ValueError:
+        return
+    args = ("ls-files", "--error-unmatch", "--", relative.as_posix())
+    listed = _run_git(run.repo, *args)
+    if listed.returncode not in (0, 1):
+        raise _git_failure(args, listed)
+    if listed.returncode == 0:
+        raise ReleaseError(f"the notes renderer {relative.as_posix()} is tracked by {branch}: a release branch must "
+                           "not carry the toolkit's files; remove the path from the branch and run the `Release` "
+                           f"workflow on {branch}")
 
 
 def _move_to_tip(run: Run, branch: str) -> None:

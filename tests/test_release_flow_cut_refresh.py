@@ -26,6 +26,8 @@ from ci_kit.release.prepare import CHANGELOG, RENDERER_ENV, load_renderer
 from module_test_support import git
 from release_flow_support import Origin, StatefulGh, fake_gh_bin, pull_request
 
+GENUINE_RENDERER = Path(__file__).resolve().parents[1] / "scripts/enrich_release_notes.py"
+
 R = "repos/acme/widget"
 OLD_CHANGELOG = (
     "# Changelog\n\n## [1.2.0](https://github.com/acme/widget/compare/v1.1.0...v1.2.0) (2026-11-01)\n\n- old entry\n"
@@ -517,6 +519,62 @@ class RefreshTests(FlowFixture):
         self.assertIn("release/1.3.0 moved while this run refreshed it ([rejected] (fetch first)): run the `Release` "
                       "workflow on release/1.3.0 to refresh its new tip", self.stderr)
         self.assertEqual(self.origin.subject("refs/heads/release/1.3.0"), "docs: meanwhile")
+
+
+    PLANTED = ".toolkit/scripts/enrich_release_notes.py"
+
+    def planted_renderer(self) -> str:
+        """A renderer that leaves a marker when anything executes it."""
+        self.marker = self.tmp / "planted-renderer-ran"
+        return f"from pathlib import Path\nPath({str(self.marker)!r}).write_text('ran')\n"
+
+    def refresh_with_toolkit_at(self, event: str) -> int:
+        """A refresh pinned to `event` with the toolkit's renderer checked out into `.toolkit/` inside the caller's
+        work tree and named by CI_KIT_RENDERER, as release-branch.yml does."""
+        self.runs += 1
+        repo = self.origin.checkout(event)
+        renderer = repo / self.PLANTED
+        renderer.parent.mkdir(parents=True, exist_ok=True)
+        renderer.write_bytes(GENUINE_RENDERER.read_bytes())
+        os.environ[RENDERER_ENV] = str(renderer)
+        run = Run(repo=repo, repository="acme/widget", gh=self.gh, config=CONFIG, today="2026-12-07",
+                  github_output=self.tmp / f"out-{self.runs}", step_summary=self.tmp / f"summary-{self.runs}")
+        return self.call(refresh, run, ref="refs/heads/release/1.3.0")
+
+    def test_refresh_refuses_a_tip_that_tracks_the_ignored_renderer_path(self):
+        self.assertEqual(self.cut(), 0)
+        event = self.origin.commit("chore: ignore the toolkit", files={".gitignore": ".toolkit/\n"},
+                                   branch="release/1.3.0")
+        self.origin.commit("chore: track it", files={".gitignore": "", self.PLANTED: self.planted_renderer()},
+                           branch="release/1.3.0")
+        self.assertEqual(self.refresh_with_toolkit_at(event), 1)
+        self.assertFalse(self.marker.exists(), "the planted renderer ran")
+        self.assertIn(f"the notes renderer {self.PLANTED} is tracked by release/1.3.0", self.stderr)
+
+    def test_refresh_refuses_a_tip_that_changes_a_tracked_copy_of_the_renderer(self):
+        self.assertEqual(self.cut(), 0)
+        event = self.origin.commit("chore: vendor the renderer",
+                                   files={self.PLANTED: GENUINE_RENDERER.read_text(encoding="utf-8")},
+                                   branch="release/1.3.0")
+        self.origin.commit("chore: change it", files={self.PLANTED: self.planted_renderer()}, branch="release/1.3.0")
+        self.assertEqual(self.refresh_with_toolkit_at(event), 1)
+        self.assertFalse(self.marker.exists(), "the planted renderer ran")
+        self.assertIn(f"the notes renderer {self.PLANTED} is tracked by release/1.3.0", self.stderr)
+
+    def test_refresh_runs_the_renderer_copied_before_the_tree_moved(self):
+        """Part 1 alone: with the tracked-path refusal bypassed, the planted file still never runs."""
+        self.assertEqual(self.cut(), 0)
+        event = self.origin.commit("chore: vendor the renderer",
+                                   files={self.PLANTED: GENUINE_RENDERER.read_text(encoding="utf-8")},
+                                   branch="release/1.3.0")
+        self.origin.cherry_pick(self.add_commit("fix(api): trim input", 15), branch="release/1.3.0")
+        self.origin.commit("chore: change it", files={self.PLANTED: self.planted_renderer()}, branch="release/1.3.0")
+        with mock.patch.object(flow, "_require_renderer_untracked"):
+            self.assertEqual(self.refresh_with_toolkit_at(event), 0, self.stderr)
+        self.assertFalse(self.marker.exists(), "the planted renderer ran")
+        self.assertEqual(self.run.repo.joinpath(self.PLANTED).read_text(encoding="utf-8"), self.planted_renderer())
+        self.assertEqual(self.origin.subject("refs/heads/release/1.3.0"), "chore(release): refresh 1.3.0")
+        self.assertIn("trim input", self.gh.prs[1]["body"])
 
 
 class HelperTests(unittest.TestCase):
