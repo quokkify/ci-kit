@@ -6,7 +6,8 @@ on:
       tag: {type: string, required: true}
       sha: {type: string, required: true}
       app-id: {type: string, required: true}
-      timeout-minutes: {type: number, default: 60}
+      # At most 50 (the CLI's cap): the App token minted for this job lives 60 minutes.
+      timeout-minutes: {type: number, default: 45}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {required: true}
     outputs:
@@ -18,7 +19,7 @@ permissions:
 jobs:
   back-merge:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:

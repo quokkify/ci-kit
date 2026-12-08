@@ -39,7 +39,7 @@ _RELEASE_TAG = re.compile(rf"^v{_VERSION}$", re.ASCII)
 MERGEABLE_WAIT_SECONDS = 60
 MERGEABLE_POLL_SECONDS = 5
 MERGE_POLL_SECONDS = 30
-MAX_TIMEOUT_MINUTES = 100
+MAX_TIMEOUT_MINUTES = 50
 CONFLICT_MARKER = "<!-- ci-kit:back-merge-conflict -->"
 AUTO_MERGE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { autoMergeRequest { mergeMethod } } } }"
 ENABLE_AUTO_MERGE = ("mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) "
@@ -129,7 +129,7 @@ def tag(run: Run, *, sha: str) -> int:
         return report(error)
 
 
-def back_merge(run: Run, *, tag: str, sha: str, timeout_minutes: int = 60,
+def back_merge(run: Run, *, tag: str, sha: str, timeout_minutes: int = 45,
                clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> int:
     """Merge the released commit `sha` back into `dev` through `back-merge/<tag>`; each run converges from the top."""
     try:

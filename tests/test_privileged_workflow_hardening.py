@@ -292,6 +292,33 @@ class ReleaseFlowAppTokenTests(unittest.TestCase):
                 self.assertGreater(names.index("Mint release token"), names.index("Install ci-kit"))
                 self.assertGreater(names.index("Install ci-kit"), names.index("Check out toolkit"))
 
+    def test_steps_run_in_trusted_order(self) -> None:
+        trusted = ["Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit"]
+        for contract, permissions in self.JOB_PERMISSIONS.items():
+            (job_id,) = permissions
+            expected = [*trusted, *([] if contract == "release-guard" else ["Mint release token"]), "Run release command"]
+            with self.subTest(contract=contract):
+                names = [step.get("name") for step in load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]["steps"]]
+                self.assertEqual([name for name in names if name in expected], expected)
+
+    def test_toolkit_is_installed_isolated_from_the_caller_checkout(self) -> None:
+        for contract, permissions in self.JOB_PERMISSIONS.items():
+            (job_id,) = permissions
+            with self.subTest(contract=contract):
+                job = load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]
+                install = {key: value for key, value in step_named(job, "Install ci-kit").items() if key != "name"}
+                self.assertEqual(
+                    install,
+                    {"working-directory": "${{ runner.temp }}", "run": 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'},
+                )
+
+    def test_token_steps_run_outside_the_caller_checkout(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            for step in self.job(contract)["steps"]:
+                if "steps.token.outputs.token" in yaml.safe_dump(step):
+                    with self.subTest(contract=contract, step=step["name"]):
+                        self.assertEqual(step.get("working-directory"), "${{ runner.temp }}")
+
     def test_token_reaches_only_identity_and_command_steps(self) -> None:
         expected = {"release-branch": ["Resolve release identity", "Run release command"]}
         for contract in self.TOKEN_WORKFLOWS:

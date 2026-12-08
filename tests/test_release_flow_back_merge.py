@@ -225,10 +225,18 @@ class BackMergeTests(BackMergeFixture):
         self.assertEqual(self.back_merge(), 0)
         self.assertEqual(len([method for method, _ in self.paths() if method == "PUT"]), 2)
 
+    def test_back_merge_wait_ends_inside_the_app_token_life(self):
+        """Regression guard: an installation token lives 60 minutes, so the wait is capped at 50."""
+        self.assertEqual(MAX_TIMEOUT_MINUTES, 50)
+        self.origin.branch(BRANCH, self.m)
+        self.open_back_merge_pr(3)
+        self.gh.pr_script[3] = [{"mergeable": True, **MERGED}]
+        self.assertEqual(self.back_merge(timeout_minutes=50), 0)
+
     def test_back_merge_validates_inputs(self):
         cases = (({"tag": "1.3.0"}, "tag"), ({"tag": "v1.3"}, "tag"), ({"sha": "abc"}, "sha"),
                  ({"sha": self.m.upper()}, "sha"), ({"timeout_minutes": 0}, "timeout"),
-                 ({"timeout_minutes": MAX_TIMEOUT_MINUTES + 1}, "timeout"), ({"timeout_minutes": True}, "timeout"),
+                 ({"timeout_minutes": 51}, "timeout"), ({"timeout_minutes": True}, "timeout"),
                  ({"tag": "v01.3.0"}, "tag"), ({"tag": "v1.03.0"}, "tag"), ({"tag": "v1.3.00"}, "tag"))
         for kwargs, word in cases:
             with self.subTest(**kwargs):

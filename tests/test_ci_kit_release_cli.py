@@ -82,7 +82,7 @@ class ReleaseCliTest(unittest.TestCase):
 
     def test_release_back_merge_default_timeout(self):
         main(["release", "back-merge", *BASE, "--tag", "v1.3.0", "--sha", SHA])
-        self.assertEqual(self.commands["back_merge"].call_args.kwargs["timeout_minutes"], 60)
+        self.assertEqual(self.commands["back_merge"].call_args.kwargs["timeout_minutes"], 45)
 
     def test_run_carries_repository_and_outputs(self):
         main(["release", "tag", *BASE, "--sha", SHA, "--github-output", "out.txt", "--summary", "sum.md"])

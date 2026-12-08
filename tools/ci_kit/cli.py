@@ -263,7 +263,7 @@ def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParser
     })
     back_merge.add_argument("--tag", required=True)
     back_merge.add_argument("--sha", required=True)
-    back_merge.add_argument("--timeout-minutes", type=int, default=60)
+    back_merge.add_argument("--timeout-minutes", type=int, default=45)
     return commands
 
 

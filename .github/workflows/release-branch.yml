@@ -64,6 +64,7 @@ jobs:
           permission-workflows: write
       - name: Resolve release identity
         id: identity
+        working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}

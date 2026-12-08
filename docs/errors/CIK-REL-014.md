@@ -4,7 +4,7 @@ The `back-merge` job stopped because the back-merge pull request into `dev` did 
 
 ## Cause
 
-The job waits for the back-merge pull request for `timeout-minutes` (default 60). Required checks that are still running, red or waiting for a review keep it open past the wait; the failed run is only the notification. The end of the message says what happens next:
+The job waits for the back-merge pull request for `timeout-minutes` (default 45, at most 50, so the wait ends before the job's App token expires after 60 minutes). Required checks that are still running, red or waiting for a review keep it open past the wait; the failed run is only the notification. The end of the message says what happens next:
 
 - `auto-merge stays armed`: the pull request still merges itself once its checks pass.
 - `auto-merge is not armed (<reason>), re-run the back-merge job`: the repository refused auto-merge, so the job merges the pull request itself while it runs. The reason is the last refusal: why auto-merge could not be armed, or why GitHub refused the direct merge, for example `Merge commits are not allowed on this repository`.
@@ -24,4 +24,4 @@ Never squash-merge it; only a merge commit makes `main` an ancestor of `dev`.
 
 ## Example
 
-The checks on the back-merge pull request take 70 minutes; the job reports `CIK-REL-014 https://github.com/acme/widget/pull/41 was not merged within 60 minutes; auto-merge stays armed`, and the pull request merges itself ten minutes later.
+The checks on the back-merge pull request take 70 minutes; the job reports `CIK-REL-014 https://github.com/acme/widget/pull/41 was not merged within 45 minutes; auto-merge stays armed`, and the pull request merges itself 25 minutes later.

@@ -285,7 +285,7 @@
       "type": "string"
     },
     "timeout-minutes": {
-      "default": 60,
+      "default": 45,
       "type": "number"
     }
   },

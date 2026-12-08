@@ -1218,7 +1218,8 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
         errors.append(f"{rel}: top-level permissions must be exactly contents: read")
     triggers = workflow.get("on", workflow.get(True))
     if not isinstance(triggers, dict) or set(triggers) != {"workflow_call"}:
-        errors.append(f"{rel}: workflow_call must be the only trigger")
+        others = sorted(str(name) for name in triggers if name != "workflow_call") if isinstance(triggers, dict) else []
+        errors.append(f"{rel}: workflow_call must be the only trigger, not also {others}")
     if "pull_request_target" in text:
         errors.append(f"{rel}: pull_request_target is forbidden")
     steps = [
@@ -1236,17 +1237,35 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
             errors.append(
                 f"{rel}: run script of step {step.get('name')!r} must not interpolate ${{{{ }}}}; pass values through env"
             )
+    # Anything else lets the caller's tree become the package that runs with the App token.
+    order = [
+        "Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit",
+        *(["Mint release token"] if contract in RELEASE_FLOW_TOKEN_PERMISSIONS else []), "Run release command",
+    ]
     for name, job in jobs.items():
-        toolkit = [
-            step for step in job.get("steps") or [] if isinstance(step, dict) and step.get("name") == "Check out toolkit"
-        ]
-        if len(toolkit) != 1 or toolkit[0].get("with") != {
-            "repository": "${{ job.workflow_repository }}", "ref": "${{ job.workflow_sha }}",
-            "path": ".toolkit", "persist-credentials": False,
-        }:
+        job_steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+        names = [step.get("name") for step in job_steps]
+        if [step_name for step_name in names if step_name in order] != order:
+            errors.append(f"{rel}: job {name} must run each of {order} exactly once, in this step order")
+        toolkit = [step for step in job_steps if step.get("name") == "Check out toolkit"]
+        if (
+            len(toolkit) != 1
+            or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(toolkit[0].get("uses")))
+            or toolkit[0].get("with") != {
+                "repository": "${{ job.workflow_repository }}", "ref": "${{ job.workflow_sha }}",
+                "path": ".toolkit", "persist-credentials": False,
+            }
+        ):
             errors.append(
                 f"{rel}: job {name} must check out the toolkit from job.workflow_repository at job.workflow_sha into .toolkit"
             )
+        install = [
+            {key: value for key, value in step.items() if key != "name"}
+            for step in job_steps if step.get("name") == "Install ci-kit"
+        ]
+        if install != [{"working-directory": "${{ runner.temp }}",
+                        "run": 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'}]:
+            errors.append(f"{rel}: job {name}: Install ci-kit must pip-install .toolkit isolated from runner.temp")
         if job.get("secrets") == "inherit":
             errors.append(f"{rel}: job {name} must not use secrets: inherit")
     if {name: job.get("permissions") for name, job in jobs.items()} != RELEASE_FLOW_JOB_PERMISSIONS[contract]:
@@ -1281,9 +1300,8 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     }
     if scopes != expected_token:
         errors.append(f"{rel}: App token permissions must be exactly {expected_token}")
-    names = [step.get("name") for step in jobs[job_name]["steps"] if isinstance(step, dict)]
-    if "Install ci-kit" not in names or names.index(token.get("name")) < names.index("Install ci-kit"):
-        errors.append(f"{rel}: the App token must be minted after Install ci-kit")
+    if token.get("name") != "Mint release token":
+        errors.append(f"{rel}: the App token step must be named Mint release token, so the step order covers it")
     return errors
 
 
