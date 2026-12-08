@@ -270,5 +270,52 @@
       "default": ".",
       "type": "string"
     }
+  },
+  "release-back-merge": {
+    "app-id": {
+      "default": "",
+      "type": "string"
+    },
+    "sha": {
+      "default": "",
+      "type": "string"
+    },
+    "tag": {
+      "default": "",
+      "type": "string"
+    },
+    "timeout-minutes": {
+      "default": 60,
+      "type": "number"
+    }
+  },
+  "release-branch": {
+    "app-id": {
+      "default": "",
+      "type": "string"
+    },
+    "bump": {
+      "default": "auto",
+      "type": "string"
+    },
+    "dry-run": {
+      "default": false,
+      "type": "boolean"
+    },
+    "mode": {
+      "default": "",
+      "type": "string"
+    },
+    "version": {
+      "default": "",
+      "type": "string"
+    }
+  },
+  "release-guard": {},
+  "release-tag": {
+    "app-id": {
+      "default": "",
+      "type": "string"
+    }
   }
 }

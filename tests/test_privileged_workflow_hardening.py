@@ -271,5 +271,68 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
         self.assertEqual(update["env"]["GH_TOKEN"], "${{ github.token }}")
 
 
+class ReleaseFlowAppTokenTests(unittest.TestCase):
+    """Regression guard: the App token exists only after the toolkit is installed and reaches only the ci-kit command."""
+
+    TOKEN_WORKFLOWS = {"release-branch": "run", "release-tag": "tag", "release-back-merge": "back-merge"}
+    JOB_PERMISSIONS = {
+        "release-branch": {"run": {"contents": "read"}},
+        "release-guard": {"verify": {"contents": "read", "pull-requests": "read"}},
+        "release-tag": {"tag": {"contents": "read"}},
+        "release-back-merge": {"back-merge": {"contents": "read"}},
+    }
+
+    def job(self, contract: str) -> dict:
+        return load(WORKFLOWS / f"{contract}.yml")["jobs"][self.TOKEN_WORKFLOWS[contract]]
+
+    def test_token_is_minted_after_install(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                names = [step.get("name") for step in self.job(contract)["steps"]]
+                self.assertGreater(names.index("Mint release token"), names.index("Install ci-kit"))
+                self.assertGreater(names.index("Install ci-kit"), names.index("Check out toolkit"))
+
+    def test_token_reaches_only_identity_and_command_steps(self) -> None:
+        expected = {"release-branch": ["Resolve release identity", "Run release command"]}
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                job = self.job(contract)
+                job_level = {key: value for key, value in job.items() if key != "steps"}
+                self.assertNotIn("steps.token.outputs.token", yaml.safe_dump(job_level))
+                holders = [step["name"] for step in job["steps"] if "steps.token.outputs.token" in yaml.safe_dump(step)]
+                self.assertEqual(holders, expected.get(contract, ["Run release command"]))
+
+    def test_token_is_scoped_to_this_repository(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                token = step_named(self.job(contract), "Mint release token")["with"]
+                self.assertEqual(token["owner"], "${{ github.repository_owner }}")
+                self.assertEqual(token["repositories"], "${{ github.event.repository.name }}")
+
+    def test_no_checkout_persists_credentials(self) -> None:
+        for contract in self.JOB_PERMISSIONS:
+            for name, job in load(WORKFLOWS / f"{contract}.yml")["jobs"].items():
+                for step in job["steps"]:
+                    if str(step.get("uses", "")).startswith(CHECKOUT):
+                        with self.subTest(contract=contract, job=name, step=step.get("name")):
+                            self.assertIs(step.get("with", {}).get("persist-credentials"), False)
+
+    def test_guard_holds_no_app_secret(self) -> None:
+        text = (WORKFLOWS / "release-guard.yml").read_text(encoding="utf-8")
+        self.assertNotIn("RELEASE_APP_PRIVATE_KEY", text)
+        self.assertNotIn("create-github-app-token", text)
+        self.assertNotIn("secrets", triggers(load(WORKFLOWS / "release-guard.yml"))["workflow_call"] or {})
+
+    def test_called_workflow_never_exceeds_job_permissions(self) -> None:
+        ranks = {"none": 0, "read": 1, "write": 2}
+        for contract, expected in self.JOB_PERMISSIONS.items():
+            workflow = load(WORKFLOWS / f"{contract}.yml")
+            self.assertEqual(set(workflow["jobs"]), set(expected))
+            for name, job in workflow["jobs"].items():
+                for scope, level in job["permissions"].items():
+                    with self.subTest(contract=contract, job=name, scope=scope):
+                        self.assertLessEqual(ranks[level], ranks[expected[name].get(scope, "none")])
+
+
 if __name__ == "__main__":
     unittest.main()
