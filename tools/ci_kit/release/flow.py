@@ -73,7 +73,7 @@ when the repository has one, and opens `back-merge/v{version}` into `dev`, which
 
 Before merging
 - [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then \
-push to `release/{version}` or re-run the refresh job.
+run the `Release` workflow on `release/{version}`.
 - [ ] Every fix for this release was merged into `dev` first and cherry-picked here with `git cherry-pick -x`.
 - [ ] `Release guard` and the required checks are green.
 

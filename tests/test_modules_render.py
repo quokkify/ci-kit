@@ -188,7 +188,17 @@ class ModuleRenderTests(unittest.TestCase):
         self.assertEqual(set(jobs), {"create-release-branch", "refresh-release-branch", "release-guard", "tag-release", "back-merge"})
         self.assertEqual(jobs["release-guard"]["name"], "Release guard")
         self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read", "pull-requests": "read"})
-        self.assertEqual(jobs["refresh-release-branch"]["if"], "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.event.head_commit.message, 'chore(release):')")
+        cut_if = jobs["create-release-branch"]["if"]
+        refresh_if = jobs["refresh-release-branch"]["if"]
+        self.assertEqual(cut_if, "github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')")
+        self.assertEqual(refresh_if, "startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || "
+                                     "(github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):')))")
+        self.assertIn("!startsWith(github.ref, 'refs/heads/release/')", cut_if, "a run on a release branch must not cut")
+        self.assertTrue(refresh_if.startswith("startsWith(github.ref, 'refs/heads/release/') && "),
+                        "refresh runs only on release branches")
+        self.assertIn("github.event_name == 'workflow_dispatch' ||", refresh_if, "a manual run on a release branch refreshes")
+        self.assertIn("github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):')",
+                      refresh_if, "a generated chore(release) push must not refresh again")
         self.assertEqual(jobs["create-release-branch"]["with"]["mode"], "cut")
         self.assertEqual(jobs["refresh-release-branch"]["with"]["mode"], "refresh")
         self.assertEqual(jobs["back-merge"]["needs"], "tag-release")

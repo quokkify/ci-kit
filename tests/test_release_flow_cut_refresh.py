@@ -40,7 +40,7 @@ PR_BODY = """This pull request releases 1.3.0. Merge it with a merge commit; `ma
 Merging tags the merge commit `v1.3.0`, creates the GitHub Release from the notes below, runs the publish job when the repository has one, and opens `back-merge/v1.3.0` into `dev`, which merges itself.
 
 Before merging
-- [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then push to `release/1.3.0` or re-run the refresh job.
+- [ ] The notes below describe this release. To fix an entry, edit the source pull request's title or body, then run the `Release` workflow on `release/1.3.0`.
 - [ ] Every fix for this release was merged into `dev` first and cherry-picked here with `git cherry-pick -x`.
 - [ ] `Release guard` and the required checks are green.
 
