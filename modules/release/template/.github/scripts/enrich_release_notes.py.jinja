@@ -111,6 +111,10 @@ class NotAPullRequest(EnrichmentError):
     """A `(#N)` reference that the API does not return as a pull request."""
 
 
+class PullRequestUnavailable(NotAPullRequest):
+    """A pull request lookup that failed for another reason than a 404, so a retry may answer it."""
+
+
 # ---------------------------------------------------------------- PR bodies
 
 
@@ -1287,7 +1291,8 @@ def _source_pr(repository: str, number: int) -> dict[str, Any]:
     try:
         source = _gh_json(["api", f"repos/{repository}/pulls/{number}"])
     except EnrichmentError as error:
-        raise NotAPullRequest(f"#{number} is not a readable pull request ({error})") from error
+        unreadable = NotAPullRequest if "(HTTP 404)" in str(error) else PullRequestUnavailable
+        raise unreadable(f"#{number} is not a readable pull request ({error})") from error
     if not isinstance(source, dict):
         raise EnrichmentError(f"source PR {number} response must be a JSON object")
     base = source.get("base")
@@ -1306,7 +1311,7 @@ def _source_pr(repository: str, number: int) -> dict[str, Any]:
 
 
 def _source_prs(
-    repository: str, numbers: Iterable[int], *, strict: bool = True
+    repository: str, numbers: Iterable[int], *, strict: bool = True, retryable_fails: bool = False
 ) -> dict[int, dict[str, object]]:
     sources: dict[int, dict[str, object]] = {}
     for number in sorted(set(numbers)):
@@ -1314,6 +1319,8 @@ def _source_prs(
             source = _source_pr(repository, number)
         except EnrichmentError as error:
             if strict and not isinstance(error, NotAPullRequest):
+                raise
+            if retryable_fails and isinstance(error, PullRequestUnavailable):
                 raise
             # A hidden commit's `(#N)` may not be a merged PR; keep its commit subject.
             print(f"::warning::{error}; listing #{number} from its commit subject")
@@ -1583,7 +1590,8 @@ def _render_release_command(args: argparse.Namespace) -> None:
         raise EnrichmentError("source SHA must be 40 lowercase hex characters")
     commits = load_release_commits(args.commits)
     numbers = [commit["pr"] for commit in commits if isinstance(commit["pr"], int)]
-    sources = _source_prs(args.repository, numbers, strict=False)
+    # A deterministic answer degrades an entry to its commit subject; a failed lookup fails, so a re-run can retry it.
+    sources = _source_prs(args.repository, numbers, strict=False, retryable_fails=True)
     heading, notes = render_release(
         repository=args.repository, version=args.version, previous_tag=args.previous_tag,
         date=args.date, commits=commits, sources=sources, source_sha=args.source_sha,
