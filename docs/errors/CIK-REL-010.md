@@ -8,12 +8,14 @@ The GitHub Release body is the top `CHANGELOG.md` section of the merged version.
 
 ## Fix
 
-Nothing was tagged. Release the merged changes as the next patch version through a hotfix branch from `main`; the refresh job writes its section:
+Nothing was tagged. Release the merged changes as the next patch version through a hotfix branch from `main`:
 
 ```bash
 git switch -c release/1.3.1 origin/main
 git push origin release/1.3.1
 ```
+
+The hotfix branch starts at the untagged release merge, and the notes leave a release merge out as generated, so the refresh job writes a `1.3.1` heading with no entries. Describe what `1.3.1` releases in the release pull request's description for its reviewers. Once `v1.3.1` is tagged, write the same text into its GitHub Release (`gh release edit v1.3.1 --notes-file notes.md`); `CHANGELOG.md` keeps the empty section, and a re-run of `tag-release` for `v1.3.1` would restore the empty notes. A conventional commit added to the hotfix branch (for example a `fix:` the release needs anyway) is listed as usual.
 
 Then make `Release guard / verify` a required check on `main`.
 

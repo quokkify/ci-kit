@@ -16,6 +16,8 @@ git switch -c release/1.3.1 origin/main
 git push origin release/1.3.1
 ```
 
+The hotfix branch starts at the untagged release merge, and the notes leave a release merge out as generated, so the refresh job writes a `1.3.1` heading with no entries. Describe what `1.3.1` releases in the release pull request's description for its reviewers. Once `v1.3.1` is tagged, write the same text into its GitHub Release (`gh release edit v1.3.1 --notes-file notes.md`); `CHANGELOG.md` keeps the empty section, and a re-run of `tag-release` for `v1.3.1` would restore the empty notes. A conventional commit added to the hotfix branch (for example a `fix:` the release needs anyway) is listed as usual.
+
 ## Example
 
 A release pull request was merged by hand with an extra file; the push to `main` reports `CIK-REL-011 merge commit <merge> does not have the tree of release/1.3.0`.
