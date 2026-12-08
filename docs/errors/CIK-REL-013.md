@@ -4,7 +4,7 @@ The `back-merge` job stopped because the back-merge pull request from `back-merg
 
 ## Cause
 
-`dev` changed the same lines as the release since the release branch was cut, typically a version file or `CHANGELOG.md` edited by a feature pull request. GitHub cannot merge the pull request until the conflict is resolved on the back-merge branch. The job fails so that the owner is notified; the pull request carries the resolution steps in a comment, and auto-merge stays armed.
+`dev` changed the same lines as the release since the release branch was cut, typically a version file or `CHANGELOG.md` edited by a feature pull request. GitHub cannot merge the pull request until the conflict is resolved on the back-merge branch. The job fails so that the owner is notified, and the pull request carries the resolution steps in a comment. When auto-merge is armed, it stays armed; when the repository refused it, the message ends in `auto-merge is not armed, re-run the back-merge job after resolving the conflict`.
 
 ## Fix
 
@@ -17,7 +17,7 @@ git merge origin/dev
 git push origin back-merge/vX.Y.Z
 ```
 
-Auto-merge then merges the pull request with a merge commit once its checks pass. Do not squash or rebase it, so that `main` stays an ancestor of `dev`. When auto-merge could not be armed in the repository, re-run the back-merge job after the push; it merges the pull request itself once the checks pass.
+Auto-merge then merges the pull request with a merge commit once its checks pass. Do not squash or rebase it, so that `main` stays an ancestor of `dev`. When the message says `auto-merge is not armed`, re-run the back-merge job after the push; it merges the pull request itself with a merge commit once the checks pass.
 
 ## Example
 

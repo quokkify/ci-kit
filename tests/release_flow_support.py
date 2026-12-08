@@ -79,6 +79,14 @@ class Origin:
         git(self.seed, "push", "-q", "origin", f"HEAD:refs/heads/{base}")
         return git(self.seed, "rev-parse", "HEAD")
 
+    def squash(self, head: str, base: str, title: str) -> str:
+        """Squash-merge `head` into `base`: one commit with the merged tree and only `base` as its parent."""
+        self._switch_seed(base)
+        git(self.seed, "merge", "-q", "--squash", f"origin/{head}")
+        git(self.seed, "commit", "-q", "-m", title)
+        git(self.seed, "push", "-q", "origin", f"HEAD:refs/heads/{base}")
+        return git(self.seed, "rev-parse", "HEAD")
+
     def cherry_pick(self, sha: str, *, branch: str) -> str:
         """`git cherry-pick -x` of `sha` onto `branch`, pushed."""
         self._switch_seed(branch)
@@ -180,8 +188,8 @@ class StatefulGh:
         self.hidden_matching_refs: tuple[str, ...] = ()
         # Set to a message to make enablePullRequestAutoMerge fail the way `Gh` reports a GraphQL error.
         self.auto_merge_error: str | None = None
-        # Set to a message to make enablePullRequestAutoMerge answer with a GraphQL `errors` list instead.
-        self.auto_merge_refusal: str | None = None
+        # Set to an answer that enablePullRequestAutoMerge returns verbatim, without arming anything.
+        self.auto_merge_answer: dict | None = None
         self._auto_merge: dict[int, str] = {}
         self._release_ids = itertools.count(1)
 
@@ -290,10 +298,26 @@ class StatefulGh:
         return self.prs[int(number)]
 
     def _get_pull(self, method, path, query, payload, number):
+        """A scripted state with `merged: True` merges an open pull request for real, with a merge commit."""
+        pull = self._pull(method, path, number)
         script = self.pr_script.get(int(number))
         if script:
-            self._pull(method, path, number).update(script.pop(0))
-        return self._pull(method, path, number)
+            state = script.pop(0)
+            if state.get("merged") and pull["state"] == "open":
+                self.merge(int(number))
+            pull.update(state)
+        return pull
+
+    def merge(self, number: int, *, squash: bool = False) -> str:
+        """Merge an open pull request on the origin, as GitHub would, without recording an API call."""
+        pull = self.prs[number]
+        head, base = pull["head"]["ref"], pull["base"]["ref"]
+        owner = self.repository.split("/")[0]
+        title = f"Merge pull request #{number} from {owner}/{head}"
+        merge = (self.origin.squash(head, base, f"{pull['title']} (#{number})") if squash
+                 else self.origin.merge(head, base, title))
+        pull.update(state="closed", merged=True, merged_at=MERGED_AT, merge_commit_sha=merge)
+        return merge
 
     def _update_pull(self, method, path, query, payload, number):
         pull = self._pull(method, path, number)
@@ -306,11 +330,7 @@ class StatefulGh:
             raise ReleaseError(f"gh api {method} {path} failed: HTTP 405", status=405)
         if payload.get("sha") not in (None, pull["head"]["sha"]):
             raise ReleaseError(f"gh api {method} {path} failed: HTTP 409", status=409)
-        owner = self.repository.split("/")[0]
-        merge = self.origin.merge(pull["head"]["ref"], pull["base"]["ref"],
-                                  f"Merge pull request #{number} from {owner}/{pull['head']['ref']}")
-        pull.update(state="closed", merged=True, merged_at=MERGED_AT, merge_commit_sha=merge)
-        return {"sha": merge, "merged": True}
+        return {"sha": self.merge(int(number)), "merged": True}
 
     def _commit_pulls(self, method, path, query, payload, sha):
         return [pull for _, pull in sorted(self.prs.items())
@@ -354,9 +374,8 @@ class StatefulGh:
         if "enablePullRequestAutoMerge" in query:
             if self.auto_merge_error is not None:
                 raise ReleaseError(f"gh api POST graphql failed: {self.auto_merge_error}")
-            if self.auto_merge_refusal is not None:
-                return {"data": {"enablePullRequestAutoMerge": None},
-                        "errors": [{"type": "UNPROCESSABLE", "message": self.auto_merge_refusal}]}
+            if self.auto_merge_answer is not None:
+                return copy.deepcopy(self.auto_merge_answer)
             method = re.search(r"mergeMethod:\s*(\w+)", query)
             self._auto_merge[number] = method.group(1) if method else "MERGE"
             return {"data": {"enablePullRequestAutoMerge": {"clientMutationId": None}}}

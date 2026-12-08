@@ -4,11 +4,15 @@ The `back-merge` job stopped because the back-merge pull request into `dev` did 
 
 ## Cause
 
-The job waits for the back-merge pull request for `timeout-minutes` (default 60). Required checks that are still running, red or waiting for a review keep it open past the wait; the failed run is only the notification. Auto-merge stays armed, so the pull request still merges itself once its checks pass. A pull request closed without merging leaves `dev` without the release, and `cut` refuses the next release until `main` is an ancestor of `dev` again.
+The job waits for the back-merge pull request for `timeout-minutes` (default 60). Required checks that are still running, red or waiting for a review keep it open past the wait; the failed run is only the notification. The end of the message says what happens next:
+
+- `auto-merge stays armed`: the pull request still merges itself once its checks pass.
+- `auto-merge is not armed (<reason>), re-run the back-merge job`: the repository refused auto-merge, so the job merges the pull request itself while it runs. The reason is the last refusal: why auto-merge could not be armed, or why GitHub refused the direct merge, for example `Merge commits are not allowed on this repository`.
+- `; the last poll failed: <error>` at the end: reading the pull request failed during the wait, and the job could not see its last state. A pull request closed without merging leaves `dev` without the release, and `cut` refuses the next release until `main` is an ancestor of `dev` again.
 
 ## Fix
 
-Open the pull request from the message. When it is still open, fix its red checks by pushing to `back-merge/vX.Y.Z`, or wait for the running ones; it merges itself. When auto-merge could not be armed in the repository, re-run the back-merge job once the checks are green; it merges the pull request itself.
+Open the pull request from the message. When it is still open, fix its red checks by pushing to `back-merge/vX.Y.Z`, or wait for the running ones; it merges itself. When auto-merge is not armed, remove the cause the message names (for example allow merge commits into `dev`), then re-run the back-merge job once the checks are green; it merges the pull request itself.
 
 When it was closed, reopen it, or re-run the back-merge job, which opens a new pull request from the same branch:
 

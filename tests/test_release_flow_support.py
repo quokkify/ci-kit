@@ -215,6 +215,35 @@ class StatefulGhPullTests(HarnessTestCase):
                          (merge, "2026-12-01T00:00:00Z"))
         self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{merge}/pulls")], [1])
 
+    def test_scripted_merged_state_merges_the_head_with_a_merge_commit(self):
+        self.origin.branch("release/1.3.0", "refs/heads/main")
+        head = self.origin.commit("chore(release): 1.3.0", files={"r.txt": "r\n"}, branch="release/1.3.0")
+        self.gh.api("POST", f"{R}/pulls", {"title": "Release 1.3.0", "head": "release/1.3.0", "base": "main"})
+        self.gh.pr_script[1] = [{"mergeable": True}, {"merged": True, "state": "closed"}]
+        self.assertFalse(self.gh.api("GET", f"{R}/pulls/1")["merged"])
+        self.assertEqual(self.origin.rev("refs/heads/main"), self.base)
+        pull = self.gh.api("GET", f"{R}/pulls/1")
+        merge = self.origin.rev("refs/heads/main")
+        self.assertTrue(pull["merged"])
+        self.assertEqual(pull["merge_commit_sha"], merge)
+        self.assertEqual(self.origin.rev(f"{merge}^2"), head)
+        self.assertEqual([call[0] for call in self.gh.calls], ["POST", "GET", "GET"])
+
+    def test_squash_merge_puts_the_head_tree_on_the_base_without_its_history(self):
+        self.origin.branch("release/1.3.0", "refs/heads/main")
+        head = self.origin.commit("chore(release): 1.3.0", files={"r.txt": "r\n"}, branch="release/1.3.0")
+        self.gh.api("POST", f"{R}/pulls", {"title": "Release 1.3.0", "head": "release/1.3.0", "base": "main"})
+        self.gh.calls.clear()
+        squashed = self.gh.merge(1, squash=True)
+        self.assertEqual(self.origin.rev("refs/heads/main"), squashed)
+        self.assertEqual(self.origin.rev(f"{squashed}^1"), self.base)
+        self.assertIsNone(self.origin.rev_or_none(f"{squashed}^2"))
+        self.assertEqual(self.origin.show(squashed, "r.txt"), "r\n")
+        self.assertNotEqual(git(self.origin.path, "merge-base", head, squashed), head)
+        self.assertTrue(self.gh.prs[1]["merged"])
+        self.assertEqual(self.gh.prs[1]["merge_commit_sha"], squashed)
+        self.assertEqual(self.gh.calls, [])
+
     def test_commit_pulls_and_comments(self):
         self.gh.prs[4] = pull_request(4, "Release 1.3.0", head="release/1.3.0", base="main",
                                       merge_commit_sha=self.base)
@@ -243,15 +272,26 @@ class StatefulGhPullTests(HarnessTestCase):
         with self.assertRaises(ReleaseError):
             self.gh.api("POST", "graphql", {"query": query["query"], "variables": {"id": "PR_9"}})
 
-    def test_auto_merge_refusal_answers_with_graphql_errors(self):
+    def test_auto_merge_answer_is_returned_verbatim_without_arming(self):
         self.open_release_pr()
         mutation = {"query": "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, "
                              "mergeMethod: MERGE}) { clientMutationId } }", "variables": {"id": "PR_1"}}
-        self.gh.auto_merge_refusal = "Pull request is in clean status"
-        answer = self.gh.api("POST", "graphql", mutation)
-        self.assertEqual(answer["errors"][0]["message"], "Pull request is in clean status")
-        self.assertIsNone(answer["data"]["enablePullRequestAutoMerge"])
+        refusal = {"data": {"enablePullRequestAutoMerge": None},
+                   "errors": [{"message": "Pull request is in clean status"}]}
+        self.gh.auto_merge_answer = refusal
+        self.assertEqual(self.gh.api("POST", "graphql", mutation), refusal)
+        self.gh.auto_merge_answer = {"data": None}
+        self.assertEqual(self.gh.api("POST", "graphql", mutation), {"data": None})
         self.assertFalse(self.gh.auto_merge_armed(1, "MERGE"))
+
+    def test_auto_merge_with_another_method_is_replaced(self):
+        self.open_release_pr()
+        squash = {"query": "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, "
+                           "mergeMethod: SQUASH}) { clientMutationId } }", "variables": {"id": "PR_1"}}
+        self.gh.api("POST", "graphql", squash)
+        self.assertTrue(self.gh.auto_merge_armed(1, "SQUASH"))
+        self.gh.api("POST", "graphql", {**squash, "query": squash["query"].replace("SQUASH", "MERGE")})
+        self.assertTrue(self.gh.auto_merge_armed(1, "MERGE"))
 
 
 class StatefulGhReleaseTests(HarnessTestCase):
