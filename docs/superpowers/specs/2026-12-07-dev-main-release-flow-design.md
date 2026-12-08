@@ -11,7 +11,7 @@ release-branch flow (called "the reference flow" below):
 ```
 feature/* ──PR(squash)──► dev ──create-release-branch──► release/X.Y.Z ──PR(merge commit)──► main
                            ▲                                                                  │
-                           └──── back-merge/vX.Y.Z ──PR(merge commit, merges itself) ◄── tag vX.Y.Z ─► GitHub Release ─► publish
+                           └──── back-merge/vX.Y.Z ──PR(merge commit, merged by the automation) ◄── tag vX.Y.Z ─► GitHub Release ─► publish
 ```
 
 Why: the owner decides *when* a release happens and *what* is in it (a branch that can be
@@ -45,7 +45,7 @@ Non-goals
 
 Anti-goals
 - No bypass actor on `main` or `dev`. The App never pushes to a protected branch.
-- No code from the consumer tree runs with the App token: the engine runs from the pinned ci-kit ref.
+- No code from the consumer tree runs with the App token: the engine runs from the pinned ci-kit ref, and `refresh`, which moves the work tree to the branch tip, renders from a copy of the renderer taken before that move.
 - No version state file invented for the flow (no manifest replacement). State is: tags, the branch name, `CHANGELOG.md`.
 
 ## 3. Constraints
@@ -298,7 +298,12 @@ marker comment records the SHA of the newest non-generated commit it was rendere
 notes) is the release PR's notes block and later the GitHub Release body.
 
 The engine runs the renderer **from the toolkit checkout**
-(`python -I .toolkit/scripts/enrich_release_notes.py`), not from the consumer's copy.
+(`python -I .toolkit/scripts/enrich_release_notes.py`, the path the workflows pass in
+`CI_KIT_RENDERER`), not from the consumer's copy. `refresh` changes the work tree (it moves to
+the branch tip) while `.toolkit` sits inside the caller's checkout, so before its first Git
+command that can change the tree it copies the renderer to a fresh temporary directory outside
+the checkout and sends every later use, in-process and subprocess, to that copy; after the move
+it refuses when the checkout tracks the renderer's original path.
 
 **Reusable workflows** (ci-kit `.github/workflows/`). Each checks out the caller with
 `persist-credentials: false`, checks out the toolkit at `job.workflow_sha`, installs it
@@ -429,14 +434,17 @@ stops shipping `.github/scripts/enrich_release_notes.py`. The core module's gene
 message does not start with `chore(release):`, and on a manual run of `Release` on a
 `release/**` branch without `dry-run`)
 1. Validate the branch name `release/X.Y.Z`.
-2. Fetch the branch and work on its tip: when the run's commit is an ancestor of the tip,
+2. Copy the renderer outside the checkout; every later render uses the copy.
+3. Fetch the branch and work on its tip: when the run's commit is an ancestor of the tip,
    move to the tip, so a re-run or a superseded run refreshes what the branch holds now; when
    the branch no longer contains the run's commit, fail (it was rewritten after the run started).
-3. `X.Y.Z` > last version, tag absent.
-4. Run `prepare`, keeping the date of an existing heading. No diff → no commit. Diff → commit
+   Then refuse when the branch tracks the renderer's path ("a release branch must not carry
+   the toolkit's files").
+4. `X.Y.Z` > last version, tag absent.
+5. Run `prepare`, keeping the date of an existing heading. No diff → no commit. Diff → commit
    `chore(release): refresh X.Y.Z`, push (fast-forward only); a push rejected because the
    branch moved meanwhile fails with a sentence that says to run `Release` on the branch.
-5. Ensure the PR exists (open it if missing; this is how a hand-made hotfix branch gets its
+6. Ensure the PR exists (open it if missing; this is how a hand-made hotfix branch gets its
    PR) and replace only the marked notes block of its body, so ticked checklist items survive.
 
 The version is the branch name and never changes on refresh, even if a cherry-picked
@@ -455,12 +463,14 @@ head branch.
 
 `tag` (job `tag-release`, on push to `main`)
 1. One read of `GET pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`:
-   the merge's PR is the first one whose `merge_commit_sha == sha` that is merged, has base
-   `main` and a head in this repository. Its head is `release/X.Y.Z` → a release. No such PR,
-   or another head → `not a release merge, nothing to do`, `released=false`, success. One
-   exception: when no PR matched and the merge's second parent has a generated release
-   subject, fail, naming the rejected candidates ("merge a release only through its release
-   pull request"). A release PR outside the 100 most recently updated closed PRs into `main`
+   among the PRs whose `merge_commit_sha == sha` that are merged, have base `main` and a head
+   in this repository, the one with a `release/X.Y.Z` head is the release. Such PRs without a
+   release head, or none at all → `not a release merge, nothing to do`, `released=false`,
+   success. One exception: when no PR was accepted and the merge's second parent has a
+   generated release subject, fail, naming the rejected candidates ("merge a release only
+   through its release pull request"), and say to re-run the job if GitHub's list lagged
+   behind the merge, else to release the merged state as the next patch through a hotfix.
+   A release PR outside the 100 most recently updated closed PRs into `main`
    is not found.
 2. Before tagging: the merge's second parent is the PR's `head.sha` and the merge has its
    tree (011; a second parent missing from a shallow checkout has its own message), and the
@@ -476,7 +486,8 @@ head branch.
 (settings, rulesets, required contexts published, App reachable, `main` ancestor of `dev`).
 
 **Validator changes** (`scripts/validate.py`): `release_workflow_errors` is rewritten for
-ci-kit's own workflow (5.2). New static checks over the four reusable workflows: App secret
+ci-kit's own workflow (5.2). New static checks over the four reusable workflows: root keys
+only `name`, `on`, `permissions`, `jobs`; every job `runs-on: ubuntu-latest`; App secret
 referenced only in the three privileged ones, declared `required: true` and used only as the
 `private-key` of the one token step, whose scopes are fixed per workflow; no
 `pull_request_target`; `persist-credentials: false`; toolkit checked out at
@@ -652,6 +663,7 @@ The App performs the merge, so the push to `dev` starts workflows (including the
 | `release-guard` | PR not mergeable | yes | fix what it names |
 | `verify-release` (ci-kit) | merged, untagged | yes | fix CI on `main` evidence, re-run |
 | `tag-release` before tag | merged, untagged | yes | re-run |
+| … release commit merged without its release PR | merged, untagged | yes | re-run if GitHub's PR list lagged behind the merge; otherwise release the merged state as the next patch through a hotfix |
 | … tag created, Release failed | tag, no Release | yes (tag at same SHA is accepted) | re-run |
 | `publish` | tag + Release, artifact missing; back-merge not started | consumer-defined; must be re-runnable | re-run the job (back-merge follows); later `workflow_dispatch` with the tag; if it can never succeed, release the next patch through a hotfix, whose back-merge carries both. Never move or reuse a tag |
 | `fleet-update` (ci-kit) | released, consumers not updated | yes | re-run; the weekly write run is the net |
@@ -942,6 +954,9 @@ Design risks
 | `refresh` fetches the branch and works on its tip, and names a lost push race | 5.1 `refresh` | a re-run or a superseded run checked out an older commit |
 | Guard order 006, 005, 004, 007, 008; only the head rule says "retarget"; stale notes say to run `Release` on the head branch | 5.1 `guard` | the guard's tests bind the order, and a refresh can be skipped or superseded |
 | `tag` finds the release pull request in one list of closed pull requests into `main` by merge commit and head repository; a release-shaped merge without one fails; second parent and tree are checked before the section | 5.1 `tag`; 5.4; 8 R5 | no dependence on the commit-to-pull-request lookup, and a release merged without its pull request stops loudly |
+| Among the accepted pull requests with the pushed merge commit, the one with a `release/X.Y.Z` head is the release; the release-shaped failure names its recovery, and the failure table has its row | 5.1 `tag`; 5.6 | an unrelated accepted pull request listed first must not hide the release; the message is the only guidance on an uncoded failure |
+| `refresh` renders from a copy of the renderer taken before the work tree moves, and refuses a branch that tracks the renderer's path | 2 Anti-goals; 5.1 Feeding the notes renderer, `refresh` | the toolkit sits inside the caller's checkout, so moving to the branch tip could replace the renderer that runs with the App token |
+| The validator also allows only the root keys `name`, `on`, `permissions`, `jobs` and pins `runs-on: ubuntu-latest` | 5.1 Validator changes | a root-level `env` or `defaults`, or another runner, reaches every step that holds the App token |
 | The validator pins each step's action and keys, the exact step list, the install text, and refuses job-level `env`, `defaults`, `container` and `services` | 5.1 Validator changes | no step from the caller checkout can change the runner before the App token exists |
 | Back-merge: re-arm another method with `merge`, direct mode with mode-dependent messages, retried polls, wait 45 (at most 50, job 60), ancestry re-check (`CIK-REL-015`), neutral pull request body, pull requests matched by head repository | 5.5; 8 | the App token lives 60 minutes, and only a merge commit makes `main` an ancestor of `dev` |
 | Recovery of a pending back-merge: re-run the back-merge job, else create `back-merge/vX.Y.Z` at `origin/main` | 5.1 `cut`; 5.6 | the back-merge head is never `main` itself |
