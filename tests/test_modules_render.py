@@ -192,7 +192,9 @@ class ModuleRenderTests(unittest.TestCase):
         refresh_if = jobs["refresh-release-branch"]["if"]
         self.assertEqual(cut_if, "github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')")
         self.assertEqual(refresh_if, "startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || "
-                                     "(github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):')))")
+                                     "(github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) "
+                                     "&& !inputs.dry-run")
+        self.assertTrue(refresh_if.endswith(" && !inputs.dry-run"), "a dry run on a release branch writes nothing")
         self.assertIn("!startsWith(github.ref, 'refs/heads/release/')", cut_if, "a run on a release branch must not cut")
         self.assertTrue(refresh_if.startswith("startsWith(github.ref, 'refs/heads/release/') && "),
                         "refresh runs only on release branches")
@@ -285,6 +287,24 @@ class ModuleRenderTests(unittest.TestCase):
                 with self.subTest(workflow=name):
                     self.assertLessEqual(set(job.get("with", {})), set(table[name]))
         self.assertEqual(sorted(called), sorted(["release-branch", "release-branch", "release-guard", "release-tag", "release-back-merge"]))
+
+    def test_branch_caller_passes_every_required_input_and_secret(self) -> None:
+        jobs = self.branch_jobs(release_publish_workflow=".github/workflows/publish.yml")
+        checked: list[tuple[str, str]] = []
+        for job_id, job in jobs.items():
+            if not str(job.get("uses", "")).startswith("quokkify/ci-kit/.github/workflows/"):
+                continue
+            name = job["uses"].rsplit("/", 1)[1].split(".yml@")[0]
+            called = yaml.safe_load((ROOT / ".github/workflows" / f"{name}.yml").read_text(encoding="utf-8"))
+            call = called[True]["workflow_call"] or {}
+            for kind, passed in (("inputs", job.get("with") or {}), ("secrets", job.get("secrets") or {})):
+                required = {key for key, spec in (call.get(kind) or {}).items() if (spec or {}).get("required") is True}
+                checked.extend((job_id, key) for key in required)
+                with self.subTest(job=job_id, kind=kind):
+                    self.assertLessEqual(required, set(passed))
+        self.assertIn(("create-release-branch", "mode"), checked)
+        self.assertIn(("tag-release", "client-id"), checked)
+        self.assertIn(("back-merge", "RELEASE_APP_PRIVATE_KEY"), checked)
 
     def test_allure_and_renovate_modules_render_area_files(self) -> None:
         for module in ("allure", "renovate"):
@@ -606,6 +626,7 @@ class ModuleOptionsTests(unittest.TestCase):
             ({**branch, "release_version_files": {"path": "v.txt", "kind": "plain"}}, "release_version_files"),
             ({**branch, "release_publish_workflow": "publish.yml"}, "release_publish_workflow"),
             ({**branch, "release_publish_workflow": ".github/workflows/../p.yml"}, "release_publish_workflow"),
+            ({**branch, "release_publish_workflow": ".github/workflows/release.yml"}, "release_publish_workflow"),
             ({**workflow, "release_publish_permissions": {"packages": "write"}}, "release_publish_permissions"),
             ({**workflow, "release_publish_permissions": {"contents": "admin"}}, "release_publish_permissions"),
             ({**workflow, "release_publish_permissions": {"contents": "read", "secrets": "read"}}, "release_publish_permissions"),

@@ -61,7 +61,7 @@ git push origin release/1.3.0
 
 The push starts `refresh-release-branch`, which re-renders the notes, commits them as `chore(release): refresh X.Y.Z` and updates the notes block of the release pull request; ticked checklist items stay ticked. A cherry-picked `feat` does not raise the version.
 
-To fix a notes entry, edit the source pull request's title or body, then run the `Release` workflow on the release branch; on a release branch the run refreshes the notes and ignores the `bump`, `version` and `dry-run` inputs:
+To fix a notes entry, edit the source pull request's title or body, then run the `Release` workflow on the release branch; on a release branch the run refreshes the notes and ignores the `bump` and `version` inputs. A dry run (`dry-run: true`) on a release branch runs nothing:
 
 ```bash
 gh workflow run release.yml --ref release/1.3.0

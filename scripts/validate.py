@@ -1199,6 +1199,20 @@ RELEASE_FLOW_TOKEN_PERMISSIONS = {
     "release-back-merge": {"contents": "write", "pull-requests": "write", "workflows": "write"},
 }
 
+# Each step by name: the action it must use (None: a run step) and exactly the keys it may set.
+RELEASE_FLOW_STEP_SHAPES = {
+    "Check out repository": ("actions/checkout", {"name", "uses", "with"}),
+    "Check out toolkit": ("actions/checkout", {"name", "uses", "with"}),
+    "Set up Python": ("actions/setup-python", {"name", "uses", "with"}),
+    "Install ci-kit": (None, {"name", "working-directory", "run"}),
+    "Mint release token": ("actions/create-github-app-token", {"name", "id", "uses", "with"}),
+    "Resolve release identity": (None, {"name", "id", "working-directory", "env", "run"}),
+    "Run release command": (None, {"name", "id", "working-directory", "env", "run"}),
+}
+RELEASE_FLOW_TOKEN_STEP = "Mint release token"
+RELEASE_FLOW_TOKEN_ACTION = "actions/create-github-app-token"
+# Job-level settings that reach every step, including the ones that hold the App token.
+RELEASE_FLOW_FORBIDDEN_JOB_KEYS = ("env", "defaults", "container", "services")
 RELEASE_FLOW_PLAIN_INSTALL_RUN = 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'
 # The jobs that mint the App token import only hash-locked code: the fleet locks, then the toolkit without dependencies.
 RELEASE_FLOW_LOCKED_INSTALL_RUN = (
@@ -1246,6 +1260,21 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
             errors.append(f"{rel}: step {step.get('name')!r} must set persist-credentials: false")
         if "uses" in step and not re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}", uses):
             errors.append(f"{rel}: step {step.get('name')!r} must use a SHA-pinned action, not {uses}")
+        if uses.startswith("."):
+            errors.append(f"{rel}: step {step.get('name')!r} must not use a local action ({uses}): the caller's tree "
+                          "would run in the job")
+            continue
+        shape = RELEASE_FLOW_STEP_SHAPES.get(step.get("name"))
+        if shape is None:
+            errors.append(f"{rel}: step {step.get('name')!r} is not a step of the release workflows")
+            continue
+        action, keys = shape
+        if action is not None and not re.fullmatch(rf"{re.escape(action)}@[0-9a-f]{{40}}", uses):
+            errors.append(f"{rel}: step {step.get('name')!r} must use {action}@<sha>, not {uses or 'a run script'}")
+        if action is None and "uses" in step:
+            errors.append(f"{rel}: step {step.get('name')!r} must be a run step, not {uses}")
+        if set(step) != keys:
+            errors.append(f"{rel}: step {step.get('name')!r} keys must be exactly {sorted(keys)}, not {sorted(step)}")
         if "${{" in str(step.get("run", "")):
             errors.append(
                 f"{rel}: run script of step {step.get('name')!r} must not interpolate ${{{{ }}}}; pass values through env"
@@ -1287,11 +1316,15 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
             )
         if job.get("secrets") == "inherit":
             errors.append(f"{rel}: job {name} must not use secrets: inherit")
+        for key in RELEASE_FLOW_FORBIDDEN_JOB_KEYS:
+            if key in job:
+                errors.append(f"{rel}: job {name}: job-level {key} is forbidden; it would reach every step")
     if {name: job.get("permissions") for name, job in jobs.items()} != RELEASE_FLOW_JOB_PERMISSIONS[contract]:
         errors.append(f"{rel}: jobs and their permissions must be {RELEASE_FLOW_JOB_PERMISSIONS[contract]}")
     secret = "RELEASE_APP_PRIVATE_KEY"
     token_steps = [
-        (name, step) for name, step in steps if str(step.get("uses", "")).startswith("actions/create-github-app-token@")
+        (name, step) for name, step in steps
+        if str(step.get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@") or step.get("name") == RELEASE_FLOW_TOKEN_STEP
     ]
     expected_token = RELEASE_FLOW_TOKEN_PERMISSIONS.get(contract)
     if expected_token is None:
@@ -1306,8 +1339,10 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
         or declared[secret].get("required") is not True
     ):
         errors.append(f"{rel}: {secret} must be declared required: true under workflow_call.secrets")
-    if len(token_steps) != 1:
-        errors.append(f"{rel}: must mint exactly one App token")
+    if len(token_steps) != 1 or not str(token_steps[0][1].get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@"):
+        errors.append(
+            f"{rel}: must mint exactly one App token, in the step {RELEASE_FLOW_TOKEN_STEP!r} with {RELEASE_FLOW_TOKEN_ACTION}"
+        )
         return errors
     job_name, token = token_steps[0]
     settings = token.get("with") if isinstance(token.get("with"), dict) else {}

@@ -18,7 +18,8 @@ CONTRACTS = ("release-branch", "release-guard", "release-tag", "release-back-mer
 VALIDATOR = "release_flow_workflow_errors"
 CONSTANTS = {
     "RELEASE_FLOW_JOB_PERMISSIONS", "RELEASE_FLOW_TOKEN_PERMISSIONS", "RELEASE_FLOW_PLAIN_INSTALL_RUN",
-    "RELEASE_FLOW_LOCKED_INSTALL_RUN",
+    "RELEASE_FLOW_LOCKED_INSTALL_RUN", "RELEASE_FLOW_STEP_SHAPES", "RELEASE_FLOW_TOKEN_STEP", "RELEASE_FLOW_TOKEN_ACTION",
+    "RELEASE_FLOW_FORBIDDEN_JOB_KEYS",
 }
 EXPECTED_ERRORS = {
     "release-branch/invalid-persist-credentials.yml": "persist-credentials: false",
@@ -37,6 +38,14 @@ EXPECTED_ERRORS = {
     "release-tag/invalid-secrets-inherit.yml": "secrets: inherit",
     "release-tag/invalid-job-permissions.yml": "jobs and their permissions",
     "release-tag/invalid-extra-step.yml": "Set up caller tooling",
+    "release-branch/invalid-step-action.yml": "must use actions/setup-python@",
+    "release-branch/invalid-local-action.yml": "local action",
+    "release-branch/invalid-step-keys.yml": "keys must be exactly",
+    "release-tag/invalid-token-step-action.yml": "actions/create-github-app-token",
+    "release-branch/invalid-job-env.yml": "job-level env",
+    "release-branch/invalid-job-defaults.yml": "job-level defaults",
+    "release-branch/invalid-job-container.yml": "job-level container",
+    "release-branch/invalid-job-services.yml": "job-level services",
 }
 ACTIONLINT_IGNORE = 'property "workflow_(repository|sha)" is not defined'
 

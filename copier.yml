@@ -354,6 +354,8 @@ release_publish_workflow:
   validator: >-
     {% if release_publish_workflow and (not (release_publish_workflow | regex_search('^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$')) or '\n' in release_publish_workflow) %}
     release_publish_workflow must be empty or a workflow file under .github/workflows such as .github/workflows/publish.yml.
+    {% elif release_publish_workflow == '.github/workflows/release.yml' %}
+    release_publish_workflow must not be .github/workflows/release.yml: that file is the Release workflow that calls it.
     {% endif %}
 release_publish_permissions:
   type: yaml
