@@ -21,6 +21,7 @@ from ci_kit.release.flow import (
     NOTES_END, NOTES_START, RELEASE_BRANCH, Run, cut, refresh, release_pr_body, replace_notes_block, report,
     write_outputs,
 )
+from ci_kit.release import flow
 from ci_kit.release.prepare import CHANGELOG, RENDERER_ENV, load_renderer
 from module_test_support import git
 from release_flow_support import Origin, StatefulGh, fake_gh_bin, pull_request
@@ -289,6 +290,15 @@ class CutTests(FlowFixture):
         self.assertIsNone(self.origin.rev_or_none("refs/heads/release/1.3.0"))
         self.assertEqual(self.gh.writes(), [])
 
+    def test_cut_reports_a_remote_rejection_with_its_reason(self):
+        git(self.origin.path, "config", "receive.hideRefs", "refs/heads/release")
+        self.assertEqual(self.cut(), 1)
+        self.assertNotIn("CIK-REL-002", self.stderr)
+        self.assertIn("git push origin HEAD:refs/heads/release/1.3.0 was refused: [remote rejected] (deny updating a "
+                      "hidden ref)", self.stderr)
+        self.assertIsNone(self.origin.rev_or_none("refs/heads/release/1.3.0"))
+        self.assertEqual(self.gh.writes(), [])
+
     def test_cut_rerun_refuses_when_dev_moved_to_another_version(self):
         self.cut_without_pr()
         self.add_commit("feat(api)!: drop v1 search", 14)
@@ -421,6 +431,73 @@ class RefreshTests(FlowFixture):
         self.assertEqual(self.origin.subject(first), "chore(release): refresh 1.3.0")
         self.assertEqual(self.refresh("release/1.3.0"), 0)
         self.assertEqual(self.origin.rev("refs/heads/release/1.3.0"), first)
+
+
+    def refresh_at(self, sha: str, branch: str) -> int:
+        """A refresh whose checkout is pinned to `sha`, as a job started by an earlier push or re-run is."""
+        self.runs += 1
+        run = Run(repo=self.origin.checkout(sha), repository="acme/widget", gh=self.gh, config=CONFIG,
+                  today="2026-12-07", github_output=self.tmp / f"out-{self.runs}",
+                  step_summary=self.tmp / f"summary-{self.runs}")
+        return self.call(refresh, run, ref=f"refs/heads/{branch}")
+
+    def test_refresh_rerun_after_a_failed_pull_request_call_converges(self):
+        self.origin.branch("release/1.2.1", "refs/heads/main")
+        event = self.add_commit("fix(api): crash", 16, branch="release/1.2.1")
+        self.gh.fail[("POST", f"{R}/pulls")] = ReleaseError(f"gh api POST {R}/pulls failed: HTTP 502", status=502)
+        self.assertEqual(self.refresh_at(event, "release/1.2.1"), 1)
+        del self.gh.fail[("POST", f"{R}/pulls")]
+        refreshed = self.origin.rev("refs/heads/release/1.2.1")
+        self.assertEqual(self.origin.subject(refreshed), "chore(release): refresh 1.2.1")
+        self.stderr = ""
+        later = "2026-12-07T13:00:00+00:00"
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_DATE": later, "GIT_COMMITTER_DATE": later}):
+            self.assertEqual(self.refresh_at(event, "release/1.2.1"), 0, self.stderr)
+        self.assertEqual(self.origin.rev("refs/heads/release/1.2.1"), refreshed)
+        self.assertEqual([(pull["head"], pull["base"]) for pull in self.gh.created_prs], [("release/1.2.1", "main")])
+        self.assertEqual(self.outputs()["pull-request"], "https://github.com/acme/widget/pull/1")
+
+    def test_refresh_of_a_superseded_push_refreshes_the_tip(self):
+        self.assertEqual(self.cut(), 0)
+        first = self.origin.cherry_pick(self.add_commit("fix(api): trim input", 15), branch="release/1.3.0")
+        tip = self.origin.cherry_pick(self.add_commit("fix(api): keep order", 17), branch="release/1.3.0")
+        self.assertEqual(self.refresh_at(first, "release/1.3.0"), 0, self.stderr)
+        head = self.origin.rev("refs/heads/release/1.3.0")
+        self.assertEqual(self.origin.subject(head), "chore(release): refresh 1.3.0")
+        self.assertEqual(self.origin.rev(f"{head}^"), tip)
+        notes = self.origin.show(head, CHANGELOG)
+        self.assertIn("trim input", notes)
+        self.assertIn("keep order", notes)
+        self.assertIn("keep order", self.gh.prs[1]["body"])
+
+    def test_refresh_fails_when_the_branch_no_longer_contains_the_checkout(self):
+        self.assertEqual(self.cut(), 0)
+        event = self.origin.cherry_pick(self.add_commit("fix(api): trim input", 15), branch="release/1.3.0")
+        self.origin.branch("release/1.3.0", f"{event}^")
+        tip = self.origin.rev("refs/heads/release/1.3.0")
+        self.gh.calls.clear()
+        self.assertEqual(self.refresh_at(event, "release/1.3.0"), 1)
+        self.assertIn(f"release/1.3.0 no longer contains {event}, the commit this run checked out (the branch is at "
+                      f"{tip}): it was rewritten after the run started; run the `Release` workflow on release/1.3.0",
+                      self.stderr)
+        self.assertEqual(self.origin.rev("refs/heads/release/1.3.0"), tip)
+        self.assertEqual(self.gh.writes(), [])
+
+    def test_refresh_reports_a_push_that_lost_a_race_with_its_own_sentence(self):
+        self.assertEqual(self.cut(), 0)
+        self.origin.cherry_pick(self.add_commit("fix(api): trim input", 15), branch="release/1.3.0")
+        real_prepare = flow.prepare
+
+        def push_meanwhile(*args, **kwargs):
+            prepared = real_prepare(*args, **kwargs)
+            self.origin.commit("docs: meanwhile", files={"late.txt": "late\n"}, branch="release/1.3.0")
+            return prepared
+
+        with mock.patch.object(flow, "prepare", side_effect=push_meanwhile):
+            self.assertEqual(self.refresh("release/1.3.0"), 1)
+        self.assertIn("release/1.3.0 moved while this run refreshed it ([rejected] (fetch first)): run the `Release` "
+                      "workflow on release/1.3.0 to refresh its new tip", self.stderr)
+        self.assertEqual(self.origin.subject("refs/heads/release/1.3.0"), "docs: meanwhile")
 
 
 class HelperTests(unittest.TestCase):

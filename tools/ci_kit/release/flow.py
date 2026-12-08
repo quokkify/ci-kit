@@ -45,6 +45,7 @@ AUTO_MERGE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { autoM
 ENABLE_AUTO_MERGE = ("mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) "
                      "{ clientMutationId } }")
 _RETRYABLE_MERGE = (405, 409)
+LEASE_REJECTED = "[rejected] (stale info)"
 
 _BACK_MERGE_BODY = ("Merges release {version} (`{tag}`, {sha}) back into `dev` so that `main` is an ancestor of `dev` "
                     "again. Auto-merge is armed with a merge commit; do not squash.")
@@ -209,9 +210,9 @@ def _cut(run: Run, *, ref: str, bump: Bump, version: str | None, dry_run: bool) 
     pushed = _run_git(run.repo, "push", "--porcelain", f"--force-with-lease={HEADS}{branch}:", "origin",
                       f"HEAD:{HEADS}{branch}", remote=True)
     if pushed.returncode != 0:
-        if _rejected(pushed.stdout, f"{HEADS}{branch}"):
+        if _refusal(pushed.stdout, f"{HEADS}{branch}") == LEASE_REJECTED:
             raise _open_release_error(run, [branch])
-        raise _git_failure(("push", branch), pushed)
+        raise _push_failure(branch, pushed)
     url = _ensure_pull_request(run, target, prepared.notes)
     write_outputs(run.github_output, {"version": target, "branch": branch, "pull-request": url})
     return 0
@@ -223,6 +224,7 @@ def _refresh(run: Run, *, ref: str) -> int:
     if match is None:
         raise ReleaseError(f"CIK-REL-005 {branch} is not release/X.Y.Z")
     version = match.group(1)
+    _move_to_tip(run, branch)
     _require_after_last_release(run, version)
     _require_untagged(run, version, f"{branch} names a released version: close its pull request, delete the branch "
                                     "and release from an unreleased version")
@@ -232,10 +234,31 @@ def _refresh(run: Run, *, ref: str) -> int:
                        date=dated.group(1) if dated else run.today, config=run.config, gh=run.gh)
     if prepared.changed:
         _commit(run.repo, prepared, f"chore(release): refresh {version}")
-        _git(run.repo, "push", "origin", f"HEAD:{HEADS}{branch}", remote=True)
+        pushed = _run_git(run.repo, "push", "--porcelain", "origin", f"HEAD:{HEADS}{branch}", remote=True)
+        if pushed.returncode != 0:
+            refusal = _refusal(pushed.stdout, f"{HEADS}{branch}")
+            if refusal is not None and refusal.startswith("[rejected]"):
+                raise ReleaseError(f"{branch} moved while this run refreshed it ({refusal}): run the `Release` "
+                                   f"workflow on {branch} to refresh its new tip")
+            raise _push_failure(branch, pushed)
     url = _ensure_pull_request(run, version, prepared.notes)
     write_outputs(run.github_output, {"version": version, "branch": branch, "pull-request": url})
     return 0
+
+
+def _move_to_tip(run: Run, branch: str) -> None:
+    """Refresh the branch, not the event's commit: a re-run or a superseded run checked out an older commit."""
+    remote = f"refs/remotes/origin/{branch}"
+    _git(run.repo, "fetch", "--quiet", "origin", f"+{HEADS}{branch}:{remote}", remote=True)
+    head = _git(run.repo, "rev-parse", "HEAD").strip()
+    tip = _git(run.repo, "rev-parse", remote).strip()
+    if head == tip:
+        return
+    if not _is_ancestor(run, head, remote):
+        raise ReleaseError(f"{branch} no longer contains {head}, the commit this run checked out (the branch is at "
+                           f"{tip}): it was rewritten after the run started; run the `Release` workflow on {branch}")
+    print(f"{branch} moved to {tip} after this run started; refreshing the tip")
+    _git(run.repo, "switch", "--quiet", "--detach", tip)
 
 
 def _guard(run: Run, *, head_ref: str, head_repository: str) -> int:
@@ -786,13 +809,25 @@ def _notes_block(notes: str) -> str:
     return f"{NOTES_START}\n{notes}\n{NOTES_END}"
 
 
-def _rejected(porcelain: str, ref: str) -> bool:
-    """Whether `git push --porcelain` reports `ref` rejected: flag `!` on the line of the ref, whatever the locale."""
+def _refusal(porcelain: str, ref: str) -> str | None:
+    """The summary `git push --porcelain` gives a refused `ref` (flag `!`), such as `[rejected] (stale info)`; None
+    when the ref was not refused. Porcelain summaries are not translated."""
     for line in porcelain.splitlines():
         flag, _, rest = line.partition("\t")
-        if flag == "!" and rest.split("\t", 1)[0].endswith(f":{ref}"):
-            return True
-    return False
+        target, _, summary = rest.partition("\t")
+        if flag == "!" and target.endswith(f":{ref}"):
+            return summary.strip()
+    return None
+
+
+def _push_failure(branch: str, result: subprocess.CompletedProcess[str]) -> ReleaseError:
+    """A refused push with the ref's summary and what the remote said; any other push failure as a git failure."""
+    args = ("push", "origin", f"HEAD:{HEADS}{branch}")
+    refusal = _refusal(result.stdout, f"{HEADS}{branch}")
+    if refusal is None:
+        return _git_failure(args, result)
+    said = [line.strip() for line in result.stderr.splitlines() if line.startswith("remote:")]
+    return ReleaseError(f"git {' '.join(args)} was refused: {refusal}" + "".join(f"; {line}" for line in said))
 
 
 def _run_git(repo: Path, *args: str, remote: bool = False) -> subprocess.CompletedProcess[str]:
