@@ -155,6 +155,14 @@ class CutTests(FlowFixture):
         self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; open a back-merge pull request "
                       "from main into dev and merge it with a merge commit", self.stderr)
 
+    def test_cut_back_merge_link_ignores_a_pull_request_from_another_repository(self):
+        self.origin.commit("fix: hotfix", files={"hot.txt": "h\n"}, branch="main")
+        self.gh.prs[40] = pull_request(40, "Back-merge release 1.2.1", repository="acme/widget-fork",
+                                       head="back-merge/v1.2.1", base="dev", merged=False)
+        self.assertEqual(self.cut(), 1)
+        self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; ", self.stderr)
+        self.assertNotIn("pull/40", self.stderr)
+
     def test_cut_refuses_when_the_tag_exists(self):
         self.origin.tag("v1.3.0", "refs/heads/dev")
         self.assertEqual(self.cut(), 1)
@@ -354,6 +362,18 @@ class RefreshTests(FlowFixture):
         self.assertEqual(self.gh.created_prs[0]["base"], "main")
         self.assertEqual(self.gh.created_prs[0]["head"], "release/1.2.1")
         self.assertIn("crash", self.gh.created_prs[0]["body"])
+
+    def test_refresh_ignores_a_release_pull_request_from_another_repository(self):
+        self.origin.branch("release/1.2.1", "refs/heads/main")
+        self.add_commit("fix(api): crash", 16, branch="release/1.2.1")
+        fork = pull_request(5, "Release 1.2.1", repository="acme/widget-fork", head="release/1.2.1", base="main",
+                            body="foreign", merged=False)
+        self.gh.prs[5] = fork
+        self.assertEqual(self.refresh("release/1.2.1"), 0)
+        self.assertEqual([(pull["head"], pull["base"]) for pull in self.gh.created_prs], [("release/1.2.1", "main")])
+        self.assertEqual(self.gh.prs[5]["body"], "foreign")
+        self.assertNotIn(("PATCH", f"{R}/pulls/5"), [call[:2] for call in self.gh.writes()])
+        self.assertEqual(self.outputs()["pull-request"], "https://github.com/acme/widget/pull/6")
 
     def test_refresh_replaces_only_the_marked_notes_block(self):
         self.assertEqual(self.cut(), 0)

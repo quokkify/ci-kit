@@ -110,6 +110,19 @@ class BackMergeTests(BackMergeFixture):
         self.assertNotIn(("POST", f"{R}/pulls"), paths)
         self.assertEqual(self.outputs(), {"pull-request": URL.format(3)})
 
+    def test_back_merge_ignores_a_same_named_head_from_another_repository(self):
+        fork = base.pull_request(9, "Back-merge release 1.3.0", repository="acme/widget-fork", head=BRANCH,
+                                 head_sha=self.m, merged=False)
+        self.gh.prs[9] = fork
+        self.gh.pr_script[10] = [{"mergeable": True, "mergeable_state": "blocked"}, MERGED]
+        self.assertEqual(self.back_merge(), 0)
+        self.assertEqual([(pull["head"], pull["base"]) for pull in self.gh.created_prs], [(BRANCH, "dev")])
+        self.assertTrue(self.gh.auto_merge_armed(10, "MERGE"))
+        self.assertFalse(self.gh.auto_merge_armed(9, "MERGE"))
+        self.assertEqual(self.gh.prs[9], fork)
+        self.assertNotIn("/pulls/9", " ".join(path for _, path, _ in self.gh.calls))
+        self.assertEqual(self.outputs(), {"pull-request": URL.format(10)})
+
     def test_back_merge_does_not_rearm_armed_auto_merge(self):
         self.origin.branch(BRANCH, self.m)
         self.open_back_merge_pr(1)

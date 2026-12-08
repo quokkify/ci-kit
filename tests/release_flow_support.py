@@ -285,8 +285,10 @@ class StatefulGh:
     def _create_pull(self, method, path, query, payload):
         head, base = payload["head"], payload["base"]
         head_sha = self.origin.rev_or_none(f"refs/heads/{head}")
-        if head_sha is None or self._list_pulls(method, path, {"head": [f"{self.repository.split('/')[0]}:{head}"],
-                                                               "base": [base]}, {}):
+        duplicates = [pull for pull in self._list_pulls(method, path, {"head": [f"{self.repository.split('/')[0]}:{head}"],
+                                                                        "base": [base]}, {})
+                      if pull["head"]["repo"]["full_name"] == self.repository]
+        if head_sha is None or duplicates:
             raise _unprocessable(method, path)
         self.created_prs.append(dict(payload))
         number = max(self.prs, default=0) + 1

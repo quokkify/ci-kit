@@ -559,7 +559,7 @@ def _not_this_release(run: Run, pull: Mapping[str, Any], sha: str, branch: str) 
         return f"it does not merge into {MAIN}"
     if _head_ref(pull) != branch:
         return f"its head is not {branch}"
-    if not isinstance(repo, dict) or repo.get("full_name") != run.repository:
+    if not _from_this_repository(run, pull):
         full_name = repo.get("full_name") if isinstance(repo, dict) else None
         return f"its head is in {full_name}, not {run.repository}"
     return None
@@ -664,7 +664,8 @@ def _require_main_in_dev(run: Run) -> None:
     if result.returncode != 1:
         raise _git_failure(args, result)
     pulls = _pull_list(run, {"state": "open", "base": DEV, "per_page": str(PAGE_SIZE)})
-    back_merge = next((pull for pull in pulls if _head_ref(pull).startswith(BACK_MERGE_PREFIX)), None)
+    back_merge = next((pull for pull in pulls
+                       if _head_ref(pull).startswith(BACK_MERGE_PREFIX) and _from_this_repository(run, pull)), None)
     action = (f"merge {_html_url(back_merge)}" if back_merge else
               "open a back-merge pull request from main into dev and merge it with a merge commit")
     raise ReleaseError(f"CIK-REL-003 back-merge pending: main is not an ancestor of dev; {action}")
@@ -701,9 +702,17 @@ def _ensure_pull_request(run: Run, version: str, notes: str) -> str:
 
 
 def _open_pull(run: Run, branch: str, base: str) -> dict[str, Any] | None:
+    """The open pull request of `branch` of this repository: `head=owner:branch` also matches a fork that the same
+    owner holds, so the head repository is checked."""
     owner = run.repository.split("/", 1)[0]
     pulls = _pull_list(run, {"state": "open", "head": f"{owner}:{branch}", "base": base})
-    return pulls[0] if pulls else None
+    return next((pull for pull in pulls if _from_this_repository(run, pull)), None)
+
+
+def _from_this_repository(run: Run, pull: Mapping[str, Any]) -> bool:
+    head = pull.get("head")
+    repo = head.get("repo") if isinstance(head, dict) else None
+    return isinstance(repo, dict) and repo.get("full_name") == run.repository
 
 
 def _pull_list(run: Run, query: Mapping[str, str]) -> list[dict[str, Any]]:
