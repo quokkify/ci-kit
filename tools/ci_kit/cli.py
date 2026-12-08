@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .gate import evaluate, render_summary
@@ -196,6 +197,75 @@ def _gate(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _release_run(args: argparse.Namespace):
+    from .release import config, flow
+    from .release.errors import ReleaseError
+    from .release.gh import Gh
+
+    repo = Path(args.repo).resolve()
+    try:
+        declared = config.load_config(repo)
+    except ReleaseError as error:
+        return None, flow.report(error)
+    return flow.Run(
+        repo=repo,
+        repository=args.repository,
+        gh=Gh(args.repository),
+        config=declared,
+        today=datetime.now(timezone.utc).date().isoformat(),
+        github_output=Path(args.github_output) if args.github_output else None,
+        step_summary=Path(args.summary) if args.summary else None,
+    ), 0
+
+
+def _release_command(name: str, options):
+    def handler(args: argparse.Namespace) -> int:
+        from .release import flow
+
+        run, code = _release_run(args)
+        if run is None:
+            return code
+        return getattr(flow, name)(run, **options(args))
+
+    return handler
+
+
+def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
+    release = sub.add_parser("release")
+    commands = release.add_subparsers(dest="release_command", required=True)
+
+    def command(cli_name: str, name: str, options) -> argparse.ArgumentParser:
+        parser = commands.add_parser(cli_name)
+        parser.add_argument("--repo", required=True)
+        parser.add_argument("--repository", required=True)
+        parser.add_argument("--github-output")
+        parser.add_argument("--summary")
+        parser.set_defaults(func=_release_command(name, options))
+        return parser
+
+    cut = command("cut", "cut", lambda a: {
+        "ref": a.ref, "bump": a.bump, "version": a.version or None, "dry_run": a.dry_run,
+    })
+    cut.add_argument("--ref", required=True)
+    cut.add_argument("--bump", choices=["auto", "patch", "minor", "major"], default="auto")
+    cut.add_argument("--version", default="")
+    cut.add_argument("--dry-run", action="store_true")
+    refresh = command("refresh", "refresh", lambda a: {"ref": a.ref})
+    refresh.add_argument("--ref", required=True)
+    guard = command("guard", "guard", lambda a: {"head_ref": a.head_ref, "head_repository": a.head_repository})
+    guard.add_argument("--head-ref", required=True)
+    guard.add_argument("--head-repository", required=True)
+    tag = command("tag", "tag", lambda a: {"sha": a.sha})
+    tag.add_argument("--sha", required=True)
+    back_merge = command("back-merge", "back_merge", lambda a: {
+        "tag": a.tag, "sha": a.sha, "timeout_minutes": a.timeout_minutes,
+    })
+    back_merge.add_argument("--tag", required=True)
+    back_merge.add_argument("--sha", required=True)
+    back_merge.add_argument("--timeout-minutes", type=int, default=60)
+    return commands
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ci-kit")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -232,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument("--plan-codes", default="[]")
     gate.add_argument("--template-commits", default="{}")
     gate.set_defaults(func=_gate)
+    add_release_commands(sub)
     args = parser.parse_args(argv)
     return args.func(args)
 
