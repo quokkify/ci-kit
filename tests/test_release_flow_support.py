@@ -160,6 +160,32 @@ class StatefulGhPullTests(HarnessTestCase):
             self.gh.api("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.base})
         self.assertEqual(closed.exception.status, 405)
 
+    def test_head_sha_follows_the_branch_while_open(self):
+        self.open_release_pr()
+        moved = self.origin.commit("chore(release): refresh 1.3.0", branch="release/1.3.0")
+        self.assertEqual(self.gh.api("GET", f"{R}/pulls/1")["head"]["sha"], moved)
+        listed = self.gh.api("GET", f"{R}/pulls?state=open&head=acme:release/1.3.0&base=main")
+        self.assertEqual(listed[0]["head"]["sha"], moved)
+        self.gh.api("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": moved})
+        self.assertTrue(self.gh.prs[1]["merged"])
+        self.origin.commit("feat: after the merge", branch="release/1.3.0")
+        self.assertEqual(self.gh.api("GET", f"{R}/pulls/1")["head"]["sha"], moved)
+
+    def test_merge_through_the_api_makes_a_merge_commit_on_the_base(self):
+        self.origin.branch("release/1.3.0", "refs/heads/main")
+        head = self.origin.commit("chore(release): 1.3.0", branch="release/1.3.0")
+        self.gh.api("POST", f"{R}/pulls", {"title": "Release 1.3.0", "head": "release/1.3.0", "base": "main",
+                                           "body": "notes"})
+        answer = self.gh.api("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": head})
+        merge = self.origin.rev("refs/heads/main")
+        self.assertEqual(answer, {"sha": merge, "merged": True})
+        self.assertEqual(self.origin.rev(f"{merge}^1"), self.base)
+        self.assertEqual(self.origin.rev(f"{merge}^2"), head)
+        self.assertEqual(self.origin.subject(merge), "Merge pull request #1 from acme/release/1.3.0")
+        self.assertEqual((self.gh.prs[1]["merge_commit_sha"], self.gh.prs[1]["merged_at"]),
+                         (merge, "2026-12-01T00:00:00Z"))
+        self.assertEqual([pull["number"] for pull in self.gh.api("GET", f"{R}/commits/{merge}/pulls")], [1])
+
     def test_commit_pulls_and_comments(self):
         self.gh.prs[4] = pull_request(4, "Release 1.3.0", head="release/1.3.0", base="main",
                                       merge_commit_sha=self.base)

@@ -176,6 +176,7 @@ class StatefulGh:
         self.calls.append((method, path, None if payload is None else dict(payload)))
         if (method, path) in self.fail:
             raise self.fail[(method, path)]
+        self._follow_heads()
         if method == "GET" and payload is not None:
             raise ReleaseError(f"gh api GET {path} cannot carry a payload")
         if path == "graphql" and method == "POST":
@@ -189,6 +190,14 @@ class StatefulGh:
             if match:
                 return copy.deepcopy(handler(method, path, parse_qs(query), dict(payload or {}), *match.groups()))
         raise AssertionError(f"unexpected gh call {method} {path}")
+
+    def _follow_heads(self) -> None:
+        """An open pull request's head SHA follows its branch, as on GitHub; a closed one keeps its last head."""
+        for pull in self.prs.values():
+            if pull["state"] == "open":
+                sha = self.origin.rev_or_none(f"refs/heads/{pull['head']['ref']}")
+                if sha is not None:
+                    pull["head"]["sha"] = sha
 
     def _routes(self) -> list[tuple[str, Any]]:
         return [
@@ -276,8 +285,11 @@ class StatefulGh:
             raise ReleaseError(f"gh api {method} {path} failed: HTTP 405", status=405)
         if payload.get("sha") not in (None, pull["head"]["sha"]):
             raise ReleaseError(f"gh api {method} {path} failed: HTTP 409", status=409)
-        pull.update(state="closed", merged=True, merged_at=MERGED_AT)
-        return {"merged": True}
+        owner = self.repository.split("/")[0]
+        merge = self.origin.merge(pull["head"]["ref"], pull["base"]["ref"],
+                                  f"Merge pull request #{number} from {owner}/{pull['head']['ref']}")
+        pull.update(state="closed", merged=True, merged_at=MERGED_AT, merge_commit_sha=merge)
+        return {"sha": merge, "merged": True}
 
     def _commit_pulls(self, method, path, query, payload, sha):
         return [pull for _, pull in sorted(self.prs.items())

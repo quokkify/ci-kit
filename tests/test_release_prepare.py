@@ -243,6 +243,7 @@ class CheckTests(ReleaseFixture):
         commit_all(self.repo, "chore(release): 1.3.0")
         with mock.patch("subprocess.run", wraps=subprocess.run) as run:
             check(self.repo, version="1.3.0", config=CONFIG)
+        self.assertTrue(run.call_args_list)
         self.assertTrue(all(call.args[0][0] == "git" for call in run.call_args_list))
 
     def test_check_reports_each_problem(self):
