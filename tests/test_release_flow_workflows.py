@@ -21,8 +21,8 @@ EXPECTED_ERRORS = {
     "release-branch/invalid-persist-credentials.yml": "persist-credentials: false",
     "release-branch/invalid-toolkit-ref.yml": "workflow_sha",
     "release-branch/invalid-top-permissions.yml": "top-level permissions",
-    "release-branch/invalid-token-before-install.yml": "step order",
-    "release-branch/invalid-checkout-order.yml": "step order",
+    "release-branch/invalid-token-before-install.yml": "steps must be exactly",
+    "release-branch/invalid-checkout-order.yml": "steps must be exactly",
     "release-branch/invalid-install-source.yml": "Install ci-kit must",
     "release-branch/invalid-secret-optional.yml": "required: true",
     "release-branch/invalid-key-outside-token.yml": "only as private-key",
@@ -32,6 +32,7 @@ EXPECTED_ERRORS = {
     "release-guard/invalid-pull-request-target.yml": "pull_request_target",
     "release-tag/invalid-secrets-inherit.yml": "secrets: inherit",
     "release-tag/invalid-job-permissions.yml": "jobs and their permissions",
+    "release-tag/invalid-extra-step.yml": "Set up caller tooling",
 }
 ACTIONLINT_IGNORE = 'property "workflow_(repository|sha)" is not defined'
 

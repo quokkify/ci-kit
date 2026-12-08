@@ -292,14 +292,22 @@ class ReleaseFlowAppTokenTests(unittest.TestCase):
                 self.assertGreater(names.index("Mint release token"), names.index("Install ci-kit"))
                 self.assertGreater(names.index("Install ci-kit"), names.index("Check out toolkit"))
 
-    def test_steps_run_in_trusted_order(self) -> None:
+    def test_steps_are_exactly_the_trusted_sequence(self) -> None:
         trusted = ["Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit"]
+        expected = {
+            "release-branch": [*trusted, "Mint release token", "Resolve release identity", "Run release command"],
+            "release-guard": [*trusted, "Run release command"],
+            "release-tag": [*trusted, "Mint release token", "Run release command"],
+            "release-back-merge": [*trusted, "Mint release token", "Run release command"],
+        }
         for contract, permissions in self.JOB_PERMISSIONS.items():
             (job_id,) = permissions
-            expected = [*trusted, *([] if contract == "release-guard" else ["Mint release token"]), "Run release command"]
             with self.subTest(contract=contract):
-                names = [step.get("name") for step in load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]["steps"]]
-                self.assertEqual([name for name in names if name in expected], expected)
+                steps = load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]["steps"]
+                self.assertEqual([step.get("name") for step in steps], expected[contract])
+                for step in steps:
+                    if "uses" in step:
+                        self.assertRegex(step["uses"], r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$")
 
     def test_toolkit_is_installed_isolated_from_the_caller_checkout(self) -> None:
         for contract, permissions in self.JOB_PERMISSIONS.items():

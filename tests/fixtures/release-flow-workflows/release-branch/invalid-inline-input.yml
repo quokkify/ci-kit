@@ -72,8 +72,6 @@ jobs:
           id="$(gh api "users/${APP_SLUG}[bot]" --jq .id)"
           echo "name=${APP_SLUG}[bot]" >> "$GITHUB_OUTPUT"
           echo "email=${id}+${APP_SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
-      - name: Show version
-        run: echo ${{ inputs.version }}
       - name: Run release command
         id: release
         working-directory: ${{ runner.temp }}
@@ -89,6 +87,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
+          echo ${{ inputs.version }}
           case "$MODE" in
             cut)
               args=(--bump "$BUMP" --version "$VERSION")

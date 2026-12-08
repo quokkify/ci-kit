@@ -1233,20 +1233,24 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
         settings = step.get("with") if isinstance(step.get("with"), dict) else {}
         if uses.startswith("actions/checkout@") and settings.get("persist-credentials") is not False:
             errors.append(f"{rel}: step {step.get('name')!r} must set persist-credentials: false")
+        if "uses" in step and not re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}", uses):
+            errors.append(f"{rel}: step {step.get('name')!r} must use a SHA-pinned action, not {uses}")
         if "${{" in str(step.get("run", "")):
             errors.append(
                 f"{rel}: run script of step {step.get('name')!r} must not interpolate ${{{{ }}}}; pass values through env"
             )
-    # Anything else lets the caller's tree become the package that runs with the App token.
-    order = [
+    # Any other step, or another order, lets the caller's tree reach the runner before the App token exists.
+    expected_steps = [
         "Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit",
-        *(["Mint release token"] if contract in RELEASE_FLOW_TOKEN_PERMISSIONS else []), "Run release command",
+        *(["Mint release token"] if contract in RELEASE_FLOW_TOKEN_PERMISSIONS else []),
+        *(["Resolve release identity"] if contract == "release-branch" else []),
+        "Run release command",
     ]
     for name, job in jobs.items():
         job_steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
         names = [step.get("name") for step in job_steps]
-        if [step_name for step_name in names if step_name in order] != order:
-            errors.append(f"{rel}: job {name} must run each of {order} exactly once, in this step order")
+        if names != expected_steps:
+            errors.append(f"{rel}: job {name} steps must be exactly {expected_steps}, not {names}")
         toolkit = [step for step in job_steps if step.get("name") == "Check out toolkit"]
         if (
             len(toolkit) != 1
@@ -1300,8 +1304,6 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     }
     if scopes != expected_token:
         errors.append(f"{rel}: App token permissions must be exactly {expected_token}")
-    if token.get("name") != "Mint release token":
-        errors.append(f"{rel}: the App token step must be named Mint release token, so the step order covers it")
     return errors
 
 
