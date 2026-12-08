@@ -504,6 +504,16 @@ def render_failure(data: dict) -> str:
 
 
 class ModuleOptionsTests(unittest.TestCase):
+    def test_core_guide_has_releasing_chapter(self) -> None:
+        guide = render_tree(shared_template_repo(), None, {"module": "core", "toolkit_version": PIN})["docs/ci-kit.md"].decode()
+        for heading in ("## Releasing", "### Normal release", "### Fix before release", "### Cancel", "### Hotfix",
+                        "### Roll forward", "### When a job fails"):
+            self.assertIn(f"\n{heading}\n", guide)
+        for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_ID", "RELEASE_APP_PRIVATE_KEY",
+                     f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
+            self.assertIn(text, guide)
+        self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
+
     def test_gitleaks_options_render(self) -> None:
         template = shared_template_repo()
         default = yaml.safe_load(render_tree(template, None, {"module": "security", "toolkit_version": PIN})[".github/workflows/gitleaks.yml"])
