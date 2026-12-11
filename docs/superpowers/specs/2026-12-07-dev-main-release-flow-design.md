@@ -587,8 +587,8 @@ Snapshots have their own concurrency group and never create tags or GitHub Relea
   `squash_merge_commit_message` keeps each repository's current value (`BLANK` in nine,
   `COMMIT_MESSAGES` in archgate, java-test-automation-template and
   path-of-exile-starter) when it is `PR_BODY`, `BLANK` or `COMMIT_MESSAGES`, and becomes
-  `COMMIT_MESSAGES` otherwise; the migration sends it together with the squash title, which
-  GitHub accepts only with a message. With `BLANK` a squash commit has no body, so there, as today,
+  `COMMIT_MESSAGES` otherwise; the migration sends it together with the squash title, because
+  GitHub rejects a `COMMIT_OR_PR_TITLE` title sent without its message. With `BLANK` a squash commit has no body, so there, as today,
   a breaking change is signalled by `!` in the PR title; commit footers only count where bodies
   exist. A commit override block in the PR body (5.1) carries `BREAKING CHANGE` and
   `Release-As` footers in every repository. `doctor` reports the value.
