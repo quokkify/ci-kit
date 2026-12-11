@@ -896,7 +896,12 @@ repository. Flag combinations are refused at parsing: `--settings-from` without
    `ci-kit/flow/tags` stays: it is right under either flow.
 5. `retarget` moves every open PR into `dev` to `main`; `back-merge/*` heads stay on `dev`.
 6. `merge-dev` opens one PR `dev → main` and is `pending` until `main` contains `dev`: merge
-   it with a merge commit, or delete `dev` after a squash merge.
+   it with a merge commit, or delete `dev` after a squash merge. After a merge commit, the
+   commits of `dev` sit behind that pull request on `main`'s first-parent history. Release
+   Please still reads each of them; a forward run that follows with no release in between
+   makes the first new-flow release list them as one entry under that pull request's title,
+   with that title's type deciding the bump. Before that cut, write a commit override that
+   lists them into the body of that pull request (rehearsed: the dry-run cut then shows them).
 7. `settings` restores the recorded merge settings: `pending` without `--settings-from`,
    `done` when the report records `null` (the run that wrote it changed none).
 8. `manual` is `done` only when `merge-dev` is done and `main`'s

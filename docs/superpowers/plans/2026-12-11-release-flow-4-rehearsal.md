@@ -65,6 +65,25 @@ python scripts/migrate_release_flow.py --repo quokkify/ci-kit-sandbox-release --
 
 The second forward run needs no `--check`: it reads the required checks from the hand-made ruleset and disables that ruleset in its `legacy-ruleset` step. It refuses while a `dev` branch left over from the rollback lacks commits of `main`; deleting that branch lets the run create it again. The doctor's result is the same as after the first run.
 
+## The engine against GitHub, without the App
+
+The four commands were run on a maintainer's machine with a maintainer's token, in the order the workflow runs them. This checks the engine against the real API; it does not replace scenarios 1 to 6, which need the App's identity and the workflow's own jobs.
+
+| Command | Outcome |
+|---|---|
+| `release cut --dry-run` on `dev` | version `0.1.0` and the notes, nothing written |
+| `release cut` | `release/0.1.0` with one commit `chore(release): 0.1.0` (`CHANGELOG.md`, `version.txt`); pull request `Release 0.1.0` into `main` with the checklist and the notes |
+| checks of the release pull request | `Release guard / verify`, `ci / gate` and `PR contract` green; merge state clean |
+| `release tag --sha <merge commit>` | tag `v0.1.0` on the merge commit; GitHub Release `v0.1.0` with the notes, marked latest |
+| `release back-merge` | pull request `Back-merge release 0.1.0` into `dev`, merged by the command with a merge commit once its checks passed; `back-merge/v0.1.0` and `release/0.1.0` are gone; `main` is an ancestor of `dev` |
+| `release cut --dry-run` again | "nothing to release since v0.1.0", exit status 3 |
+
+Three things worth knowing came out of it:
+
+- **A rollback hides `dev`'s commits from the next forward run.** The rollback had merged `dev` into `main` with a merge commit. The first dry-run cut after the second forward run listed that pull request as one `chore` entry and left the feature out. With a commit override in that pull request's body the cut listed the feature under "New". The rollback section of the design (5.8, step 6) now says so.
+- **A release note runs to the next level-2 heading.** A pull request whose `## Release note` is its last section publishes everything below it, a signature included. Put a reviewer section between the note and anything that must stay out of the release.
+- **The GitHub Release reports the default branch as its target.** The release is created for an existing tag without a target, so `target_commitish` reads `dev`. The tag itself points at the merge commit on `main`; nothing reads the field.
+
 ## Assumptions settled
 
 | Assumption | Outcome |
@@ -82,7 +101,8 @@ The second forward run needs no `--check`: it reads the required checks from the
 | 2 | Guard required before any commit published it | Passed | A ruleset requiring a context that was never published is created without an error; `ci-kit/flow/main` requires `Release guard / verify` and `ci / gate`. |
 | 7 | Feature PR aimed at `main` | Passed | The guard fails with `CIK-REL-006`; with the rulesets active GitHub refuses the merge, as a merge commit and as a squash. |
 | — | Feature PR into `dev` | Passed | Squash merge works once `ci / gate` is green; a rebase merge is refused ("Rebase merges are not allowed on this repository"). |
+| 8 | Squash on a release pull request | Passed | With every required check green GitHub refuses the squash ("Squash merges are not allowed on this repository"; the repository itself allows squash, the `main` ruleset does not); the merge commit goes through. |
 | 13 | `evaluate` enforcement on a flow ruleset | Differs from the expectation | GitHub accepted `evaluate` on this public repository of a free organization. The profiles do not use it; nothing in the tooling depends on a refusal. |
 | 14 | Merge and squash commit titles through the API | Passed | Both read back as `PR_TITLE`. |
 
-Scenarios 1, 3–6, 8 and 9–12 need the release App: every job of the flow that writes mints its token first, a cut with `dry-run: true` included. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
+Scenarios 1, 3–6 and 9–12 need the release App: every job of the flow that writes mints its token first, a cut with `dry-run: true` included. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
