@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import base64
+import copy
 import importlib.util
 import io
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 from unittest import TestCase, main
 from unittest.mock import patch
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("migrate_release_flow", ROOT / "scripts/migrate_release_flow.py")
@@ -154,6 +159,13 @@ class DeriveReleaseAnswersTest(TestCase):
                 module.derive_release_answers(config, has_version_txt=False)
             self.assertIn(name, str(raised.exception))
 
+    def test_version_txt_in_extra_files_is_not_listed_twice(self) -> None:
+        config = simple(**{"extra-files": ["version.txt", "README.md", "README.md"]})
+        self.assertEqual(module.derive_release_answers(config, has_version_txt=True)["release_version_files"], [
+            {"path": "version.txt", "kind": "plain"},
+            {"path": "README.md", "kind": "annotated"},
+        ])
+
     def test_refuses_an_extra_file_path_copier_rejects(self) -> None:
         for path in ("../outside.md", "/README.md", "docs\\guide.md", "a\nb.md", ""):
             with self.subTest(path=path), self.assertRaises(module.Refusal) as raised:
@@ -201,11 +213,492 @@ class CliTest(TestCase):
                 "--checks-revision", "0123456789abcdef0123456789abcdef01234567", "--legacy-ruleset", "42",
                 "--keep-main", ".github/workflows/pr-title.yml", "--close-release-please",
                 "--baseline-tag", "v0.21.1", "--baseline-from", "assets-v0.21.1"]
-        self.assertEqual(module.main(argv), 0)
-        args = module.parser().parse_args(argv)
-        self.assertEqual(args.checks, ["Validate / test", "CodeQL / analyze"])
-        self.assertEqual(args.legacy_ruleset, 42)
-        self.assertEqual(args.keep_main, [".github/workflows/pr-title.yml"])
+        calls: list[tuple[str, Any, bool]] = []
+
+        def fake_migrate(client: Any, repo: str, options: Any, *, apply: bool) -> Any:
+            calls.append((repo, options, apply))
+            return module.Report()
+
+        with patch.object(module, "migrate", fake_migrate), patch.object(module, "GitHubClient", lambda token: None), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(module.main(argv), 0)
+        self.assertEqual(calls, [("acme/widget", module.Options(
+            checks=("Validate / test", "CodeQL / analyze"),
+            checks_revision="0123456789abcdef0123456789abcdef01234567", legacy_ruleset=42,
+            keep_main=(".github/workflows/pr-title.yml",), close_release_please=True,
+            baseline_tag="v0.21.1", baseline_from="assets-v0.21.1"), False)])
+
+
+REPO = "acme/widgets"
+PREFIX = f"/repos/{REPO}"
+MAIN_SHA = "a" * 40
+GUARD = "Release guard / verify"
+GENERATED = "on:\n  pull_request:\n    branches: [dev, main]\n  push:\n    branches: [dev, main]\n"
+TEMPLATE_CONFIG = (ROOT / "modules/release/template/.github/release-please/config.json.jinja").read_text()
+CI_KIT_ANSWERS = {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": True,
+    "release_types": ["feat", "fix", "deps", "perf", "refactor", "revert", "chore"],
+    "release_version_files": [],
+}
+
+
+def legacy_ruleset(identifier: int, name: str = "main", *, approvals: int = 0,
+                   extra_rules: tuple[str, ...] = ()) -> dict[str, Any]:
+    return {
+        "id": identifier, "name": name, "target": "branch", "enforcement": "active",
+        "source_type": "Repository", "source": REPO,
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {"type": "deletion"},
+            {"type": "pull_request", "parameters": {"required_approving_review_count": approvals}},
+            {"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": "Validate"}],
+                "strict_required_status_checks_policy": True}},
+            *({"type": rule} for rule in extra_rules),
+        ],
+        "bypass_actors": [],
+    }
+
+
+class FakeGitHub:
+    """In-memory GitHub serving exactly the endpoints the migration and reconcile() use."""
+
+    def __init__(self, *, flow: str = "release-please") -> None:
+        self.repo: dict[str, Any] = {
+            "full_name": REPO, "default_branch": "main",
+            "allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True,
+            "allow_auto_merge": False, "delete_branch_on_merge": True,
+            "merge_commit_title": "PR_TITLE", "merge_commit_message": "PR_BODY",
+            "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "BLANK",
+        }
+        self.refs: dict[str, dict[str, str]] = {"heads/main": {"sha": MAIN_SHA, "type": "commit"}}
+        self.tag_objects: dict[str, dict[str, str]] = {}
+        self.rulesets: dict[int, dict[str, Any]] = {7: legacy_ruleset(7)}
+        self.next_ruleset_id = 100
+        self.pulls: dict[int, dict[str, Any]] = {}
+        self.add_pull(1, "feat/x")
+        answers = f"_src_path: gh:quokkify/ci-kit\nrelease_flow: {flow}\n"
+        self.contents: dict[str, dict[str, str]] = {"main": {
+            ".github/workflows/validate.yml": GENERATED,
+            ".github/workflows/codeql.yml": GENERATED,
+            module.RELEASE_WORKFLOW: "on:\n  push:\n    branches: [main]\n",
+            ".copier-answers.release.yml": answers,
+        }}
+        if flow != "branch":
+            self.contents["main"][".github/release-please/config.json"] = TEMPLATE_CONFIG
+        self.check_runs: dict[str, list[str]] = {MAIN_SHA: ["Validate"]}
+        self.runs: list[dict[str, str]] = []
+        self.compare_status: str | None = None
+        self.readback_enforcement: dict[str, str] = {}
+        self.fail_once: set[tuple[str, str]] = set()
+        self.calls: list[tuple[str, str, Any]] = []
+
+    def add_pull(self, number: int, head: str, base: str = "main") -> None:
+        self.pulls[number] = {"number": number, "state": "open", "head": {"ref": head}, "base": {"ref": base}}
+
+    def ruleset_named(self, name: str) -> list[dict[str, Any]]:
+        return [item for item in self.rulesets.values() if item["name"] == name]
+
+    def mutations(self) -> list[tuple[str, str, Any]]:
+        return [call for call in self.calls if call[0] != "GET"]
+
+    @staticmethod
+    def _missing(path: str) -> Exception:
+        return module.ReconcileError(f"GitHub API GET {path} failed with HTTP 404", status=404)
+
+    @staticmethod
+    def _page(items: list[Any], query: dict[str, str]) -> list[Any]:
+        size, page = int(query.get("per_page", "30")), int(query.get("page", "1"))
+        return items[(page - 1) * size:page * size]
+
+    def request(self, method: str, path: str, payload: Any = None) -> Any:
+        self.calls.append((method, path, copy.deepcopy(payload)))
+        if (method, path) in self.fail_once:
+            self.fail_once.discard((method, path))
+            raise module.ReconcileError(f"GitHub API {method} {path} failed with HTTP 500", status=500)
+        split = urlsplit(path)
+        query = dict(parse_qsl(split.query))
+        if not split.path.startswith(PREFIX):
+            raise AssertionError(f"unexpected request {method} {path}")
+        rest = [unquote(part) for part in split.path[len(PREFIX):].split("/")[1:]]
+        route = (method, *rest[:2])
+        if rest == []:
+            if method == "PATCH":
+                self.repo.update(payload)
+            if method in ("GET", "PATCH"):
+                return dict(self.repo)
+        elif route[:2] == ("GET", "contents"):
+            return self._contents("/".join(rest[1:]), query["ref"], path)
+        elif rest == ["pulls"] and method == "GET" and query.get("state") == "open":
+            items = [copy.deepcopy(pr) for _, pr in sorted(self.pulls.items()) if pr["state"] == "open"]
+            return self._page(items, query)
+        elif rest[:1] == ["pulls"] and len(rest) == 2:
+            pull = self.pulls[int(rest[1])]
+            if method == "PATCH":
+                if "state" in payload:
+                    pull["state"] = payload["state"]
+                if "base" in payload:
+                    pull["base"] = {"ref": payload["base"]}
+            if method in ("GET", "PATCH"):
+                return copy.deepcopy(pull)
+        elif route == ("GET", "git", "matching-refs"):
+            prefix = "/".join(rest[2:]).removeprefix("refs/")
+            items = [{"ref": f"refs/{name}", "object": dict(value)} for name, value in sorted(self.refs.items())
+                     if name.startswith(prefix)]
+            return self._page(items, query)
+        elif route == ("GET", "git", "ref"):
+            name = "/".join(rest[2:])
+            if name not in self.refs:
+                raise self._missing(path)
+            return {"ref": f"refs/{name}", "object": dict(self.refs[name])}
+        elif rest == ["git", "refs"] and method == "POST":
+            name = payload["ref"].removeprefix("refs/")
+            if name in self.refs:
+                raise module.ReconcileError("Reference already exists", status=422)
+            kind = "tag" if payload["sha"] in self.tag_objects else "commit"
+            self.refs[name] = {"sha": payload["sha"], "type": kind}
+            if name.startswith("heads/"):
+                self.contents[name.removeprefix("heads/")] = dict(self.contents["main"])
+            return {"ref": payload["ref"], "object": dict(self.refs[name])}
+        elif route == ("DELETE", "git", "refs"):
+            del self.refs["/".join(rest[2:])]
+            return None
+        elif route == ("GET", "git", "tags"):
+            return {"sha": rest[2], "object": dict(self.tag_objects[rest[2]])}
+        elif route == ("GET", "actions", "runs"):
+            runs = [run for run in self.runs if run["status"] == query["status"] and query["branch"] == "main"]
+            return {"total_count": len(runs), "workflow_runs": runs}
+        elif route[:2] == ("GET", "commits") and len(rest) == 2:
+            return {"sha": self.refs[f"heads/{rest[1]}"]["sha"]}
+        elif route[:2] == ("GET", "commits") and rest[2:] == ["check-runs"]:
+            names = self.check_runs.get(rest[1], []) if query.get("page") == "1" else []
+            return {"total_count": len(self.check_runs.get(rest[1], [])), "check_runs": [{"name": n} for n in names]}
+        elif route[:2] == ("GET", "commits") and rest[2:] == ["statuses"]:
+            return []
+        elif route == ("GET", "compare", "dev...main"):
+            if self.compare_status is not None:
+                return {"status": self.compare_status}
+            same = self.refs["heads/dev"]["sha"] == self.refs["heads/main"]["sha"]
+            return {"status": "identical" if same else "behind"}
+        elif rest == ["rulesets"] and method == "GET":
+            items = [{key: item[key] for key in ("id", "name", "target", "enforcement", "source_type", "source")}
+                     for _, item in sorted(self.rulesets.items())]
+            return self._page(items, query)
+        elif rest == ["rulesets"] and method == "POST":
+            identifier, self.next_ruleset_id = self.next_ruleset_id, self.next_ruleset_id + 1
+            stored = {**copy.deepcopy(payload), "id": identifier, "source_type": "Repository", "source": REPO,
+                      "bypass_actors": payload.get("bypass_actors", [])}
+            stored["enforcement"] = self.readback_enforcement.get(payload["name"], payload["enforcement"])
+            self.rulesets[identifier] = stored
+            return copy.deepcopy(stored)
+        elif rest[:1] == ["rulesets"] and len(rest) == 2:
+            identifier = int(rest[1])
+            if identifier not in self.rulesets:
+                raise self._missing(path)
+            if method == "PUT":
+                self.rulesets[identifier].update(copy.deepcopy(payload))
+            if method in ("GET", "PUT"):
+                return copy.deepcopy(self.rulesets[identifier])
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    def _contents(self, name: str, ref: str, path: str) -> Any:
+        files = self.contents.get(ref)
+        if files is None:
+            raise self._missing(path)
+        if name in files:
+            return {"type": "file", "path": name, "encoding": "base64",
+                    "content": base64.encodebytes(files[name].encode()).decode()}
+        children = sorted({key[len(name) + 1:].split("/")[0] for key in files if key.startswith(name + "/")})
+        if not children:
+            raise self._missing(path)
+        return [{"type": "file" if f"{name}/{child}" in files else "dir", "name": child, "path": f"{name}/{child}"}
+                for child in children]
+
+
+def ready_repo() -> FakeGitHub:
+    return FakeGitHub(flow="branch")
+
+
+def statuses(report: Any) -> dict[str, str]:
+    return {step.name: step.status for step in report.steps}
+
+
+def checks_of(fake: FakeGitHub, name: str) -> tuple[list[str], bool]:
+    (ruleset,) = fake.ruleset_named(name)
+    (rule,) = [rule for rule in ruleset["rules"] if rule["type"] == "required_status_checks"]
+    parameters = rule["parameters"]
+    return ([item["context"] for item in parameters["required_status_checks"]],
+            parameters["strict_required_status_checks_policy"])
+
+
+def migrate(fake: FakeGitHub, *, apply: bool, **options: Any) -> Any:
+    return module.migrate(fake, REPO, module.Options(**options), apply=apply)
+
+
+class MigrateTest(TestCase):
+    def test_dry_run_sends_only_get(self) -> None:
+        fake = FakeGitHub()
+        report = migrate(fake, apply=False)
+        self.assertEqual(fake.mutations(), [])
+        result = statuses(report)
+        for name in ("ruleset-main", "dev-branch", "settings", "default-branch", "ruleset-dev", "ruleset-release",
+                     "ruleset-tags", "legacy-ruleset", "retarget"):
+            self.assertEqual(result[name], "would-change", name)
+        self.assertEqual(result["flow-pr"], "pending")
+        self.assertEqual(report.derived_answers, CI_KIT_ANSWERS)
+        self.assertIsNone(report.settings_before)
+
+    def test_apply_converges_and_reads_back(self) -> None:
+        fake = ready_repo()
+        report = migrate(fake, apply=True)
+        self.assertNotIn("refused", statuses(report).values())
+        self.assertNotIn("pending", statuses(report).values())
+        self.assertEqual(fake.repo["default_branch"], "dev")
+        for key, value in module.branch_model.REPOSITORY_SETTINGS.items():
+            self.assertEqual(fake.repo[key], value, key)
+        self.assertEqual(fake.repo["squash_merge_commit_message"], "BLANK")
+        for profile in module.branch_model.PROFILES.values():
+            (ruleset,) = fake.ruleset_named(profile.name)
+            self.assertEqual(ruleset["enforcement"], "active")
+        self.assertEqual(fake.rulesets[7]["enforcement"], "disabled")
+        self.assertEqual(checks_of(fake, "ci-kit/flow/main"), ([GUARD, "Validate"], True))
+        self.assertEqual(checks_of(fake, "ci-kit/flow/dev"), (["Validate"], False))
+        self.assertIs(report.settings_before["allow_rebase_merge"], True)
+        self.assertEqual(report.settings_before["merge_commit_message"], "PR_BODY")
+        self.assertEqual(len(report.settings_before), 8)
+        self.assertEqual(fake.pulls[1]["base"]["ref"], "dev")
+        self.assertEqual(report.steps[-1].name, "next")
+        self.assertIn(f"ci-kit release doctor --repository {REPO}", report.steps[-1].detail)
+
+    def test_main_is_protected_before_the_default_switch(self) -> None:
+        fake = ready_repo()
+        migrate(fake, apply=True)
+
+        def index(predicate: Any) -> int:
+            return next(i for i, call in enumerate(fake.calls) if predicate(call))
+
+        main_post = index(lambda c: c[:2] == ("POST", f"{PREFIX}/rulesets") and c[2]["name"] == "ci-kit/flow/main")
+        dev_post = index(lambda c: c[:2] == ("POST", f"{PREFIX}/rulesets") and c[2]["name"] == "ci-kit/flow/dev")
+        switch = index(lambda c: c[0] == "PATCH" and "default_branch" in (c[2] or {}))
+        legacy_put = index(lambda c: c[:2] == ("PUT", f"{PREFIX}/rulesets/7"))
+        self.assertLess(main_post, switch)
+        self.assertLess(dev_post, legacy_put)
+
+    def test_default_switch_refuses_without_active_main_ruleset(self) -> None:
+        fake = ready_repo()
+        fake.readback_enforcement["ci-kit/flow/main"] = "evaluate"
+        report = migrate(fake, apply=True)
+        self.assertEqual(report.steps[-1].name, "ruleset-main")
+        self.assertEqual(report.steps[-1].status, "refused")
+        self.assertIn("readback mismatch", report.steps[-1].detail)
+        self.assertFalse([c for c in fake.calls if c[0] == "PATCH" and "default_branch" in (c[2] or {})])
+
+    def test_default_switch_rereads_main_ruleset(self) -> None:
+        fake = ready_repo()
+        with patch.object(module, "reconcile", lambda *args, **kwargs: {"action": "noop", "matches": True}):
+            report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("default-branch", "refused"))
+        self.assertIn("protect main first", report.steps[-1].detail)
+        self.assertFalse([c for c in fake.calls if c[0] == "PATCH" and "default_branch" in (c[2] or {})])
+
+    def test_dev_checks_never_carry_the_guard(self) -> None:
+        fake = ready_repo()
+        migrate(fake, apply=True, checks=("Validate", GUARD))
+        self.assertEqual(checks_of(fake, "ci-kit/flow/dev")[0], ["Validate"])
+        self.assertEqual(checks_of(fake, "ci-kit/flow/main")[0], [GUARD, "Validate"])
+
+    def test_rerun_after_partial_apply_resumes_without_duplicates(self) -> None:
+        fake = ready_repo()
+        fake.fail_once.add(("POST", f"{PREFIX}/git/refs"))
+        with patch.object(module, "GitHubClient", lambda token: fake), \
+                patch.dict(os.environ, {"GH_TOKEN": "secret-token"}, clear=True), \
+                patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(module.main(["--repo", REPO, "--apply"]), 2)
+            self.assertIn("dev-branch", err.getvalue())
+            self.assertEqual(module.main(["--repo", REPO, "--apply"]), 0)
+        self.assertEqual(len(fake.ruleset_named("ci-kit/flow/main")), 1)
+        posts = [c for c in fake.calls if c[:2] == ("POST", f"{PREFIX}/rulesets") and c[2]["name"] == "ci-kit/flow/main"]
+        self.assertEqual(len(posts), 1)
+
+    def test_second_apply_is_all_done(self) -> None:
+        fake = ready_repo()
+        migrate(fake, apply=True)
+        before = len(fake.mutations())
+        report = migrate(fake, apply=True)
+        self.assertEqual(set(statuses(report).values()), {"done"})
+        self.assertEqual(len(fake.mutations()), before)
+        self.assertIsNone(report.settings_before)
+
+    def test_main_only_pull_request_filter_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.contents["main"][".github/workflows/test.yml"] = "on:\n  pull_request:\n    branches: [main]\n"
+        report = migrate(fake, apply=True)
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("branch-filters", "refused")])
+        self.assertIn("test.yml: pull_request filters on main only", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_open_release_please_pr_refuses_or_is_closed(self) -> None:
+        head = "release-please--branches--main--components--x"
+        fake = ready_repo()
+        fake.add_pull(5, head)
+        fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("release-please", "refused"))
+        self.assertIn("--close-release-please", report.steps[-1].detail)
+        self.assertEqual(fake.mutations(), [])
+        report = migrate(fake, apply=True, close_release_please=True)
+        self.assertEqual(statuses(report)["release-please"], "changed")
+        self.assertEqual(fake.pulls[5]["state"], "closed")
+        self.assertNotIn(f"heads/{head}", fake.refs)
+        self.assertNotIn("refused", statuses(report).values())
+
+    def test_queued_run_on_main_refuses(self) -> None:
+        fake = ready_repo()
+        fake.runs.append({"status": "queued"})
+        report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("release-please", "refused"))
+        self.assertIn("queued", report.steps[-1].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_ambiguous_legacy_ruleset_refuses(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[8] = legacy_ruleset(8, "protect main")
+        report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("ruleset-main", "refused"))
+        self.assertIn("7 (main)", report.steps[-1].detail)
+        self.assertIn("8 (protect main)", report.steps[-1].detail)
+        self.assertEqual(fake.mutations(), [])
+        report = migrate(fake, apply=True, legacy_ruleset=8)
+        self.assertNotIn("refused", statuses(report).values())
+        self.assertEqual(fake.rulesets[8]["enforcement"], "disabled")
+        self.assertEqual(fake.rulesets[7]["enforcement"], "active")
+
+    def test_organization_ruleset_is_never_a_legacy_candidate(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[9] = {**legacy_ruleset(9, "org baseline"), "source_type": "Organization", "source": "acme"}
+        report = migrate(fake, apply=True)
+        self.assertNotIn("refused", statuses(report).values())
+        self.assertIn("org baseline", next(s for s in report.steps if s.name == "ruleset-main").detail)
+        self.assertEqual(fake.rulesets[9]["enforcement"], "active")
+        self.assertEqual(fake.rulesets[7]["enforcement"], "disabled")
+
+    def test_legacy_ruleset_with_approvals_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7] = legacy_ruleset(7, approvals=1)
+        report = migrate(fake, apply=True, checks=("Validate",))
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("ruleset-main", "refused"))
+        self.assertEqual(report.steps[-1].detail, "ruleset 7 (main) requires 1 approval; the flow rulesets require 0. "
+                                                  "Change it by hand first, then re-run.")
+        self.assertEqual(fake.mutations(), [])
+
+    def test_legacy_ruleset_with_extra_rules_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7] = legacy_ruleset(7, extra_rules=("code_scanning",))
+        report = migrate(fake, apply=True)
+        self.assertEqual(report.steps[-1].detail, "ruleset 7 (main) has rules the flow rulesets do not have: "
+                                                  "code_scanning. Move or remove them by hand first, then re-run.")
+        self.assertEqual(fake.mutations(), [])
+
+    def test_retarget_skips_release_heads(self) -> None:
+        fake = ready_repo()
+        fake.pulls.clear()
+        for number, head in enumerate(("feat/x", "renovate/y", "automation/copier-template-update", "release/1.2.0"), 1):
+            fake.add_pull(number, head)
+        report = migrate(fake, apply=True)
+        self.assertEqual([fake.pulls[n]["base"]["ref"] for n in (1, 2, 3, 4)], ["dev", "dev", "dev", "main"])
+        self.assertIn("#1, #2, #3", next(s for s in report.steps if s.name == "retarget").detail)
+
+    def test_every_page_of_open_pull_requests_is_retargeted(self) -> None:
+        fake = ready_repo()
+        fake.pulls.clear()
+        for number in range(1, 102):
+            fake.add_pull(number, f"feat/{number}")
+        migrate(fake, apply=True)
+        self.assertEqual({pull["base"]["ref"] for pull in fake.pulls.values()}, {"dev"})
+
+    def test_existing_dev_must_contain_main(self) -> None:
+        fake = ready_repo()
+        fake.refs["heads/dev"] = {"sha": "c" * 40, "type": "commit"}
+        fake.compare_status = "diverged"
+        report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("dev-branch", "refused"))
+        self.assertIn("diverged", report.steps[-1].detail)
+
+    def test_flow_pr_pending_reports_derived_answers(self) -> None:
+        fake = FakeGitHub()
+        report = migrate(fake, apply=True)
+        self.assertEqual(statuses(report)["flow-pr"], "pending")
+        self.assertEqual(report.derived_answers, CI_KIT_ANSWERS)
+        self.assertIn("git rm -r .github/release-please/", next(s for s in report.steps if s.name == "flow-pr").detail)
+        self.assertEqual(report.steps[-1], module.Step("next", "pending", report.steps[-1].detail))
+
+    def test_flow_pr_refuses_without_the_release_module(self) -> None:
+        fake = ready_repo()
+        del fake.contents["main"][".copier-answers.release.yml"]
+        report = migrate(fake, apply=False)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("flow-pr", "refused"))
+        self.assertIn(".copier-answers.release.yml", report.steps[-1].detail)
+
+    def test_baseline_tag_created_once_never_moved(self) -> None:
+        options = {"baseline_tag": "v0.21.1", "baseline_from": "assets-v0.21.1"}
+        fake = ready_repo()
+        fake.tag_objects["f" * 40] = {"sha": "d" * 40, "type": "commit"}
+        fake.refs["tags/assets-v0.21.1"] = {"sha": "f" * 40, "type": "tag"}
+        report = migrate(fake, apply=True, **options)
+        self.assertEqual(statuses(report)["baseline-tag"], "changed")
+        self.assertEqual(fake.refs["tags/v0.21.1"], {"sha": "d" * 40, "type": "commit"})
+        self.assertEqual(statuses(migrate(fake, apply=True, **options))["baseline-tag"], "done")
+        fake.refs["tags/v0.21.1"] = {"sha": "e" * 40, "type": "commit"}
+        report = migrate(fake, apply=True, **options)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("baseline-tag", "refused"))
+        self.assertEqual(fake.refs["tags/v0.21.1"]["sha"], "e" * 40)
+
+
+class MigrateCliTest(TestCase):
+    def run_main(self, fake: FakeGitHub, argv: list[str]) -> tuple[int, str, str]:
+        with patch.object(module, "GitHubClient", lambda token: fake), \
+                patch.dict(os.environ, {"GH_TOKEN": "secret-token"}, clear=True), \
+                patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            code = module.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_main_prints_report_and_maps_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            code, out, _ = self.run_main(FakeGitHub(), ["--repo", REPO, "--report", str(report_path)])
+            self.assertEqual(code, 3)
+            self.assertEqual(json.loads(out), json.loads(report_path.read_text()))
+            self.assertIn("steps", json.loads(out))
+            self.assertNotIn("secret-token", out)
+            code, out, _ = self.run_main(ready_repo(), ["--repo", REPO, "--apply", "--report", str(report_path)])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(report_path.read_text())["steps"][-1]["status"], "done")
+
+    def test_refused_run_still_writes_the_report(self) -> None:
+        fake = ready_repo()
+        del fake.contents["main"][".copier-answers.release.yml"]
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            code, _, err = self.run_main(fake, ["--repo", REPO, "--apply", "--report", str(report_path)])
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR: flow-pr", err)
+        self.assertIs(written["settings_before"]["allow_rebase_merge"], True)
+        self.assertEqual(written["steps"][-1]["status"], "refused")
+
+    def test_unexpected_error_keeps_the_report(self) -> None:
+        def boom(*args: Any, **kwargs: Any) -> Any:
+            raise ValueError("boom")
+
+        with patch.object(module, "reconcile", boom):
+            code, out, err = self.run_main(ready_repo(), ["--repo", REPO, "--apply"])
+        self.assertEqual(code, 2)
+        last = json.loads(out)["steps"][-1]
+        self.assertEqual((last["name"], last["status"]), ("ruleset-main", "refused"))
+        self.assertIn("boom", last["detail"])
+        self.assertIn("ERROR: ruleset-main", err)
 
 
 if __name__ == "__main__":

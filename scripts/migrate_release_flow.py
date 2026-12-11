@@ -12,17 +12,23 @@ API error, 3 a manual step is pending.
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import os
 import re
 import sys
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Collection, Mapping
+from typing import Any, Callable, Collection, Literal, Mapping
+from urllib.parse import quote
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from ci_kit.release import branch_model  # noqa: E402
+from reconcile_ruleset import GitHubClient, ReconcileError, _find_existing, list_rulesets, reconcile  # noqa: E402
 
 
 class Refusal(RuntimeError):
@@ -41,6 +47,7 @@ _DEFAULT_RELEASE_TYPES = ("feat", "fix", "perf", "revert")
 _RELEASE_TYPE = re.compile(r"[a-z][a-z0-9-]*")
 _REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 _VERSION_TAG = re.compile(r"v\d+\.\d+\.\d+")
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _triggers(text: str) -> Mapping[Any, Any] | None:
@@ -159,13 +166,505 @@ def derive_release_answers(config: Mapping[str, Any], has_version_txt: bool) -> 
     if not isinstance(extra_files, list):
         raise Refusal(f"extra-files {extra_files!r} is not a list")
     version_files = [{"path": "version.txt", "kind": "plain"}] if has_version_txt else []
-    version_files += [{"path": _version_file_path(entry), "kind": "annotated"} for entry in extra_files]
+    for entry in extra_files:
+        path = _version_file_path(entry)
+        if all(item["path"] != path for item in version_files):
+            version_files.append({"path": path, "kind": "annotated"})
     return {
         "release_flow": "branch",
         "release_bump_minor_pre_major": bump,
         "release_types": _release_types(option("changelog-sections")),
         "release_version_files": version_files,
     }
+
+
+StepStatus = Literal["done", "changed", "would-change", "pending", "refused"]
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    status: StepStatus
+    detail: str
+
+
+@dataclass
+class Report:
+    steps: list[Step] = field(default_factory=list)
+    settings_before: dict[str, Any] | None = None
+    derived_answers: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class Options:
+    """The CLI flags of one run, without --repo and --apply."""
+
+    checks: tuple[str, ...] = ()
+    checks_revision: str | None = None
+    legacy_ruleset: int | None = None
+    keep_main: tuple[str, ...] = ()
+    close_release_please: bool = False
+    baseline_tag: str | None = None
+    baseline_from: str | None = None
+    rollback: bool = False
+    settings_from: str | None = None
+    report: str | None = None
+
+
+_RELEASE_PLEASE_HEAD = f"release-please--branches--{branch_model.MAIN}"
+_RELEASE_ANSWERS = ".copier-answers.release.yml"
+_RELEASE_PLEASE_DIR = ".github/release-please"
+_LEGACY_RULES = frozenset({"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
+_SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message")
+# GitHub pairs a PR_TITLE merge-commit title only with these messages.
+_PR_TITLE_MESSAGES = ("PR_BODY", "BLANK")
+# The contents API lists at most this many directory entries and has no pagination.
+_CONTENTS_LIMIT = 1000
+_PAGE_SIZE = 100
+_PAGE_LIMIT = 100
+
+
+def _segments(path: str) -> str:
+    """URL-quote every segment of a path that comes from GitHub data."""
+    return "/".join(quote(segment, safe="") for segment in path.split("/"))
+
+
+def _paged(client: GitHubClient, path: str) -> list[Any]:
+    """Read every page of a list endpoint; a page that repeats the previous one ends the list."""
+    items: list[Any] = []
+    previous: list[Any] | None = None
+    separator = "&" if "?" in path else "?"
+    for page in range(1, _PAGE_LIMIT + 1):
+        chunk = client.request("GET", f"{path}{separator}per_page={_PAGE_SIZE}&page={page}")
+        if not isinstance(chunk, list):
+            raise ReconcileError(f"GitHub API returned malformed {path}: expected a list")
+        if chunk == previous:
+            return items
+        items.extend(chunk)
+        if len(chunk) < _PAGE_SIZE:
+            return items
+        previous = chunk
+    raise ReconcileError(f"GitHub API {path} has more than {_PAGE_LIMIT} pages; refusing to act on a partial list")
+
+
+def _mapping(value: Any, label: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ReconcileError(f"GitHub API returned malformed {label}: expected an object")
+    return value
+
+
+def _sha(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not _SHA.fullmatch(value):
+        raise ReconcileError(f"GitHub API returned malformed {label}: expected a commit SHA")
+    return value
+
+
+class _Run:
+    """State shared by the steps of one migration run."""
+
+    def __init__(self, client: GitHubClient, repo: str, options: Options, apply: bool) -> None:
+        self.client = client
+        self.repo = repo
+        self.options = options
+        self.apply = apply
+        self.report = Report()
+        self.checks: list[str] = []
+        self.legacy: Mapping[str, Any] | None = None
+        self._main_sha: str | None = None
+
+    def get(self, path: str) -> Any:
+        return self.client.request("GET", f"/repos/{self.repo}{path}")
+
+    def get_optional(self, path: str) -> Any:
+        """GET that returns ``None`` on 404."""
+        try:
+            return self.get(path)
+        except ReconcileError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def send(self, method: str, path: str, payload: Mapping[str, Any] | None = None) -> Any:
+        return self.client.request(method, f"/repos/{self.repo}{path}", payload)
+
+    def status(self, name: str) -> StepStatus | None:
+        return next((step.status for step in self.report.steps if step.name == name), None)
+
+    def main_sha(self) -> str:
+        if self._main_sha is None:
+            commit = _mapping(self.get(f"/commits/{branch_model.MAIN}"), "commit")
+            self._main_sha = _sha(commit.get("sha"), "commit sha")
+        return self._main_sha
+
+    def file(self, path: str, ref: str) -> str | None:
+        data = self.get_optional(f"/contents/{_segments(path)}?ref={quote(ref, safe='')}")
+        if data is None:
+            return None
+        data = _mapping(data, f"contents of {path}")
+        if data.get("type") != "file" or data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+            raise ReconcileError(f"GitHub API returned {path} at {ref} as something other than a base64 file")
+        return base64.b64decode(data["content"]).decode("utf-8")
+
+    def open_pulls(self) -> list[Mapping[str, Any]]:
+        return [_mapping(item, "pull request") for item in _paged(self.client, f"/repos/{self.repo}/pulls?state=open")]
+
+    def ruleset_detail(self, identifier: Any) -> Mapping[str, Any]:
+        if isinstance(identifier, bool) or not isinstance(identifier, int):
+            raise ReconcileError("GitHub API returned a ruleset without a numeric id")
+        return _mapping(self.get(f"/rulesets/{identifier}"), "ruleset detail")
+
+    def flow_ruleset(self, profile: str) -> Mapping[str, Any] | None:
+        existing = _find_existing(list_rulesets(self.client, self.repo), branch_model.PROFILES[profile].name)
+        return None if existing is None else self.ruleset_detail(existing.get("id"))
+
+
+def _outcome(run: _Run, changed: bool) -> StepStatus:
+    if not changed:
+        return "done"
+    return "changed" if run.apply else "would-change"
+
+
+def _branch_filters(run: _Run) -> Step:
+    listing = run.get_optional(f"/contents/.github/workflows?ref={branch_model.MAIN}")
+    if listing is None:
+        return Step("branch-filters", "done", "no workflows on main")
+    if not isinstance(listing, list):
+        raise ReconcileError("GitHub API returned .github/workflows as something other than a directory")
+    if len(listing) >= _CONTENTS_LIMIT:
+        raise Refusal(f".github/workflows lists {len(listing)} entries, more than the contents API returns; check by hand")
+    workflows: dict[str, str] = {}
+    for entry in listing:
+        entry = _mapping(entry, "workflow entry")
+        path = entry.get("path")
+        if entry.get("type") == "file" and isinstance(path, str) and path.endswith((".yml", ".yaml")):
+            text = run.file(path, branch_model.MAIN)
+            if text is None:
+                raise ReconcileError(f"{path} disappeared while it was read")
+            workflows[path] = text
+    blocking, notices = scan_filters(workflows, run.options.keep_main)
+    if blocking:
+        raise Refusal("; ".join(blocking))
+    return Step("branch-filters", "done", "; ".join(notices) or f"{len(workflows)} workflows run on dev")
+
+
+def _release_please(run: _Run) -> Step:
+    for status in ("in_progress", "queued"):
+        runs = _mapping(run.get(f"/actions/runs?branch={branch_model.MAIN}&status={status}&per_page=1"), "workflow runs")
+        if runs.get("total_count") or runs.get("workflow_runs"):
+            raise Refusal(f"a workflow run on {branch_model.MAIN} is queued or in progress; "
+                          "let it finish (a Release Please publish must complete), then re-run")
+    pulls = [pull for pull in run.open_pulls()
+             if str(_mapping(pull.get("head"), "pull request head").get("ref", "")).startswith(_RELEASE_PLEASE_HEAD)]
+    refs = [str(_mapping(item, "ref").get("ref", "")).removeprefix("refs/heads/") for item in
+            _paged(run.client, f"/repos/{run.repo}/git/matching-refs/heads/{_segments(_RELEASE_PLEASE_HEAD)}")]
+    numbers = ", ".join(f"#{pull.get('number')}" for pull in pulls)
+    if pulls and not run.options.close_release_please:
+        raise Refusal(f"Release Please PR {numbers} is open: merge it and let its publish finish, "
+                      "or pass --close-release-please")
+    if not pulls and (not refs or not run.options.close_release_please):
+        detail = f"left branches: {', '.join(refs)}" if refs else "no open Release Please PR"
+        return Step("release-please", "done", detail)
+    detail = f"close {numbers or 'no PR'}; delete {', '.join(refs) or 'no branch'}"
+    if run.apply:
+        for pull in pulls:
+            number = pull.get("number")
+            run.send("PATCH", f"/pulls/{number}", {"state": "closed"})
+            if _mapping(run.get(f"/pulls/{number}"), "pull request").get("state") != "closed":
+                raise Refusal(f"pull request #{number} is still open after closing it")
+        for ref in refs:
+            run.send("DELETE", f"/git/refs/heads/{_segments(ref)}")
+        if _paged(run.client, f"/repos/{run.repo}/git/matching-refs/heads/{_segments(_RELEASE_PLEASE_HEAD)}"):
+            raise Refusal("Release Please branches are still present after deleting them")
+    return Step("release-please", _outcome(run, True), detail)
+
+
+def _required_contexts(ruleset: Mapping[str, Any] | None) -> list[str]:
+    if ruleset is None:
+        return []
+    contexts: list[str] = []
+    for rule in ruleset.get("rules") or []:
+        rule = _mapping(rule, "ruleset rule")
+        if rule.get("type") == "required_status_checks":
+            parameters = _mapping(rule.get("parameters"), "status-check parameters")
+            for item in parameters.get("required_status_checks") or []:
+                context = _mapping(item, "status check").get("context")
+                if isinstance(context, str) and context.strip():
+                    contexts.append(context)
+    return contexts
+
+
+def _label(ruleset: Mapping[str, Any]) -> str:
+    return f"{ruleset.get('id')} ({ruleset.get('name')})"
+
+
+def _resolve_legacy(run: _Run) -> list[str]:
+    """Find the hand-made ruleset the run disables; return notices about organization rulesets."""
+    rulesets = [_mapping(item, "ruleset") for item in list_rulesets(run.client, run.repo)]
+    own = [item for item in rulesets if item.get("source_type", "Repository") == "Repository"]
+    notices = [f"organization ruleset {_label(item)} is not managed here" for item in rulesets if item not in own]
+    if run.options.legacy_ruleset is not None:
+        detail = run.get_optional(f"/rulesets/{run.options.legacy_ruleset}")
+        if detail is None:
+            raise Refusal(f"ruleset {run.options.legacy_ruleset} does not exist")
+        detail = _mapping(detail, "ruleset detail")
+        if detail.get("source_type", "Repository") != "Repository" or str(detail.get("name", "")).startswith("ci-kit/"):
+            raise Refusal(f"ruleset {_label(detail)} is not a hand-made repository ruleset")
+        run.legacy = detail
+        return notices
+    candidates = []
+    for item in own:
+        if str(item.get("name", "")).startswith("ci-kit/") or item.get("target") != "branch":
+            continue
+        detail = run.ruleset_detail(item.get("id"))
+        ref_name = _mapping(_mapping(detail.get("conditions"), "ruleset conditions").get("ref_name"), "ref_name")
+        include = ref_name.get("include") or []
+        if "~DEFAULT_BRANCH" in include or f"refs/heads/{branch_model.MAIN}" in include:
+            candidates.append(detail)
+    if len(candidates) > 1:
+        raise Refusal(f"several hand-made rulesets protect {branch_model.MAIN}: "
+                      f"{', '.join(_label(item) for item in candidates)}; pass --legacy-ruleset ID")
+    run.legacy = candidates[0] if candidates else None
+    return notices
+
+
+def _guard_legacy(legacy: Mapping[str, Any]) -> None:
+    """Refuse when disabling the legacy ruleset would drop protection the flow rulesets do not carry."""
+    types: list[str] = []
+    for rule in legacy.get("rules") or []:
+        rule = _mapping(rule, "ruleset rule")
+        types.append(str(rule.get("type")))
+        if rule.get("type") == "pull_request":
+            approvals = _mapping(rule.get("parameters") or {}, "pull_request parameters").get(
+                "required_approving_review_count") or 0
+            if approvals > branch_model.FLEET_APPROVALS:
+                plural = "" if approvals == 1 else "s"
+                raise Refusal(f"ruleset {_label(legacy)} requires {approvals} approval{plural}; the flow rulesets "
+                              f"require {branch_model.FLEET_APPROVALS}. Change it by hand first, then re-run.")
+    extra = sorted(set(types) - _LEGACY_RULES)
+    if extra:
+        raise Refusal(f"ruleset {_label(legacy)} has rules the flow rulesets do not have: {', '.join(extra)}. "
+                      "Move or remove them by hand first, then re-run.")
+
+
+def _reconcile_profile(run: _Run, profile: str, checks: list[str], revision: str | None,
+                       allow_unpublished: list[str]) -> Step:
+    name = f"ruleset-{profile}"
+    try:
+        result = reconcile(run.client, run.repo, None, checks, revision, "active", not run.apply, profile=profile,
+                           approvals=branch_model.FLEET_APPROVALS, allow_unpublished=allow_unpublished)
+    except ReconcileError as exc:
+        if "not published" in str(exc):
+            raise Refusal(f"{exc}; pass --checks-revision with the head SHA of a recent pull request") from exc
+        raise
+    action = result.get("action")
+    return Step(name, _outcome(run, action != "noop"), f"{branch_model.PROFILES[profile].name}: {action}")
+
+
+def _ruleset_main(run: _Run) -> Step:
+    notices = _resolve_legacy(run)
+    if run.legacy is not None and run.legacy.get("enforcement") != "disabled":
+        _guard_legacy(run.legacy)
+    checks = list(run.options.checks) or _required_contexts(run.legacy) or _required_contexts(run.flow_ruleset("dev"))
+    run.checks = sorted(set(checks) - {branch_model.GUARD_CONTEXT})
+    if not run.checks:
+        raise Refusal("no required checks found on a legacy ruleset or ci-kit/flow/dev; pass --check")
+    revision = run.options.checks_revision or run.main_sha()
+    step = _reconcile_profile(run, "main", [*run.checks, branch_model.GUARD_CONTEXT], revision,
+                              [branch_model.GUARD_CONTEXT])
+    return Step(step.name, step.status, "; ".join([step.detail, *notices]))
+
+
+def _dev_branch(run: _Run) -> Step:
+    dev = branch_model.DEV
+    if run.get_optional(f"/git/ref/heads/{dev}") is not None:
+        compare = _mapping(run.get(f"/compare/{dev}...{branch_model.MAIN}"), "comparison")
+        if compare.get("status") not in ("behind", "identical"):
+            raise Refusal(f"{dev} exists but lacks commits of {branch_model.MAIN} (compare status "
+                          f"{compare.get('status')}); merge {branch_model.MAIN} into {dev} first")
+        return Step("dev-branch", "done", f"{dev} contains {branch_model.MAIN}")
+    sha = run.main_sha()
+    if run.apply:
+        run.send("POST", "/git/refs", {"ref": f"refs/heads/{dev}", "sha": sha})
+        readback = _mapping(run.get(f"/git/ref/heads/{dev}"), "ref")
+        if _mapping(readback.get("object"), "ref object").get("sha") != sha:
+            raise Refusal(f"{dev} readback does not point at {sha}")
+    return Step("dev-branch", _outcome(run, True), f"create {dev} at {sha}")
+
+
+def _desired_settings(current: Mapping[str, Any]) -> dict[str, Any]:
+    message = current.get("merge_commit_message")
+    return {**branch_model.REPOSITORY_SETTINGS,
+            "merge_commit_message": message if message in _PR_TITLE_MESSAGES else "PR_BODY"}
+
+
+def _settings(run: _Run) -> Step:
+    current = _mapping(run.get(""), "repository")
+    desired = _desired_settings(current)
+    differ = sorted(key for key, value in desired.items() if current.get(key) != value)
+    if not differ:
+        return Step("settings", "done", "merge settings match")
+    if run.apply:
+        run.report.settings_before = {key: current.get(key) for key in _SETTINGS_KEYS}
+        run.send("PATCH", "", desired)
+        readback = _mapping(run.get(""), "repository")
+        wrong = sorted(key for key, value in desired.items() if readback.get(key) != value)
+        if wrong:
+            raise Refusal(f"repository settings readback differs for {', '.join(wrong)}")
+    return Step("settings", _outcome(run, True), f"set {', '.join(differ)}")
+
+
+def _default_branch(run: _Run) -> Step:
+    dev = branch_model.DEV
+    if _mapping(run.get(""), "repository").get("default_branch") == dev:
+        return Step("default-branch", "done", f"default branch is {dev}")
+    if run.status("ruleset-main") != "would-change":
+        main_ruleset = run.flow_ruleset("main")
+        if main_ruleset is None or main_ruleset.get("enforcement") != "active":
+            raise Refusal(f"{branch_model.PROFILES['main'].name} is not active: protect main first")
+    if run.apply:
+        run.send("PATCH", "", {"default_branch": dev})
+        if _mapping(run.get(""), "repository").get("default_branch") != dev:
+            raise Refusal(f"default branch readback is not {dev}")
+    return Step("default-branch", _outcome(run, True), f"switch the default branch to {dev}")
+
+
+def _legacy_ruleset(run: _Run) -> Step:
+    if run.legacy is None:
+        return Step("legacy-ruleset", "done", "no hand-made ruleset protects main")
+    legacy = run.ruleset_detail(run.legacy.get("id"))
+    label = _label(legacy)
+    if legacy.get("enforcement") == "disabled":
+        return Step("legacy-ruleset", "done", f"ruleset {label} is disabled")
+    if run.apply:
+        payload = {key: legacy[key] for key in ("name", "target", "conditions", "rules", "bypass_actors") if key in legacy}
+        run.send("PUT", f"/rulesets/{legacy['id']}", {**payload, "enforcement": "disabled"})
+        if run.ruleset_detail(legacy["id"]).get("enforcement") != "disabled":
+            raise Refusal(f"ruleset {label} readback is not disabled")
+    return Step("legacy-ruleset", _outcome(run, True), f"disable ruleset {label}")
+
+
+def _retarget(run: _Run) -> Step:
+    numbers = []
+    for pull in run.open_pulls():
+        head = str(_mapping(pull.get("head"), "pull request head").get("ref", ""))
+        base = _mapping(pull.get("base"), "pull request base").get("ref")
+        if base == branch_model.MAIN and not head.startswith((branch_model.RELEASE_PREFIX, "release-please--")):
+            numbers.append(pull.get("number"))
+    if not numbers:
+        return Step("retarget", "done", f"no open pull request to retarget into {branch_model.DEV}")
+    if run.apply:
+        for number in numbers:
+            run.send("PATCH", f"/pulls/{number}", {"base": branch_model.DEV})
+            readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
+            if _mapping(readback.get("base"), "pull request base").get("ref") != branch_model.DEV:
+                raise Refusal(f"pull request #{number} readback does not target {branch_model.DEV}")
+    return Step("retarget", _outcome(run, True), f"retarget {', '.join(f'#{n}' for n in numbers)} to {branch_model.DEV}")
+
+
+def _flow_pr(run: _Run) -> Step:
+    ref = branch_model.MAIN if run.status("dev-branch") == "would-change" else branch_model.DEV
+    text = run.file(_RELEASE_ANSWERS, ref)
+    if text is None:
+        raise Refusal(f"no {_RELEASE_ANSWERS} at {ref}: the release module is not installed")
+    try:
+        answers = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise Refusal(f"{_RELEASE_ANSWERS} at {ref} is not valid YAML") from exc
+    if not isinstance(answers, Mapping):
+        raise Refusal(f"{_RELEASE_ANSWERS} at {ref} is not a mapping")
+    has_release_please = run.get_optional(f"/contents/{_segments(_RELEASE_PLEASE_DIR)}?ref={quote(ref, safe='')}") is not None
+    if answers.get("release_flow") == "branch" and not has_release_please:
+        return Step("flow-pr", "done", f"{ref} runs release_flow: branch")
+    config_text = run.file(f"{_RELEASE_PLEASE_DIR}/config.json", ref)
+    if config_text is not None:
+        try:
+            config = json.loads(config_text)
+        except json.JSONDecodeError as exc:
+            raise Refusal(f"{_RELEASE_PLEASE_DIR}/config.json at {ref} is not valid JSON") from exc
+        if not isinstance(config, Mapping):
+            raise Refusal(f"{_RELEASE_PLEASE_DIR}/config.json at {ref} is not an object")
+        run.report.derived_answers = derive_release_answers(config, run.file("version.txt", ref) is not None)
+    elif answers.get("release_flow") != "branch":
+        raise Refusal(f"no {_RELEASE_PLEASE_DIR}/config.json at {ref} to derive the answers from")
+    return Step("flow-pr", "pending", f"open the flow PR into {branch_model.DEV} with these answers "
+                                      f"and `git rm -r {_RELEASE_PLEASE_DIR}/`")
+
+
+def _peeled_tag(run: _Run, tag: str) -> str | None:
+    """Return the commit a tag points at, peeling annotated tags; ``None`` when the tag is absent."""
+    data = run.get_optional(f"/git/ref/tags/{_segments(tag)}")
+    if data is None:
+        return None
+    target = _mapping(_mapping(data, "ref").get("object"), "ref object")
+    for _ in range(_PAGE_LIMIT):
+        sha = _sha(target.get("sha"), f"tag {tag}")
+        if target.get("type") != "tag":
+            return sha
+        target = _mapping(_mapping(run.get(f"/git/tags/{sha}"), "tag object").get("object"), "tag target")
+    raise ReconcileError(f"tag {tag} nests more than {_PAGE_LIMIT} tag objects")
+
+
+def _baseline_tag(run: _Run) -> Step:
+    tag, source = run.options.baseline_tag, run.options.baseline_from
+    assert tag is not None and source is not None
+    sha = _peeled_tag(run, source)
+    if sha is None:
+        raise Refusal(f"tag {source} does not exist")
+    present = _peeled_tag(run, tag)
+    if present == sha:
+        return Step("baseline-tag", "done", f"{tag} points at {sha}")
+    if present is not None:
+        raise Refusal(f"{tag} already points at {present}, not {sha}; a tag is never moved")
+    if run.apply:
+        run.send("POST", "/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
+        if _peeled_tag(run, tag) != sha:
+            raise Refusal(f"{tag} readback does not point at {sha}")
+    return Step("baseline-tag", _outcome(run, True), f"create {tag} at {sha} ({source})")
+
+
+def migrate(client: GitHubClient, repo: str, options: Options, *, apply: bool) -> Report:
+    """Run the forward steps in order; the first refusal stops the run."""
+    run = _Run(client, repo, options, apply)
+    steps: list[tuple[str, Callable[[_Run], Step]]] = [
+        ("branch-filters", _branch_filters),
+        ("release-please", _release_please),
+        ("ruleset-main", _ruleset_main),
+        ("dev-branch", _dev_branch),
+        ("settings", _settings),
+        ("default-branch", _default_branch),
+        ("ruleset-dev", lambda run: _reconcile_profile(run, "dev", run.checks,
+                                                       run.options.checks_revision or run.main_sha(), [])),
+        ("ruleset-release", lambda run: _reconcile_profile(run, "release", [], None, [])),
+        ("ruleset-tags", lambda run: _reconcile_profile(run, "tags", [], None, [])),
+        ("legacy-ruleset", _legacy_ruleset),
+        ("retarget", _retarget),
+        ("flow-pr", _flow_pr),
+    ]
+    if options.baseline_tag is not None:
+        steps.append(("baseline-tag", _baseline_tag))
+    for name, step in steps:
+        try:
+            run.report.steps.append(step(run))
+        except (ReconcileError, Refusal) as exc:
+            run.report.steps.append(Step(name, "refused", str(exc)))
+            return run.report
+        except Exception as exc:  # noqa: BLE001 - the report collected so far must survive any failure
+            run.report.steps.append(Step(name, "refused", f"unexpected {type(exc).__name__}: {exc}"))
+            return run.report
+    pending = any(step.status == "pending" for step in run.report.steps)
+    run.report.steps.append(Step(
+        "next", "pending" if pending else "done",
+        f"{'finish the pending steps, then ' if pending else ''}run `ci-kit release doctor --repository {repo}`, "
+        f"then dispatch Release on {branch_model.DEV} with dry-run: true",
+    ))
+    return run.report
+
+
+def exit_code(report: Report) -> int:
+    """Map a report to the exit status: 2 refused, 3 a manual step pending, else 0."""
+    if any(step.status == "refused" for step in report.steps):
+        return 2
+    return 3 if any(step.status == "pending" for step in report.steps) else 0
 
 
 def parser() -> argparse.ArgumentParser:
@@ -190,7 +689,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Validate the arguments and the token; exit status 2 on refusal."""
+    """Run the migration and print its report; exit status from the step statuses."""
     command = parser()
     args = command.parse_args(argv)
     if not _REPO.fullmatch(args.repo):
@@ -203,7 +702,28 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         print("ERROR: set GH_TOKEN or GITHUB_TOKEN; credentials are never accepted as CLI arguments", file=sys.stderr)
         return 2
-    return 0
+    if args.rollback:
+        print("ERROR: --rollback is not available in this version of the script", file=sys.stderr)
+        return 2
+    options = Options(
+        checks=tuple(args.checks), checks_revision=args.checks_revision, legacy_ruleset=args.legacy_ruleset,
+        keep_main=tuple(args.keep_main), close_release_please=args.close_release_please,
+        baseline_tag=args.baseline_tag, baseline_from=args.baseline_from, rollback=args.rollback,
+        settings_from=args.settings_from, report=args.report,
+    )
+    report = migrate(GitHubClient(token), args.repo, options, apply=args.apply)
+    text = json.dumps(asdict(report), indent=2, sort_keys=True)
+    print(text)
+    if args.report:
+        try:
+            Path(args.report).write_text(text + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"ERROR: cannot write --report {args.report}: {exc}", file=sys.stderr)
+            return 2
+    refused = [step for step in report.steps if step.status == "refused"]
+    if refused:
+        print(f"ERROR: {refused[0].name}: {refused[0].detail}", file=sys.stderr)
+    return exit_code(report)
 
 
 if __name__ == "__main__":
