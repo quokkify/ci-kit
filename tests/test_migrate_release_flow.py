@@ -262,6 +262,9 @@ class CliTest(TestCase):
 
 REPO = "acme/widgets"
 PREFIX = f"/repos/{REPO}"
+# Measured: GitHub rejects a COMMIT_OR_PR_TITLE squash title sent without a message, and a pair outside this list.
+SQUASH_PAIRS = {("PR_TITLE", "PR_BODY"), ("PR_TITLE", "BLANK"), ("PR_TITLE", "COMMIT_MESSAGES"),
+                ("COMMIT_OR_PR_TITLE", "COMMIT_MESSAGES")}
 MAIN_SHA = "a" * 40
 GUARD = "Release guard / verify"
 GENERATED = "on:\n  pull_request:\n    branches: [dev, main]\n  push:\n    branches: [dev, main]\n"
@@ -326,6 +329,10 @@ class FakeGitHub:
         self.compare: dict[str, str] = {}
         self.on_mutation: Any = None
         self.calls: list[tuple[str, str, Any]] = []
+        # GitHub serves the old values for a while after a PATCH: path -> GET answers that stay stale.
+        self.read_lag: dict[str, int] = {}
+        self.stale: dict[str, list[Any]] = {}
+        self.patch_ignores: set[str] = set()
 
     def add_pull(self, number: int, head: str, base: str = "main", *, head_repo: str = REPO) -> None:
         self.pulls[number] = {"number": number, "state": "open", "head": {"ref": head, "repo": {"full_name": head_repo}},
@@ -346,8 +353,21 @@ class FakeGitHub:
         size, page = int(query.get("per_page", "30")), int(query.get("page", "1"))
         return items[(page - 1) * size:page * size]
 
+    def _snapshot(self, path: str) -> Any:
+        if path == PREFIX:
+            return dict(self.repo)
+        return copy.deepcopy(self.pulls[int(path.rsplit("/", 1)[1])])
+
     def request(self, method: str, path: str, payload: Any = None) -> Any:
+        stale = self.stale.get(path)
+        if method == "GET" and stale is not None and stale[0] > 0:
+            self.calls.append((method, path, None))
+            stale[0] -= 1
+            return copy.deepcopy(stale[1])
+        before = self._snapshot(path) if method == "PATCH" and self.read_lag.get(path) else None
         result = self._request(method, path, payload)
+        if before is not None:
+            self.stale[path] = [self.read_lag[path], before]
         if method != "GET" and self.on_mutation is not None:
             self.on_mutation(method, path)
         return result
@@ -365,7 +385,11 @@ class FakeGitHub:
         route = (method, *rest[:2])
         if rest == []:
             if method == "PATCH":
-                self.repo.update(payload)
+                pair = (payload.get("squash_merge_commit_title"), payload.get("squash_merge_commit_message"))
+                unpaired = pair == ("COMMIT_OR_PR_TITLE", None) and "squash_merge_commit_message" not in payload
+                if unpaired or (None not in pair and pair not in SQUASH_PAIRS):
+                    raise module.ReconcileError("invalid_squash_commit_setting_combo", status=422)
+                self.repo.update({key: value for key, value in payload.items() if key not in self.patch_ignores})
             if method in ("GET", "PATCH"):
                 return dict(self.repo)
         elif route[:2] == ("GET", "contents"):
@@ -481,8 +505,25 @@ def checks_of(fake: FakeGitHub, name: str) -> tuple[list[str], bool]:
             parameters["strict_required_status_checks_policy"])
 
 
-def migrate(fake: FakeGitHub, *, apply: bool, **options: Any) -> Any:
-    return module.migrate(fake, REPO, module.Options(**options), apply=apply)
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _timing(clock: FakeClock | None) -> dict[str, Any]:
+    return {} if clock is None else {"clock": clock.clock, "sleep": clock.sleep}
+
+
+def migrate(fake: FakeGitHub, *, apply: bool, clock: FakeClock | None = None, **options: Any) -> Any:
+    return module.migrate(fake, REPO, module.Options(**options), apply=apply, **_timing(clock))
 
 
 class MigrateTest(TestCase):
@@ -515,7 +556,8 @@ class MigrateTest(TestCase):
         self.assertEqual(checks_of(fake, "ci-kit/flow/dev"), (["Validate"], False))
         self.assertIs(report.settings_before["allow_rebase_merge"], True)
         self.assertEqual(report.settings_before["merge_commit_message"], "PR_BODY")
-        self.assertEqual(len(report.settings_before), 8)
+        self.assertEqual(report.settings_before["squash_merge_commit_message"], "BLANK")
+        self.assertEqual(len(report.settings_before), 9)
         self.assertEqual(fake.pulls[1]["base"]["ref"], "dev")
         self.assertEqual(report.steps[-1].name, "next")
         self.assertIn(f"ci-kit release doctor --repository {REPO}", report.steps[-1].detail)
@@ -990,6 +1032,25 @@ class MigrateCliTest(TestCase):
         self.assertEqual(written["repository"], REPO)
         self.assertIsNone(written["settings_before"])
 
+    def test_pre_fix_report_is_overwritten_with_a_note(self) -> None:
+        # Known limit: a report written before squash_merge_commit_message was recorded is not carried over.
+        fake = ready_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            argv = ["--repo", REPO, "--apply", "--report", str(report_path)]
+            self.run_main(fake, argv)
+            old = json.loads(report_path.read_text())
+            del old["settings_before"]["squash_merge_commit_message"]
+            self.assertEqual(len(old["settings_before"]), 8)
+            report_path.write_text(json.dumps(old))
+            code, _, err = self.run_main(fake, argv)
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(written["repository"], REPO)
+        self.assertIsNone(written["settings_before"])
+        self.assertIn(f"NOTE: overwriting --report {report_path}; its settings are not carried over", err)
+        self.assertIn("missing: squash_merge_commit_message", err)
+
     def test_report_without_a_repository_is_not_carried_over(self) -> None:
         # Regression guard: a file holding only planted settings must not be relabelled as this repository's report.
         fake = ready_repo()
@@ -1092,8 +1153,8 @@ def converged() -> tuple[FakeGitHub, Any]:
     return fake, report
 
 
-def rollback(fake: FakeGitHub, *, apply: bool, **options: Any) -> Any:
-    return module.rollback(fake, REPO, module.Options(rollback=True, **options), apply=apply)
+def rollback(fake: FakeGitHub, *, apply: bool, clock: FakeClock | None = None, **options: Any) -> Any:
+    return module.rollback(fake, REPO, module.Options(rollback=True, **options), apply=apply, **_timing(clock))
 
 
 def main_is_protected(fake: FakeGitHub) -> bool:
@@ -1369,6 +1430,175 @@ class RollbackTest(TestCase):
             self.assertEqual(module.main(["--repo", REPO, "--rollback", "--apply", "--settings-from", settings]), 3)
         self.assertEqual(fake.repo["default_branch"], "main")
         self.assertIn("merge-dev", out.getvalue())
+
+
+def repo_patches(fake: FakeGitHub) -> list[dict[str, Any]]:
+    return [call[2] for call in fake.calls if call[:2] == ("PATCH", PREFIX)]
+
+
+class ReadbackLagTest(TestCase):
+    """Regression guards: GitHub answers GET with the old values for seconds after an accepted PATCH."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.clock = FakeClock()
+
+    def settings_file(self, report: Any) -> str:
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps(module.asdict(report)))
+        return str(path)
+
+    def test_forward_readbacks_wait_out_the_lag(self) -> None:
+        fake = ready_repo()
+        fake.read_lag = {PREFIX: 3, f"{PREFIX}/pulls/1": 3}
+        report = migrate(fake, apply=True, clock=self.clock)
+        self.assertEqual(module.exit_code(report), 0, report)
+        for name in ("settings", "default-branch", "retarget"):
+            self.assertEqual(statuses(report)[name], "changed", name)
+        self.assertEqual(self.clock.sleeps, [module.READBACK_POLL_SECONDS] * 9)
+
+    def test_settings_readback_refuses_after_the_bound(self) -> None:
+        fake = ready_repo()
+        fake.read_lag = {PREFIX: 1000}
+        report = migrate(fake, apply=True, clock=self.clock)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("settings", "refused"))
+        self.assertIn("repository settings readback differs for allow_auto_merge, allow_rebase_merge",
+                      report.steps[-1].detail)
+        self.assertEqual(sum(self.clock.sleeps), module.READBACK_WAIT_SECONDS)
+        patch_index = max(i for i, call in enumerate(fake.calls) if call[0] == "PATCH")
+        reads = [call for call in fake.calls[patch_index + 1:] if call[:2] == ("GET", PREFIX)]
+        self.assertEqual(len(reads), 1 + module.READBACK_WAIT_SECONDS // module.READBACK_POLL_SECONDS)
+
+    def test_a_patch_response_that_differs_refuses_at_once(self) -> None:
+        fake = ready_repo()
+        fake.patch_ignores = {"allow_auto_merge"}
+        report = migrate(fake, apply=True, clock=self.clock)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("settings", "refused"))
+        self.assertIn("allow_auto_merge", report.steps[-1].detail)
+        self.assertNotIn("readback", report.steps[-1].detail)
+        self.assertEqual(self.clock.sleeps, [])
+        self.assertEqual(fake.calls[-1][:2], ("PATCH", PREFIX))
+
+    def test_no_extra_read_without_lag(self) -> None:
+        fake = ready_repo()
+        report = migrate(fake, apply=True, clock=self.clock)
+        self.assertEqual(module.exit_code(report), 0, report)
+        self.assertEqual(self.clock.sleeps, [])
+        settings, switch = [i for i, call in enumerate(fake.calls) if call[:2] == ("PATCH", PREFIX)]
+        reads = [call for call in fake.calls[settings + 1:switch] if call[:2] == ("GET", PREFIX)]
+        self.assertEqual(len(reads), 2, "one settings readback, one read of the default-branch step")
+
+    def test_retarget_readback_refuses_after_the_bound(self) -> None:
+        fake = ready_repo()
+        fake.read_lag = {f"{PREFIX}/pulls/1": 1000}
+        report = migrate(fake, apply=True, clock=self.clock)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("retarget", "refused"))
+        self.assertIn("pull request #1 readback does not target dev", report.steps[-1].detail)
+        self.assertEqual(sum(self.clock.sleeps), module.READBACK_WAIT_SECONDS)
+
+    def test_closing_release_please_waits_out_the_lag(self) -> None:
+        fake = FakeGitHub()
+        fake.add_pull(9, "release-please--branches--main")
+        fake.read_lag = {f"{PREFIX}/pulls/9": 2}
+        report = migrate(fake, apply=True, clock=self.clock, close_release_please=True)
+        self.assertEqual(statuses(report)["release-please"], "changed", report)
+        self.assertEqual(fake.pulls[9]["state"], "closed")
+        self.assertEqual(self.clock.sleeps[:2], [module.READBACK_POLL_SECONDS] * 2)
+
+    def test_rollback_readbacks_wait_out_the_lag(self) -> None:
+        fake, forward = converged()
+        fake.read_lag = {PREFIX: 3, f"{PREFIX}/pulls/50": 3}
+        report = rollback(fake, apply=True, clock=self.clock, settings_from=self.settings_file(forward))
+        self.assertNotIn("refused", statuses(report).values(), report)
+        for name in ("default-branch", "retarget", "settings"):
+            self.assertEqual(statuses(report)[name], "changed", name)
+        self.assertEqual(self.clock.sleeps, [module.READBACK_POLL_SECONDS] * 9)
+        for key, value in forward.settings_before.items():
+            self.assertEqual(fake.repo[key], value, key)
+
+    def test_rollback_default_branch_readback_refuses_after_the_bound(self) -> None:
+        fake, forward = converged()
+        fake.read_lag = {PREFIX: 1000}
+        report = rollback(fake, apply=True, clock=self.clock, settings_from=self.settings_file(forward))
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("default-branch", "refused"))
+        self.assertIn("default branch readback is not main", report.steps[-1].detail)
+        self.assertEqual(sum(self.clock.sleeps), module.READBACK_WAIT_SECONDS)
+
+
+class SquashSettingsTest(TestCase):
+    """Regression guards: GitHub rejects a COMMIT_OR_PR_TITLE squash title sent without its message (HTTP 422)."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def github_defaults(self) -> FakeGitHub:
+        fake = ready_repo()
+        fake.repo.update({"squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+                          "squash_merge_commit_message": "COMMIT_MESSAGES"})
+        return fake
+
+    def test_forward_sends_the_current_valid_message(self) -> None:
+        fake = ready_repo()
+        report = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(report), 0, report)
+        (payload,) = [p for p in repo_patches(fake) if "squash_merge_commit_title" in p]
+        self.assertEqual((payload["squash_merge_commit_title"], payload["squash_merge_commit_message"]),
+                         ("PR_TITLE", "BLANK"))
+
+    def test_forward_from_github_defaults_records_and_pairs_the_message(self) -> None:
+        fake = self.github_defaults()
+        report = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(report), 0, report)
+        self.assertEqual(report.settings_before["squash_merge_commit_title"], "COMMIT_OR_PR_TITLE")
+        self.assertEqual(report.settings_before["squash_merge_commit_message"], "COMMIT_MESSAGES")
+        self.assertEqual((fake.repo["squash_merge_commit_title"], fake.repo["squash_merge_commit_message"]),
+                         ("PR_TITLE", "COMMIT_MESSAGES"))
+
+    def test_an_unpaired_message_becomes_commit_messages(self) -> None:
+        fake = ready_repo()
+        fake.repo["squash_merge_commit_message"] = "SOMETHING_NEW"
+        report = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(report), 0, report)
+        self.assertEqual(fake.repo["squash_merge_commit_message"], "COMMIT_MESSAGES")
+        self.assertIn("squash_merge_commit_message", next(s for s in report.steps if s.name == "settings").detail)
+
+    def test_matching_settings_with_a_valid_message_send_no_patch(self) -> None:
+        fake = ready_repo()
+        fake.repo.update({**module.branch_model.REPOSITORY_SETTINGS, "squash_merge_commit_message": "PR_BODY"})
+        report = migrate(fake, apply=True)
+        self.assertEqual(statuses(report)["settings"], "done")
+        self.assertFalse([p for p in repo_patches(fake) if "default_branch" not in p])
+        self.assertIsNone(report.settings_before)
+
+    def test_rollback_restores_title_and_message_together(self) -> None:
+        fake = self.github_defaults()
+        forward = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(forward), 0, forward)
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps(module.asdict(forward)))
+        fake.refs["heads/dev"] = {"sha": "9" * 40, "type": "commit"}
+        fake.calls.clear()
+        report = rollback(fake, apply=True, settings_from=str(path))
+        self.assertEqual(statuses(report)["settings"], "changed", report)
+        (payload,) = [p for p in repo_patches(fake) if "default_branch" not in p]
+        self.assertEqual((payload["squash_merge_commit_title"], payload["squash_merge_commit_message"]),
+                         ("COMMIT_OR_PR_TITLE", "COMMIT_MESSAGES"))
+        self.assertEqual(fake.repo["squash_merge_commit_title"], "COMMIT_OR_PR_TITLE")
+
+    def test_settings_file_without_the_squash_message_refuses(self) -> None:
+        fake, forward = converged()
+        settings = {key: value for key, value in forward.settings_before.items()
+                    if key != "squash_merge_commit_message"}
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps({"repository": REPO, "settings_before": settings}))
+        report = rollback(fake, apply=True, settings_from=str(path))
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("settings", "refused")])
+        self.assertIn("missing: squash_merge_commit_message", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
 
 
 class DoctorOverMigrationTest(TestCase):

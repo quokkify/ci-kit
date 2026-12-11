@@ -102,7 +102,8 @@ ruleset. `--revision` is needed only when a required check must be preflighted.
 the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
 every change back, and `--rollback` reverses it. Keep the `--report` file of the
 forward run: it records the merge settings found before the migration changed
-them (`null` when it changed none). A later run, forward or rollback, that writes
+them, the squash commit title and message among them, which the rollback restores
+together (`null` when it changed none). A later run, forward or rollback, that writes
 to the same `--report` path and records no settings of its own keeps the recorded
 value when the file names the same repository. The file is the input of
 `--settings-from` on rollback, which refuses another repository's report and a
