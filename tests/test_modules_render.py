@@ -543,6 +543,19 @@ class ModuleOptionsTests(unittest.TestCase):
                      f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
             self.assertIn(text, guide)
         self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
+        setup = guide[guide.index("\n### One-time setup\n"):guide.index("\n### Normal release\n")]
+        for text in ("`release_flow: branch`", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
+                     "`ci-kit/flow/tags`", "`Release guard / verify`", "`.github/release-please/`",
+                     "`scripts/migrate_release_flow.py`", "ci-kit release doctor --repository"):
+            self.assertIn(text, setup)
+        self.assertLess(setup.index("ci-kit release doctor --repository"), setup.index("RELEASE_APP_PRIVATE_KEY"))
+        failures = guide[guide.index("\n### When a job fails\n"):guide.index("\n## Check the installation\n")]
+        for text in ("the run exits with code 3", "`Mint release token` failed because the organization variable "
+                     "`RELEASE_APP_CLIENT_ID` is empty"):
+            self.assertIn(text, failures)
+        hotfix = guide[guide.index("\n### Hotfix\n"):guide.index("\n### Roll forward\n")]
+        self.assertIn("out of date", hotfix)
+        self.assertNotIn("demands it", hotfix)
 
     def test_gitleaks_options_render(self) -> None:
         template = shared_template_repo()
