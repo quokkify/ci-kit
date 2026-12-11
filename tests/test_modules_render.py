@@ -270,11 +270,36 @@ class ModuleRenderTests(unittest.TestCase):
             "schema_version: 1\n"
             "flow: branch\n"
             "bump_minor_pre_major: true\n"
-            'release_types: ["feat", "fix", "deps", "perf", "refactor", "revert", "chore"]\n'
+            "release_types:\n"
+            '  - "feat"\n  - "fix"\n  - "deps"\n  - "perf"\n  - "refactor"\n  - "revert"\n  - "chore"\n'
             "version_files: []\n"
             "publish_workflow: null\n"
-            'publish_permissions: {"contents": "read"}\n'
+            "publish_permissions:\n"
+            '  contents: "read"\n'
         ))
+
+    def test_branch_flow_declaration_uses_block_style(self) -> None:
+        # Regression guard: flow-style lists and mappings failed `prettier --check` in consumers.
+        dest = self.render_branch(
+            release_version_files=[{"path": "version.txt", "kind": "plain"}, {"path": "build.gradle.kts", "kind": "annotated"}],
+            release_publish_workflow=".github/workflows/publish.yml",
+            release_publish_permissions={"contents": "read", "packages": "write"},
+        )
+        text = (dest / ".ci/modules/release.yml").read_text()
+        self.assertIn(
+            "version_files:\n"
+            '  - path: "version.txt"\n    kind: "plain"\n'
+            '  - path: "build.gradle.kts"\n    kind: "annotated"\n'
+            'publish_workflow: ".github/workflows/publish.yml"\n'
+            "publish_permissions:\n"
+            '  contents: "read"\n  packages: "write"\n',
+            text,
+        )
+        self.assertNotRegex(text, r"[\[{]\S")
+        config = load_config(dest)
+        self.assertEqual(config.version_files, (VersionFile("version.txt", "plain"), VersionFile("build.gradle.kts", "annotated")))
+        self.assertEqual(dict(config.publish_permissions), {"contents": "read", "packages": "write"})
+        jsonschema.validate(yaml.safe_load(text), self.load_schema("release", 1))
 
     def test_branch_flow_declaration_does_not_drift(self) -> None:
         dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0", "release_flow": "branch"}})
@@ -552,6 +577,13 @@ class ModuleOptionsTests(unittest.TestCase):
                      f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
             self.assertIn(text, guide)
         self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
+        # Regression guard: the recovery table failed `prettier --check` in consumers; its cells
+        # hold version-dependent links, so no fixed column alignment survives a template update.
+        lines = guide.splitlines()
+        tables = [index for index, line in enumerate(lines) if line.startswith("|") and not lines[index - 1].startswith("|")]
+        self.assertIn(lines.index("| Job | Failure leaves | Recovery | Code |"), tables)
+        for start in tables:
+            self.assertEqual(lines[start - 2:start], ["", "<!-- prettier-ignore -->"], lines[start])
         setup = guide[guide.index("\n### One-time setup\n"):guide.index("\n### Normal release\n")]
         for text in ("`release_flow: branch`", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
                      "`ci-kit/flow/tags`", "`Release guard / verify`", "`.github/release-please/`",

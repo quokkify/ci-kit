@@ -113,6 +113,7 @@ A merged pull request's body stays a release input until its release is merged; 
 
 The toolkit's jobs are safe to re-run. The message names the cause; a re-run fixes only a transient failure (a GitHub API error, a cancelled run).
 
+<!-- prettier-ignore -->
 | Job | Failure leaves | Recovery | Code |
 |---|---|---|---|
 | `create-release-branch` | nothing: the run was not started from `dev` | Run the `Release` workflow from `dev`. | [`CIK-REL-001`](https://github.com/quokkify/ci-kit/blob/{{ toolkit_version }}/docs/errors/CIK-REL-001.md) |
