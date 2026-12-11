@@ -12,7 +12,7 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError, URLError
@@ -33,7 +33,7 @@ class ReconcileError(RuntimeError):
 
 @dataclass
 class GitHubClient:
-    token: str
+    token: str = field(repr=False)
     api_base: str = "https://api.github.com"
 
     def request(self, method: str, path: str, payload: Mapping[str, Any] | None = None) -> Any:
@@ -88,14 +88,8 @@ def _pull_request_rule(approvals: int, merge_methods: Sequence[str] | None) -> d
     """Build the pull_request rule; without merge_methods the field is omitted (GitHub's default)."""
     if isinstance(approvals, bool) or not isinstance(approvals, int) or approvals < 0:
         raise ReconcileError("--approvals must be a non-negative integer")
-    parameters: dict[str, Any] = {
-        "required_approving_review_count": approvals,
-        "dismiss_stale_reviews_on_push": True,
-        "require_code_owner_review": False,
-        # With zero approvals a last-push approval would still demand a second person.
-        "require_last_push_approval": approvals > 0,
-        "required_review_thread_resolution": False,
-    }
+    parameters: dict[str, Any] = {"required_approving_review_count": approvals, **branch_model.PULL_REQUEST_FLAGS}
+    parameters["require_last_push_approval"] = approvals > 0
     if merge_methods is not None:
         methods = list(merge_methods)
         if not methods or any(method not in branch_model.MERGE_METHODS for method in methods):
@@ -189,6 +183,7 @@ def build_profile_desired(profile: str, checks: list[str], mode: str, *, approva
         "enforcement": mode,
         "conditions": {"ref_name": {"include": [spec.include], "exclude": []}},
         "rules": rules,
+        "bypass_actors": [],
     }
 
 
@@ -241,6 +236,11 @@ def _policy_view(value: Mapping[str, Any]) -> dict[str, Any]:
                     "tool", "alerts_threshold", "security_alerts_threshold")}
                 for tool in tools
             ]}
+        elif rule_type == "update":
+            params = rule.get("parameters") or {}
+            params = _require_mapping(params, "update parameters")
+            item = {"type": rule_type, "parameters": {
+                "update_allows_fetch_and_merge": bool(params.get("update_allows_fetch_and_merge"))}}
         else:
             # Unknown rules are operator-owned. Preserve and compare their
             # complete meaningful payload rather than silently reducing them
@@ -255,6 +255,17 @@ def _policy_view(value: Mapping[str, Any]) -> dict[str, Any]:
         "conditions": {"ref_name": {"include": ref_name.get("include"), "exclude": ref_name.get("exclude")}},
         "rules": rules,
     }
+
+
+def _matches(actual: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
+    """Compare policy views; a desired empty bypass list makes any listed actor drift.
+
+    A readback without ``bypass_actors`` (a token that cannot edit the ruleset)
+    is not drift. The legacy ruleset sends no bypass list and compares none.
+    """
+    if _policy_view(actual) != _policy_view(desired):
+        return False
+    return "bypass_actors" not in desired or not actual.get("bypass_actors")
 
 
 def _rule_types(rules: list[Any]) -> set[str]:
@@ -411,14 +422,14 @@ def reconcile(client: GitHubClient, repo: str, branch: str, checks: list[str], r
         desired["rules"] = desired["rules"] + unmanaged
     result: dict[str, Any] = {"action": action, "mode": mode, "dry_run": dry_run, "name": name, "profile": profile,
                               "desired": desired}
-    if existing is not None and _policy_view(existing) == _policy_view(desired):
+    if existing is not None and _matches(existing, desired):
         result["action"] = "noop"
         result["actual"] = existing
         result["matches"] = True
         return result
     if dry_run:
         result["actual"] = existing
-        result["matches"] = existing is not None and _policy_view(existing) == _policy_view(desired)
+        result["matches"] = existing is not None and _matches(existing, desired)
         return result
     identifier = existing.get("id") if existing else None
     if existing is not None and not isinstance(identifier, int):
@@ -431,7 +442,7 @@ def reconcile(client: GitHubClient, repo: str, branch: str, checks: list[str], r
         raise ReconcileError("ruleset mutation response has no numeric id")
     readback = _require_mapping(client.request("GET", f"/repos/{repo}/rulesets/{readback_id}"), "ruleset readback")
     try:
-        matches = _policy_view(readback) == _policy_view(desired)
+        matches = _matches(readback, desired)
     except ReconcileError as exc:
         raise ReconcileError("ruleset readback mismatch; refusing to report success") from exc
     if not matches:

@@ -25,6 +25,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ci_kit.release import branch_model  # noqa: E402
 
 
+_ABSENT = object()
+
+
 class FakeClient:
     def __init__(self, responses: dict[tuple[str, str], object]):
         self.responses = responses
@@ -509,6 +512,83 @@ class RulesetReconcilerTests(TestCase):
             with self.assertRaises(module.ReconcileError) as caught:
                 module.GitHubClient("token").request("GET", "/repos/acme/widgets")
         self.assertEqual(caught.exception.status, 404)
+
+    def _profile_rerun(self, profile: str, checks: list[str], detail_changes: dict[str, Any]) -> tuple[dict[str, Any], FakeClient]:
+        """Reconcile ``profile`` once more against an existing ruleset whose readback carries ``detail_changes``."""
+        name = branch_model.PROFILES[profile].name
+        desired = module.build_profile_desired(profile, checks, "active", approvals=0)
+        detail = {"id": 7, "source_type": "Repository", **desired, **detail_changes}
+        detail = {key: value for key, value in detail.items() if value is not _ABSENT}
+        repaired = {"id": 7, **desired}
+        client = self._client([{"id": 7, "name": name}], contexts=checks or None)
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = deque([detail, repaired])
+        client.responses[("PUT", "/repos/acme/widgets/rulesets/7")] = repaired
+        revision = "abc" if checks else None
+        result = module.reconcile(client, "acme/widgets", "", checks, revision, "active", False,
+                                  profile=profile, approvals=0)
+        return result, client
+
+    def test_tags_update_rule_without_parameters_reads_as_false(self) -> None:
+        rules = [{"type": "deletion"}, {"type": "update"}]
+        result, client = self._profile_rerun("tags", [], {"rules": rules})
+        self.assertEqual(result["action"], "noop")
+        self.assertNotIn("PUT", {call[0] for call in client.calls})
+        rules = [{"type": "deletion"}, {"type": "update", "parameters": None}]
+        result, _ = self._profile_rerun("tags", [], {"rules": rules})
+        self.assertEqual(result["action"], "noop")
+
+    def test_tags_update_rule_allowing_fetch_and_merge_is_drift(self) -> None:
+        rules = [{"type": "deletion"}, {"type": "update", "parameters": {"update_allows_fetch_and_merge": True}}]
+        result, client = self._profile_rerun("tags", [], {"rules": rules})
+        self.assertEqual(result["action"], "update")
+        put = next(call[2] for call in client.calls if call[0] == "PUT")
+        self.assertIn({"type": "update", "parameters": {"update_allows_fetch_and_merge": False}}, put["rules"])
+
+    def test_profiles_are_written_without_bypass_actors(self) -> None:
+        for key, checks in self.PROFILE_CHECKS.items():
+            with self.subTest(profile=key):
+                self.assertEqual(module.build_profile_desired(key, checks, "active")["bypass_actors"], [])
+        legacy = module.build_desired(module.managed_name("acme", "widgets"), "main", ["gitleaks"], "active", None)
+        self.assertNotIn("bypass_actors", legacy)
+
+    def test_profile_bypass_actors_on_readback_are_drift(self) -> None:
+        actor = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+        result, client = self._profile_rerun("dev", ["Validate"], {"bypass_actors": [actor]})
+        self.assertEqual(result["action"], "update")
+        put = next(call[2] for call in client.calls if call[0] == "PUT")
+        self.assertEqual(put["bypass_actors"], [])
+        for absent in (_ABSENT, []):
+            with self.subTest(bypass_actors=absent):
+                result, client = self._profile_rerun("dev", ["Validate"], {"bypass_actors": absent})
+                self.assertEqual(result["action"], "noop")
+                self.assertNotIn("PUT", {call[0] for call in client.calls})
+
+    def test_pull_request_flags_come_from_the_branch_model(self) -> None:
+        for approvals in (0, 1):
+            with self.subTest(approvals=approvals):
+                desired = module.build_profile_desired("dev", ["Validate"], "active", approvals=approvals)
+                params = next(rule for rule in desired["rules"] if rule["type"] == "pull_request")["parameters"]
+                expected = {**branch_model.PULL_REQUEST_FLAGS, "require_last_push_approval": approvals > 0}
+                self.assertEqual({key: params[key] for key in branch_model.PULL_REQUEST_FLAGS}, expected)
+        self.assertIs(branch_model.PULL_REQUEST_FLAGS["require_last_push_approval"], False)
+        legacy = module.build_desired(module.managed_name("acme", "widgets"), "main", ["gitleaks"], "active", None)
+        self.assertEqual(json.dumps(legacy), json.dumps({
+            "name": "ci-kit/security/acme/widgets", "target": "branch", "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+            "rules": [
+                {"type": "deletion"}, {"type": "non_fast_forward"},
+                {"type": "pull_request", "parameters": {
+                    "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
+                    "require_code_owner_review": False, "require_last_push_approval": True,
+                    "required_review_thread_resolution": False}},
+                {"type": "required_status_checks", "parameters": {
+                    "required_status_checks": [{"context": "gitleaks"}],
+                    "strict_required_status_checks_policy": True}},
+            ],
+        }))
+
+    def test_client_repr_hides_the_token(self) -> None:
+        self.assertNotIn("s3cr3t-token", repr(module.GitHubClient("s3cr3t-token")))
 
     def test_cli_profile_flags(self) -> None:
         args = module.parser().parse_args([
