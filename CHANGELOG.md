@@ -1,5 +1,38 @@
 # Changelog
 
+## [4.5.0](https://github.com/quokkify/ci-kit/compare/v4.4.0...v4.5.0) (2026-12-11)
+
+<!-- project-toolkit:release-notes v2 -->
+**At a glance:** 3 new · 2 internal
+
+### ✨ New
+
+- **release:** add an opt-in release-branch flow from dev to main — The `release` module can now render a release-branch flow instead of Release Please. Answer `release_flow: branch` to get a `Release` workflow that cuts `release/X.Y.Z` from `dev`, tags the merge into `main`, publishes and back-merges into `dev`. The default stays `release-please`. ([#630](https://github.com/quokkify/ci-kit/pull/630))
+  ```bash
+  gh workflow run release.yml --ref dev -f bump=auto -f dry-run=true
+  ```
+- **release:** add migration and doctor tools for the branch flow — Maintainers can move a repository to the `dev → release/X.Y.Z → main` flow with `scripts/migrate_release_flow.py` (dry-run by default, `--rollback` returns it to trunk) and check the result with `ci-kit release doctor`. Push workflows now also run on `dev`. ([#632](https://github.com/quokkify/ci-kit/pull/632))
+  ```bash
+  export GH_TOKEN=...   # an administrator's token; never passed as an argument
+  python scripts/migrate_release_flow.py --repo OWNER/REPO                                   # plan only
+  python scripts/migrate_release_flow.py --repo OWNER/REPO --apply --report migration.json
+  ci-kit release doctor --repository OWNER/REPO
+  python scripts/migrate_release_flow.py --repo OWNER/REPO --rollback --apply --settings-from migration.json
+  ```
+- **release:** add the engine core for the dev-to-main release flow — No behaviour changes yet. This adds the core of the release engine that will replace Release Please in the `feature → dev → main` flow: version calculation, version-file updates and release-notes rendering. Nothing calls it until the flow commands and workflows arrive in later releases. ([#626](https://github.com/quokkify/ci-kit/pull/626))
+
+<details><summary>Internal changes (2 PRs)</summary>
+
+**Dependencies**
+
+- renovate 44.256.1 → 45.17.1 · major ([#624](https://github.com/quokkify/ci-kit/pull/624))
+
+**Maintenance**
+
+- update quokkify/ci-kit to v4.4.0 ([#629](https://github.com/quokkify/ci-kit/pull/629))
+
+</details>
+
 ## [4.4.0](https://github.com/quokkify/ci-kit/compare/v4.3.7...v4.4.0) (2026-12-03)
 
 <!-- project-toolkit:release-notes v2 -->
