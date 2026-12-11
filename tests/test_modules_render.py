@@ -558,6 +558,10 @@ class ModuleOptionsTests(unittest.TestCase):
                      "`scripts/migrate_release_flow.py`", "ci-kit release doctor --repository"):
             self.assertIn(text, setup)
         self.assertLess(setup.index("ci-kit release doctor --repository"), setup.index("RELEASE_APP_PRIVATE_KEY"))
+        for text in ("retargets open pull requests", "reports them as pending", "`gh` login",
+                     "edit the repository's rulesets", "read `unknown`"):
+            self.assertIn(text, setup)
+        self.assertNotIn("prepare them with", setup)
         failures = guide[guide.index("\n### When a job fails\n"):guide.index("\n## Check the installation\n")]
         for text in ("the run exits with code 3", "`Mint release token` failed because the organization variable "
                      "`RELEASE_APP_CLIENT_ID` is empty"):
