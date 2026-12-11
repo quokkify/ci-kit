@@ -17,7 +17,6 @@ import yaml
 
 from . import branch_model
 from .commits import last_tag
-from .config import DECLARATION
 from .errors import ReleaseError
 from .gh import Gh
 
@@ -27,9 +26,10 @@ PAGE_SIZE = 100
 RECENT_PULLS = 30
 CLIENT_ID_VARIABLE = "RELEASE_APP_CLIENT_ID"
 PRIVATE_KEY_SECRET = "RELEASE_APP_PRIVATE_KEY"
-FLOW_PREFIX = "ci-kit/flow/"
-ANSWERS_FILE = ".copier-answers.release.yml"
-RELEASE_PLEASE_DIR = ".github/release-please"
+FLOW_PREFIX = branch_model.FLOW_RULESET_PREFIX
+ANSWERS_FILE = branch_model.RELEASE_ANSWERS
+DECLARATION = branch_model.DECLARATION
+RELEASE_PLEASE_DIR = branch_model.RELEASE_PLEASE_DIR
 STACKING_INCLUDES = ("~DEFAULT_BRANCH", f"refs/heads/{branch_model.DEV}", f"refs/heads/{branch_model.MAIN}")
 # Accepted on the dev and main rulesets: the reconciler writes it with --codeql-alert-threshold.
 OPTIONAL_RULES = {branch_model.DEV: {"code_scanning"}, branch_model.MAIN: {"code_scanning"}}

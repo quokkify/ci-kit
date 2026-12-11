@@ -216,6 +216,15 @@ class ModuleRenderTests(unittest.TestCase):
                 self.assertEqual(jobs[name]["permissions"], {"contents": "read"})
         self.assertNotIn("secrets", jobs["release-guard"])
 
+    def test_guard_context_is_the_check_github_publishes(self) -> None:
+        from ci_kit.release import branch_model
+
+        callers = [job for job in self.branch_jobs().values() if "release-guard.yml@" in str(job.get("uses", ""))]
+        self.assertEqual(len(callers), 1)
+        guard = yaml.safe_load((ROOT / ".github/workflows/release-guard.yml").read_text())
+        (job_id, job), = guard["jobs"].items()
+        self.assertEqual(f"{callers[0]['name']} / {job.get('name', job_id)}", branch_model.GUARD_CONTEXT)
+
     def test_branch_flow_with_publish_workflow(self) -> None:
         dest = self.render_branch(
             release_publish_workflow=".github/workflows/publish.yml",

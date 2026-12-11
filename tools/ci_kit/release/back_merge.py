@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from ci_kit.annotations import escape_data
+from ci_kit.release.branch_model import BACK_MERGE_PREFIX, DEV
 from ci_kit.release.errors import ReleaseError
-from ci_kit.release.flow import (BACK_MERGE_PREFIX, DEV, HEADS, PAGE_SIZE, _RELEASE_TAG, _SHA, Run, _api, _git,
-                                 _head_sha, _html_url, _is_ancestor, _open_pull, report, write_outputs)
+from ci_kit.release.flow import (HEADS, PAGE_SIZE, _RELEASE_TAG, _SHA, Run, _api, _git, _head_sha, _html_url, _is_ancestor, _open_pull, report, write_outputs)
 
 MERGEABLE_WAIT_SECONDS = 60
 MERGEABLE_POLL_SECONDS = 5

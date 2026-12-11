@@ -1,7 +1,8 @@
 """Branch model of the release flow: ``dev`` -> ``release/X.Y.Z`` -> ``main``.
 
-Frozen data only: the branch names, the guard check, the four repository
-rulesets and the repository merge settings the flow relies on.
+Frozen data only: the branch names, the guard check, the paths that show the
+flow is installed, the four repository rulesets and the repository merge
+settings the flow relies on.
 """
 from __future__ import annotations
 
@@ -12,6 +13,11 @@ MAIN = "main"
 RELEASE_PREFIX = "release/"
 BACK_MERGE_PREFIX = "back-merge/"
 GUARD_CONTEXT = "Release guard / verify"
+FLOW_RULESET_PREFIX = "ci-kit/flow/"
+# The release module's Copier answers, and the engine's declaration it renders.
+RELEASE_ANSWERS = ".copier-answers.release.yml"
+DECLARATION = ".ci/modules/release.yml"
+RELEASE_PLEASE_DIR = ".github/release-please"
 FLEET_APPROVALS = 0
 # GitHub's default when a ruleset's pull_request rule omits allowed_merge_methods.
 MERGE_METHODS = ("merge", "squash", "rebase")
@@ -42,22 +48,22 @@ _PROTECTED_BRANCH_RULES = ("deletion", "non_fast_forward", "pull_request", "requ
 
 PROFILES: dict[str, RulesetProfile] = {
     "dev": RulesetProfile(
-        key="dev", name="ci-kit/flow/dev", target="branch", include=f"refs/heads/{DEV}",
+        key="dev", name=f"{FLOW_RULESET_PREFIX}dev", target="branch", include=f"refs/heads/{DEV}",
         rules=_PROTECTED_BRANCH_RULES, merge_methods=("squash", "merge"),
         takes_checks=True, strict_checks=False,
     ),
     "main": RulesetProfile(
-        key="main", name="ci-kit/flow/main", target="branch", include=f"refs/heads/{MAIN}",
+        key="main", name=f"{FLOW_RULESET_PREFIX}main", target="branch", include=f"refs/heads/{MAIN}",
         rules=_PROTECTED_BRANCH_RULES, merge_methods=("merge",),
         takes_checks=True, strict_checks=True,
     ),
     "release": RulesetProfile(
-        key="release", name="ci-kit/flow/release", target="branch", include=f"refs/heads/{RELEASE_PREFIX}**",
+        key="release", name=f"{FLOW_RULESET_PREFIX}release", target="branch", include=f"refs/heads/{RELEASE_PREFIX}**",
         rules=("non_fast_forward",), merge_methods=None,
         takes_checks=False, strict_checks=False,
     ),
     "tags": RulesetProfile(
-        key="tags", name="ci-kit/flow/tags", target="tag", include="refs/tags/v*",
+        key="tags", name=f"{FLOW_RULESET_PREFIX}tags", target="tag", include="refs/tags/v*",
         rules=("deletion", "update"), merge_methods=None,
         takes_checks=False, strict_checks=False,
     ),

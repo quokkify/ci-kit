@@ -29,7 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from ci_kit.release import branch_model  # noqa: E402
-from ci_kit.release.config import DECLARATION  # noqa: E402
 from reconcile_ruleset import (GitHubClient, ReconcileError, _find_existing, check_contexts,  # noqa: E402
                                list_rulesets, reconcile)
 
@@ -228,9 +227,10 @@ class Options:
 
 
 _RELEASE_PLEASE_HEAD = f"release-please--branches--{branch_model.MAIN}"
-_RELEASE_ANSWERS = ".copier-answers.release.yml"
-_RELEASE_PLEASE_DIR = ".github/release-please"
-_FLOW_PREFIX = "ci-kit/flow/"
+_RELEASE_ANSWERS = branch_model.RELEASE_ANSWERS
+_DECLARATION = branch_model.DECLARATION
+_RELEASE_PLEASE_DIR = branch_model.RELEASE_PLEASE_DIR
+_FLOW_PREFIX = branch_model.FLOW_RULESET_PREFIX
 _LEGACY_RULES = frozenset({"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
 _SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message")
 # GitHub pairs a PR_TITLE merge-commit title only with these messages.
@@ -613,8 +613,8 @@ def _dev_exists(run: _Run) -> bool:
 
 
 def _release_module_installed(run: _Run, ref: str) -> None:
-    if run.file(_RELEASE_ANSWERS, ref) is None and run.file(DECLARATION, ref) is None:
-        raise Refusal(f"the release module is not installed: neither {_RELEASE_ANSWERS} nor {DECLARATION} at {ref}")
+    if run.file(_RELEASE_ANSWERS, ref) is None and run.file(_DECLARATION, ref) is None:
+        raise Refusal(f"the release module is not installed: neither {_RELEASE_ANSWERS} nor {_DECLARATION} at {ref}")
 
 
 def _resolve_protection(run: _Run) -> None:
@@ -730,12 +730,12 @@ def _flow_pr(run: _Run) -> Step:
     has_release_please = run.get_optional(f"/contents/{_segments(_RELEASE_PLEASE_DIR)}?ref={quote(ref, safe='')}") is not None
     text = run.file(_RELEASE_ANSWERS, ref)
     if text is None:
-        if run.file(DECLARATION, ref) is None:
-            raise Refusal(f"the release module is not installed: neither {_RELEASE_ANSWERS} nor {DECLARATION} at {ref}")
+        if run.file(_DECLARATION, ref) is None:
+            raise Refusal(f"the release module is not installed: neither {_RELEASE_ANSWERS} nor {_DECLARATION} at {ref}")
         if has_release_please:
-            return Step("flow-pr", "pending", f"{ref} carries {DECLARATION} (no Copier answers) and still has "
+            return Step("flow-pr", "pending", f"{ref} carries {_DECLARATION} (no Copier answers) and still has "
                                               f"{_RELEASE_PLEASE_DIR}/: `git rm -r {_RELEASE_PLEASE_DIR}/`")
-        return Step("flow-pr", "done", f"{ref} carries {DECLARATION} (no Copier answers)")
+        return Step("flow-pr", "done", f"{ref} carries {_DECLARATION} (no Copier answers)")
     try:
         answers = yaml.safe_load(text)
     except yaml.YAMLError as exc:

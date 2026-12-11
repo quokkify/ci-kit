@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from ci_kit.annotations import annotations, escape_data, escape_property
+from ci_kit.release.branch_model import BACK_MERGE_PREFIX, DEV, MAIN, RELEASE_PREFIX
 from ci_kit.release.commits import VERSION_PATTERN, Commit, is_generated, last_tag, release_range
 from ci_kit.release.config import ReleaseConfig
 from ci_kit.release.errors import ReleaseError, VersionFileError
@@ -19,12 +20,8 @@ from ci_kit.release.gh import Gh
 from ci_kit.release.prepare import CHANGELOG, Prepared, check, prepare, private_renderer, section_at
 from ci_kit.release.version import Bump, is_after, next_version
 
-DEV = "dev"
-MAIN = "main"
 HEADS = "refs/heads/"
-RELEASE_PREFIX = "release/"
-BACK_MERGE_PREFIX = "back-merge/"
-RELEASE_BRANCH = re.compile(rf"^release/({VERSION_PATTERN})$", re.ASCII)
+RELEASE_BRANCH = re.compile(rf"^{re.escape(RELEASE_PREFIX)}({VERSION_PATTERN})$", re.ASCII)
 NOTES_START = "<!-- ci-kit:release-notes:start -->"
 NOTES_END = "<!-- ci-kit:release-notes:end -->"
 CREDENTIALS = ("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")

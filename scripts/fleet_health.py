@@ -167,7 +167,7 @@ def stale_pull_requests(request: Callable[[str], Any], repository: str, base: st
 
 def release_flow_signals(request: Callable[[str], Any], repository: str, default_branch: str, sha: str, now: datetime) -> dict[str, Any]:
     try:
-        content = request(f"repos/{repository}/contents/.copier-answers.release.yml?ref={sha}")
+        content = request(f"repos/{repository}/contents/{branch_model.RELEASE_ANSWERS}?ref={sha}")
         if content is None:
             return {"status": "observed", "flow": None, "signals": []}
         if not isinstance(content, dict) or content.get("encoding") != "base64" or not isinstance(content.get("content"), str):
