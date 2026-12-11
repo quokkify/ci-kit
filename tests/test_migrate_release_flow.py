@@ -1371,5 +1371,91 @@ class RollbackTest(TestCase):
         self.assertIn("merge-dev", out.getvalue())
 
 
+class DoctorOverMigrationTest(TestCase):
+    """The doctor and the migration meet only on GitHub: run one over what the other left behind."""
+
+    SHARED = ("default branch", "settings", "ruleset ci-kit/flow/dev", "ruleset ci-kit/flow/main",
+              "ruleset ci-kit/flow/release", "ruleset ci-kit/flow/tags", "required checks", "release answers")
+    # Endpoint groups the migration's fake serves; the doctor's other reads are answered 404.
+    SERVED = ("rulesets", "contents", "compare", "git")
+
+    class Adapter:
+        """The doctor's ``Gh.api`` over the migration's fake GitHub."""
+
+        def __init__(self, fake: FakeGitHub) -> None:
+            self.fake = fake
+
+        def api(self, method: str, path: str, payload: Any = None) -> Any:
+            from ci_kit.release.errors import ReleaseError
+
+            rest = path.removeprefix(f"repos/{REPO}")
+            group = urlsplit(rest).path.strip("/").split("/")[0]
+            if method != "GET" or not path.startswith(f"repos/{REPO}") or (rest and group not in DoctorOverMigrationTest.SERVED):
+                raise ReleaseError(f"gh api {method} {path} failed: HTTP 404", status=404)
+            try:
+                return self.fake.request(method, f"/{path}", payload)
+            except module.ReconcileError as error:
+                raise ReleaseError(str(error), status=error.status) from error
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def doctor(self, fake: FakeGitHub) -> dict[str, Any]:
+        from ci_kit.release.doctor import collect
+
+        before = len(fake.mutations())
+        results = {item.name: item for item in collect(REPO, self.Adapter(fake))}
+        self.assertEqual(len(fake.mutations()), before)
+        return results
+
+    def ci_kit_shaped(self) -> FakeGitHub:
+        fake = ready_repo()
+        del fake.contents["main"][".copier-answers.release.yml"]
+        fake.contents["main"][".ci/modules/release.yml"] = "schema_version: 1\nflow: branch\n"
+        return fake
+
+    def assert_shared_ok(self, fake: FakeGitHub) -> None:
+        results = self.doctor(fake)
+        for name in self.SHARED:
+            self.assertEqual(results[name].status, "ok", f"{name}: {results[name].detail}")
+
+    def rollback(self, fake: FakeGitHub, forward: Any) -> Any:
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps(module.asdict(forward)))
+        return rollback(fake, apply=True, settings_from=str(path))
+
+    def test_doctor_is_green_after_forward_and_red_after_rollback(self) -> None:
+        fake = self.ci_kit_shaped()
+        forward = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(forward), 0, forward)
+        self.assert_shared_ok(fake)
+        self.assertEqual(self.doctor(fake)["release answers"].detail,
+                         "no Copier answers; .ci/modules/release.yml is on dev")
+        self.assertNotEqual(module.exit_code(self.rollback(fake, forward)), 2)
+        results = self.doctor(fake)
+        for name in ("default branch", "settings", "ruleset ci-kit/flow/dev", "ruleset ci-kit/flow/main",
+                     "ruleset ci-kit/flow/release"):
+            self.assertEqual(results[name].status, "fail", name)
+        self.assertEqual(results["ruleset ci-kit/flow/tags"].status, "ok")
+
+    def test_forward_rollback_forward(self) -> None:
+        fake = self.ci_kit_shaped()
+        forward = migrate(fake, apply=True)
+        fake.refs["heads/dev"] = {"sha": "9" * 40, "type": "commit"}
+        back = self.rollback(fake, forward)
+        self.assertEqual(statuses(back)["merge-dev"], "pending")
+        (merge,) = [n for n, pull in fake.pulls.items() if pull["head"]["ref"] == "dev" and pull["base"]["ref"] == "main"]
+        fake.calls.clear()
+        again = migrate(fake, apply=True)
+        self.assertNotEqual(module.exit_code(again), 2, again)
+        self.assertFalse([c for c in fake.calls if c[:2] == ("PATCH", f"{PREFIX}/pulls/{merge}")])
+        self.assertIn(f"left #{merge} (dev \u2192 main) as it is: close it",
+                      next(s for s in again.steps if s.name == "retarget").detail)
+        self.assertEqual(fake.pulls[merge]["base"]["ref"], "main")
+        self.assert_shared_ok(fake)
+
+
 if __name__ == "__main__":
     main()
