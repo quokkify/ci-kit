@@ -262,7 +262,7 @@ class CliTest(TestCase):
 
 REPO = "acme/widgets"
 PREFIX = f"/repos/{REPO}"
-# GitHub accepts a squash title only together with a message, and only in these pairs.
+# Measured: GitHub rejects a COMMIT_OR_PR_TITLE squash title sent without a message, and a pair outside this list.
 SQUASH_PAIRS = {("PR_TITLE", "PR_BODY"), ("PR_TITLE", "BLANK"), ("PR_TITLE", "COMMIT_MESSAGES"),
                 ("COMMIT_OR_PR_TITLE", "COMMIT_MESSAGES")}
 MAIN_SHA = "a" * 40
@@ -386,7 +386,8 @@ class FakeGitHub:
         if rest == []:
             if method == "PATCH":
                 pair = (payload.get("squash_merge_commit_title"), payload.get("squash_merge_commit_message"))
-                if "squash_merge_commit_title" in payload and pair not in SQUASH_PAIRS:
+                unpaired = pair == ("COMMIT_OR_PR_TITLE", None) and "squash_merge_commit_message" not in payload
+                if unpaired or (None not in pair and pair not in SQUASH_PAIRS):
                     raise module.ReconcileError("invalid_squash_commit_setting_combo", status=422)
                 self.repo.update({key: value for key, value in payload.items() if key not in self.patch_ignores})
             if method in ("GET", "PATCH"):
@@ -1031,6 +1032,25 @@ class MigrateCliTest(TestCase):
         self.assertEqual(written["repository"], REPO)
         self.assertIsNone(written["settings_before"])
 
+    def test_pre_fix_report_is_overwritten_with_a_note(self) -> None:
+        # Known limit: a report written before squash_merge_commit_message was recorded is not carried over.
+        fake = ready_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            argv = ["--repo", REPO, "--apply", "--report", str(report_path)]
+            self.run_main(fake, argv)
+            old = json.loads(report_path.read_text())
+            del old["settings_before"]["squash_merge_commit_message"]
+            self.assertEqual(len(old["settings_before"]), 8)
+            report_path.write_text(json.dumps(old))
+            code, _, err = self.run_main(fake, argv)
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(written["repository"], REPO)
+        self.assertIsNone(written["settings_before"])
+        self.assertIn(f"NOTE: overwriting --report {report_path}; its settings are not carried over", err)
+        self.assertIn("missing: squash_merge_commit_message", err)
+
     def test_report_without_a_repository_is_not_carried_over(self) -> None:
         # Regression guard: a file holding only planted settings must not be relabelled as this repository's report.
         fake = ready_repo()
@@ -1508,7 +1528,7 @@ class ReadbackLagTest(TestCase):
 
 
 class SquashSettingsTest(TestCase):
-    """Regression guards: GitHub rejects a squash title sent without its message (HTTP 422)."""
+    """Regression guards: GitHub rejects a COMMIT_OR_PR_TITLE squash title sent without its message (HTTP 422)."""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

@@ -236,7 +236,8 @@ _LEGACY_RULES = frozenset({"deletion", "non_fast_forward", "pull_request", "requ
 _SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message", "squash_merge_commit_message")
 # GitHub pairs a PR_TITLE merge-commit title only with these messages.
 _PR_TITLE_MESSAGES = ("PR_BODY", "BLANK")
-# GitHub pairs a PR_TITLE squash title only with these messages, and accepts the squash title only with a message.
+# GitHub pairs a PR_TITLE squash title only with these messages and rejects a COMMIT_OR_PR_TITLE title sent
+# without its message, so the squash title and message are always sent together.
 _PR_TITLE_SQUASH_MESSAGES = ("PR_BODY", "BLANK", "COMMIT_MESSAGES")
 # GitHub answers GET with the old merge settings for a few seconds after an accepted PATCH.
 READBACK_WAIT_SECONDS = 30

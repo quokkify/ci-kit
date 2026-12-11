@@ -824,10 +824,11 @@ deleted and written nothing:
 - a workflow run on `main` is queued or in progress, or a Release Please PR is open without
   `--close-release-please`.
 
-A readback after a `PATCH` of the repository or of a pull request reads again every 2 seconds
-for up to 30 seconds before it refuses, because GitHub answers `GET` with the old merge
-settings for a few seconds after an accepted `PATCH`. A settings `PATCH` whose answer already
-differs from the values sent refuses at once.
+The readback of the merge settings reads again every 2 seconds for up to 30 seconds before it
+refuses, because GitHub answers `GET` with the old merge settings for a few seconds after an
+accepted `PATCH`. The readbacks of the default branch and of a pull request after their
+`PATCH` wait the same way as a precaution; their lag was not measured. A settings `PATCH`
+whose answer already differs from the values sent refuses at once.
 
 Besides a failed readback, three refusals come after changes: `default-branch` while
 `ci-kit/flow/main` is not active; `flow-pr` when the answers file is not valid YAML or not a
@@ -1114,10 +1115,12 @@ Migration and `doctor` assumptions, settled in the sandbox before the first real
 
 Measured on a throwaway repository before the first real `--apply` (2026-12-11): after an
 accepted `PATCH` of the merge settings, whose answer already carries the new values, `GET
-/repos/{owner}/{repo}` returns the old values for about 3 to 4 seconds, so every readback that
-follows a `PATCH` waits up to 30 seconds. GitHub rejects a `squash_merge_commit_title` sent
-without `squash_merge_commit_message` (`invalid_squash_commit_setting_combo`, HTTP 422) even
-when the stored message fits, so the migration and its rollback send the two together.
+/repos/{owner}/{repo}` returns the old values for about 3 to 4 seconds, so the settings
+readback waits up to 30 seconds; a `has_wiki` change did not lag, and the default-branch and
+pull-request readbacks, which wait the same way as a precaution, were not measured. GitHub
+rejects a `squash_merge_commit_title` of `COMMIT_OR_PR_TITLE` sent without
+`squash_merge_commit_message` (`invalid_squash_commit_setting_combo`, HTTP 422) even when the
+stored message fits, so the migration and its rollback always send the two together.
 
 The other platform assumptions of the migration script and `doctor` were listed in the review
 of the branch that built them.
