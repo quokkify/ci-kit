@@ -283,7 +283,7 @@ class ModuleRenderTests(unittest.TestCase):
         dest = self.render_branch(
             release_version_files=[{"path": "version.txt", "kind": "plain"}, {"path": "build.gradle.kts", "kind": "annotated"}],
             release_publish_workflow=".github/workflows/publish.yml",
-            release_publish_permissions={"contents": "read", "packages": "write"},
+            release_publish_permissions={"packages": "write", "contents": "read"},
         )
         text = (dest / ".ci/modules/release.yml").read_text()
         self.assertIn(
@@ -303,6 +303,18 @@ class ModuleRenderTests(unittest.TestCase):
 
     def test_branch_flow_declaration_does_not_drift(self) -> None:
         dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0", "release_flow": "branch"}})
+        self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
+
+    def test_branch_flow_declaration_with_version_files_does_not_drift(self) -> None:
+        # Regression guard: a JSON-rendered version file had its keys in answer order in the
+        # project and in sorted order in the drift render, so `ci / plan` failed on a fresh render.
+        release = {
+            "toolkit_version": "v99.0.0", "release_flow": "branch",
+            "release_version_files": [{"path": "version.txt", "kind": "plain"}],
+            "release_publish_workflow": ".github/workflows/publish.yml",
+            "release_publish_permissions": {"packages": "write", "contents": "read"},
+        }
+        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": release})
         self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
 
     def test_branch_flow_answers_drop_release_mode(self) -> None:

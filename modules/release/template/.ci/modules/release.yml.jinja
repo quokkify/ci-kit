@@ -17,7 +17,7 @@ version_files: []
 {%- endif %}
 publish_workflow: {{ (release_publish_workflow or none) | to_json }}
 publish_permissions:
-{%- for scope, level in (release_publish_permissions if release_publish_workflow else {'contents': 'read'}).items() %}
+{%- for scope, level in (release_publish_permissions if release_publish_workflow else {'contents': 'read'}) | dictsort %}
   {{ scope }}: {{ level | to_json }}
 {%- endfor %}
 {%- endif %}

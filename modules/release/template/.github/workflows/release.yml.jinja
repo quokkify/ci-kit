@@ -71,7 +71,7 @@ jobs:
     needs: tag-release
     if: needs.tag-release.outputs.released == 'true'
     permissions:
-{%- for scope, level in release_publish_permissions.items() %}
+{%- for scope, level in release_publish_permissions | dictsort %}
       {{ scope }}: {{ level }}
 {%- endfor %}
     uses: ./{{ release_publish_workflow }}
