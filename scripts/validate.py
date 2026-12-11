@@ -1192,7 +1192,8 @@ RELEASE_FLOW_JOB_PERMISSIONS = {
     "release-tag": {"tag": {"contents": "read"}},
     "release-back-merge": {"back-merge": {"contents": "read"}},
 }
-# The App token's scopes; the guard holds no token at all: `ci-kit release guard` reads only the checkout.
+# The App token's scopes. The guard mints none: its job grants `contents: read` only, and its
+# `ci-kit release guard` step receives no token and reads only the checkout.
 RELEASE_FLOW_TOKEN_PERMISSIONS = {
     "release-branch": {"contents": "write", "pull-requests": "write", "workflows": "write"},
     "release-tag": {"contents": "write", "pull-requests": "read"},
