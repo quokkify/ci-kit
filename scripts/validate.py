@@ -1452,6 +1452,9 @@ def renovate_extends(repository: str, presets: list[str]) -> list[str]:
 
 
 GENERATED_RENOVATE_CONFIGS: list[tuple[str, str]] = []
+# Other generated files held to the same profile: (sample file name, content).
+GENERATED_PRETTIER_SAMPLES: list[tuple[str, str]] = []
+PRETTIER_CHECKED_RENDERS = ("docs/ci-kit.md", ".ci/modules/release.yml")
 
 
 def assert_generated_renovate_config(path: Path, expected_extends: list[str], label: str) -> None:
@@ -2295,6 +2298,9 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
         check(bool(workflows), f"{scenario.name}: no workflows rendered")
         for generated_workflow in workflows:
             run([actionlint, str(generated_workflow)])
+        for name in PRETTIER_CHECKED_RENDERS:
+            if (dest / name).is_file():
+                GENERATED_PRETTIER_SAMPLES.append((f"{scenario.stem}-{Path(name).name}", (dest / name).read_text()))
         for name in ("README.md", "docs/ci-kit.md"):
             generated = dest / name
             check(generated.is_file(), f"{scenario.name}: core did not render {name}")
@@ -2388,17 +2394,26 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
         result = copy_module(module, tmp_path / f"invalid-{index}", data, check_result=False)
         check(result.returncode != 0, f"{module}: invalid value accepted: {label}")
 
-# Consumers run formatters over generated files. A config the template emits in a
+check(
+    any("flow: branch\n" in content for _, content in GENERATED_PRETTIER_SAMPLES),
+    "no module scenario renders a branch-flow release declaration, so Prettier never checks one",
+)
+
+# Consumers run formatters over generated files. A file the template emits in a
 # shape no formatter agrees with fails their checks on every template update, so
-# hold the generated Renovate config to Prettier's default profile.
-if GENERATED_RENOVATE_CONFIGS:
+# hold the generated Renovate config, the project guide and the release
+# declaration to Prettier's default profile.
+if GENERATED_RENOVATE_CONFIGS or GENERATED_PRETTIER_SAMPLES:
     if shutil.which("npx") is None:
-        print("npx unavailable: skipping Prettier check for generated Renovate configs")
+        print("npx unavailable: skipping Prettier check for generated files")
     else:
-        with tempfile.TemporaryDirectory(prefix="renovate-prettier-") as prettier_dir:
+        with tempfile.TemporaryDirectory(prefix="render-prettier-") as prettier_dir:
             samples = []
-            for label, content in GENERATED_RENOVATE_CONFIGS:
-                sample = Path(prettier_dir) / f"{label}.json"
+            for file_name, content in (
+                *((f"{label}.json", content) for label, content in GENERATED_RENOVATE_CONFIGS),
+                *GENERATED_PRETTIER_SAMPLES,
+            ):
+                sample = Path(prettier_dir) / file_name
                 sample.write_text(content, encoding="utf-8")
                 samples.append(str(sample))
             prettier = subprocess.run(
@@ -2409,7 +2424,7 @@ if GENERATED_RENOVATE_CONFIGS:
             )
             check(
                 prettier.returncode == 0,
-                "generated renovate.json is not Prettier-formatted: "
+                "generated files are not Prettier-formatted: "
                 + (prettier.stderr or prettier.stdout).strip(),
             )
 
