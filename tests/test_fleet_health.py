@@ -42,6 +42,10 @@ class API:
         self.pr_base_stale = False
         self.default_stale = False
         self.commit_calls = 0
+        self.default_branch = "main"
+        self.release_answers: str | None = None
+        self.compare_status = "behind"
+        self.flow_pulls = []
 
     def check(self, sha, conclusion="success", status="completed", app=7):
         return {"id": 1, "head_sha": sha, "name": "Validate", "status": status, "conclusion": conclusion, "app": {"id": app}, "html_url": "https://github.com/acme/demo/actions/runs/1", "pull_requests": [{"number": 42, "head": {"sha": PR_SHA}, "base": {"sha": DEFAULT_SHA}}]}
@@ -54,13 +58,23 @@ class API:
         if any(fragment in endpoint for fragment in self.denied):
             raise RuntimeError("token secret may appear in raw error")
         if endpoint == "repos/acme/demo":
-            return {"default_branch": "main"}
-        if endpoint == "repos/acme/demo/commits/main":
+            return {"default_branch": self.default_branch}
+        if endpoint == f"repos/acme/demo/commits/{self.default_branch}":
             self.commit_calls += 1
             return {"sha": PR_SHA if self.default_stale and self.commit_calls > 1 else DEFAULT_SHA}
         if "/contents/.copier-answers.core.yml?ref=" in endpoint:
             assert f"ref={DEFAULT_SHA}" in endpoint
             return {"encoding": "base64", "content": base64.b64encode(f"_commit: {self.applied}\n".encode()).decode()}
+        if "/contents/.copier-answers.release.yml?ref=" in endpoint:
+            assert f"ref={DEFAULT_SHA}" in endpoint
+            if self.release_answers is None:
+                return None
+            return {"encoding": "base64", "content": base64.b64encode(self.release_answers.encode()).decode()}
+        if endpoint == "repos/acme/demo/compare/dev...main":
+            return {"status": self.compare_status}
+        if "/pulls?state=open&base=" in endpoint:
+            base = endpoint.split("&base=", 1)[1].split("&", 1)[0]
+            return [pull for pull in self.flow_pulls if pull["base"]["ref"] == base]
         if "/rules/branches/" in endpoint:
             return [{"type": "required_status_checks", "ruleset_id": 10, "parameters": {"required_status_checks": self.rule_checks}}] if self.rule_checks else []
         if "/protection/required_status_checks" in endpoint:
@@ -79,6 +93,9 @@ class API:
                 item["base"]["sha"] = PR_SHA
             return item
         raise AssertionError(endpoint)
+
+    def flow_pull(self, number, head, base, created_at, fork=False):
+        self.flow_pulls.append({"number": number, "created_at": created_at, "head": {"ref": head, "repo": {"full_name": "someone/demo" if fork else "acme/demo"}}, "base": {"ref": base}})
 
     def collect(self, exception=None):
         return health.collect_health("acme/demo", "obsolete-branch", "v2.0.0", "automation/copier-template-update", self, exception, NOW)
@@ -211,6 +228,66 @@ class HealthTests(TestCase):
                 self.assertEqual(result["pull_request_observation"]["status"], "unknown")
             else:
                 self.assertEqual(result["default_ci"]["status"], "unknown")
+
+    def test_release_please_repository_has_no_flow_signals(self):
+        result = API().collect()
+        self.assertEqual(result["release_flow"], {"status": "observed", "flow": None, "signals": []})
+
+    def test_answers_without_the_flow_key_mean_release_please(self):
+        api = API()
+        api.release_answers = "_commit: v2.0.0\n"
+        self.assertEqual(api.collect()["release_flow"], {"status": "observed", "flow": "release-please", "signals": []})
+        self.assertFalse(any("/compare/" in call or "state=open" in call for call in api.calls))
+
+    def test_branch_flow_on_main_default_is_a_signal(self):
+        api = API()
+        api.release_answers = "release_flow: branch\n"
+        flow = api.collect()["release_flow"]
+        self.assertEqual(flow["status"], "observed")
+        self.assertEqual(flow["flow"], "branch")
+        self.assertEqual([signal["signal"] for signal in flow["signals"]], ["default-branch-not-dev"])
+
+    def test_main_not_ancestor_of_dev(self):
+        for status, expected in (("diverged", ["main-not-ancestor-of-dev"]), ("ahead", ["main-not-ancestor-of-dev"]), ("identical", []), ("behind", [])):
+            with self.subTest(status=status):
+                api = API()
+                api.default_branch = "dev"
+                api.release_answers = "release_flow: branch\n"
+                api.compare_status = status
+                flow = api.collect()["release_flow"]
+                self.assertEqual(flow["status"], "observed")
+                self.assertEqual([signal["signal"] for signal in flow["signals"]], expected)
+
+    def test_stale_release_and_back_merge_pull_requests(self):
+        api = API()
+        api.default_branch = "dev"
+        api.release_answers = "release_flow: branch\n"
+        api.flow_pull(5, "release/1.2.0", "main", "2026-09-22T00:00:00Z")
+        api.flow_pull(6, "back-merge/v1.2.0", "dev", "2026-09-28T23:00:00Z")
+        api.flow_pull(7, "back-merge/v1.1.0", "dev", "2026-09-29T01:00:00Z")
+        api.flow_pull(8, "release/9.9.9", "main", "2026-09-01T00:00:00Z", fork=True)
+        api.flow_pull(9, "feature/x", "main", "2026-09-01T00:00:00Z")
+        signals = api.collect()["release_flow"]["signals"]
+        self.assertEqual([(signal["signal"], signal["number"], signal["age_hours"]) for signal in signals],
+                         [("stale-release-pull-request", 5, 192), ("stale-back-merge-pull-request", 6, 25)])
+        self.assertEqual(signals[0]["url"], "https://github.com/acme/demo/pull/5")
+        self.assertEqual(signals[1]["url"], "https://github.com/acme/demo/pull/6")
+
+    def test_flow_evidence_failure_is_unknown(self):
+        api = API()
+        api.default_branch = "dev"
+        api.release_answers = "release_flow: branch\n"
+        api.denied.add("compare/")
+        result = api.collect()
+        self.assertEqual(result["release_flow"], {"status": "unknown", "reason": "release-flow evidence unavailable"})
+        self.assertNotIn("token secret", json.dumps(result))
+        self.assertEqual(result["default_ci"]["status"], "passed")
+
+    def test_default_advancing_invalidates_flow_signals(self):
+        api = API()
+        api.release_answers = "release_flow: branch\n"
+        api.default_stale = True
+        self.assertEqual(api.collect()["release_flow"]["status"], "unknown")
 
     def test_classic_denial_preserves_known_active_rules(self):
         api = API()

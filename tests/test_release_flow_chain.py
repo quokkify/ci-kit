@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import test_release_flow_cut_refresh as base
-from ci_kit.release.flow import back_merge, guard, tag
+from ci_kit.release.back_merge import back_merge
+from ci_kit.release.flow import guard, tag
 from ci_kit.release.prepare import CHANGELOG, load_renderer
 from module_test_support import git
 from test_release_flow_back_merge import MERGED, FakeClock

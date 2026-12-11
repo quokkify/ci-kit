@@ -10,9 +10,9 @@ from typing import Literal, Mapping
 import jsonschema
 import yaml
 
+from .branch_model import DECLARATION
 from .errors import ReleaseError
 
-DECLARATION = ".ci/modules/release.yml"
 DEFAULT_RELEASE_TYPES = ("feat", "fix", "deps", "perf", "refactor", "revert", "chore")
 
 

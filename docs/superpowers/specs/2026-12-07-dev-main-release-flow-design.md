@@ -139,7 +139,10 @@ so tests can fake it (same style as `scripts/verify_ci_gate.py`).
 | `version.py` | Pure function: `(last version, commits, config, override) → next version` |
 | `files.py` | Version files: `plain` and `annotated` updaters |
 | `prepare.py` | The fixed point: CHANGELOG section + version files for a release branch |
-| `flow.py` | `cut`, `refresh`, `guard`, `tag`, `back-merge`, `doctor` commands |
+| `flow.py` | `cut`, `refresh`, `guard`, `tag` commands |
+| `back_merge.py` | `back-merge` command (5.5) |
+| `branch_model.py` | Branch names, ruleset profiles, review flags and merge settings of the flow, shared by the reconciler, the migration and `doctor` |
+| `doctor.py` | `doctor` command (5.8) |
 
 **Declaration** `.ci/modules/release.yml` (schema `tools/ci_kit/schemas/release.v1.json`,
 `schema_version` stays 1; all new keys optional, `additionalProperties: false` kept):
@@ -316,7 +319,7 @@ guard installs the toolkit plainly.
 | Workflow | Inputs | Secrets | Outputs | Command |
 |---|---|---|---|---|
 | `release-branch.yml` | `mode: cut\|refresh`, `bump`, `version`, `dry-run`, `client-id` | `RELEASE_APP_PRIVATE_KEY` | `version`, `branch`, `pull-request` | `ci-kit release cut` / `refresh` |
-| `release-guard.yml` | — | — (`GITHUB_TOKEN`, `contents: read`, `pull-requests: read`) | — | `ci-kit release guard` |
+| `release-guard.yml` | — | — (`contents: read` only; the `ci-kit` step holds no token) | — | `ci-kit release guard` |
 | `release-tag.yml` | `client-id` | `RELEASE_APP_PRIVATE_KEY` | `released`, `version`, `tag`, `sha` | `ci-kit release tag` |
 | `release-back-merge.yml` | `tag`, `sha`, `client-id`, `timeout-minutes` (default 45, at most 50) | `RELEASE_APP_PRIVATE_KEY` | `pull-request` | `ci-kit release back-merge` |
 
@@ -360,7 +363,7 @@ jobs:
   release-guard:
     name: Release guard
     if: github.event_name == 'pull_request'
-    permissions: {contents: read, pull-requests: read}   # a called workflow cannot exceed its caller
+    permissions: {contents: read}   # the ci-kit guard step reads only the checkout and holds no token
     uses: quokkify/ci-kit/.github/workflows/release-guard.yml@vX.Y.Z
   tag-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -482,8 +485,8 @@ head branch.
    from that section.
 5. Outputs `released=true`, `version`, `tag`, `sha`.
 
-`back-merge`: section 5.5. `doctor`: read-only report of flow health for one repository
-(settings, rulesets, required contexts published, App reachable, `main` ancestor of `dev`).
+`back-merge`: section 5.5. `doctor`: read-only report of flow health for one repository;
+its checks are listed in 5.8.
 
 **Validator changes** (`scripts/validate.py`): `release_workflow_errors` is rewritten for
 ci-kit's own workflow (5.2). New static checks over the four reusable workflows: root keys
@@ -592,11 +595,29 @@ Snapshots have their own concurrency group and never create tags or GitHub Relea
 
 | Ruleset | Target | Rules |
 |---|---|---|
-| `ci-kit/flow/dev` | `refs/heads/dev` | deletion, non_fast_forward, pull_request (0 approvals, `allowed_merge_methods: [squash, merge]`), required checks = today's list |
-| `ci-kit/flow/main` | `refs/heads/main` | deletion, non_fast_forward, pull_request (0 approvals, `allowed_merge_methods: [merge]`), required checks = today's list + `Release guard / verify` |
+| `ci-kit/flow/dev` | `refs/heads/dev` | deletion, non_fast_forward, pull_request (0 approvals, `allowed_merge_methods: [squash, merge]`), required checks = today's list, not strict |
+| `ci-kit/flow/main` | `refs/heads/main` | deletion, non_fast_forward, pull_request (0 approvals, `allowed_merge_methods: [merge]`), required checks = today's list + `Release guard / verify`, strict |
 | `ci-kit/flow/release` | `refs/heads/release/**` | non_fast_forward only (deletion stays allowed: cancel and delete-on-merge need it; direct pushes stay allowed: cherry-picks and the App's release commit) |
-| `ci-kit/flow/tags` | `refs/tags/v*` | update and deletion blocked, creation allowed: a release tag keeps pointing at the reviewed commit for every consumer pin and publish retry |
+| `ci-kit/flow/tags` | `refs/tags/v*` | update (`update_allows_fetch_and_merge: false`) and deletion blocked, creation allowed: a release tag keeps pointing at the reviewed commit for every consumer pin and publish retry |
 
+- Strictness: on `main` a release pull request must contain `main`'s tip before it merges, so
+  after a hotfix the release branch takes `main` and the guard runs again. `dev` is not
+  strict: a strict `dev` would hold every back-merge pull request as out of date whenever
+  `dev` moves during its checks, and nothing updates that branch. The legacy `--branch` ruleset
+  stays strict, as before.
+- Every flow ruleset is written with `bypass_actors: []`; a readback that lists an actor is
+  drift, which the next reconcile removes. A readback without the field (a token that cannot
+  edit the ruleset) is not drift. The legacy `--branch` ruleset sends no bypass list.
+- Review flags of the pull_request rule follow its approvals count, in the reconciler and in
+  `doctor` alike: stale reviews are dismissed on push, code-owner review and review-thread
+  resolution are off, and last-push approval is on only when approvals are above 0 (with 0 it
+  would still demand a second person).
+- The reconciler compares the tags `update` rule by `update_allows_fetch_and_merge` alone; a
+  rule without parameters reads as `false`.
+- `--codeql-alert-threshold` adds a `code_scanning` rule to `ci-kit/flow/dev` and
+  `ci-kit/flow/main`; `doctor` accepts that one extra rule there and names it. `release` and
+  `tags` take no `--check` and no `--codeql-alert-threshold`; `main` refuses a check list
+  without `Release guard / verify`.
 - Merge methods: feature → `dev` squash (convention; the ruleset also allows merge because
   the back-merge needs it and a ruleset cannot tell PRs apart by head). `release/*` → `main`
   merge commit only, so squashing a release is impossible. Back-merge → `dev` merge commit.
@@ -678,7 +699,8 @@ opens the PR; merge it. *Rollback* = roll forward through a hotfix that reverts.
 *Hotfix while a release is open* = release the hotfix first, then merge `main` into the
 open `release/X.Y.Z`; `guard` demands it at the next push to the release branch (`main` must
 be an ancestor of the head; a guard that passed before the hotfix merged is not re-run when
-`main` moves), and the refresh re-renders the notes against the new last tag, with the open
+`main` moves, but the strict `main` ruleset shows the release pull request as out of date
+until it contains `main`), and the refresh re-renders the notes against the new last tag, with the open
 release's section back on top.
 
 ### 5.7 Workflows and tools that assume `main`
@@ -710,12 +732,22 @@ that does not exist is inert, so this ships before any repository has `dev`).
 is also rendered for repositories that stay on `main` only). Tooling edits: `verify_ci_gate.py` (5.2;
 `workflows_ready(release=True)` takes the branch as a parameter), `update_copier_fleet.py`
 (wording "CI on `main`" → "CI on the default branch"; feature key `release_please` keeps its
-path, label becomes "release"; PR body text), `fleet_health.py` (new signals: default
-branch is not `dev` for a repository on the branch flow, `main` not an ancestor of `dev`,
-release or back-merge PR older than a threshold), `copier-update.yml.jinja` (drop the
+path, label becomes "release"; PR body text), `fleet_health.py` (new signals, below), `copier-update.yml.jinja` (drop the
 enrichment-helper refresh from `FETCH_HEAD` in v5). No change needed in
 `actions/setup-java-gradle`: it already saves the cache on the default branch, which is
 where it must be saved for `main` and PR runs to read it.
+
+The fleet report and its attention rows name the repository's default branch wherever they
+said `main` ("CI on default branch", "failing CI on the default branch"). `fleet_health.py`
+reads `.copier-answers.release.yml` at the default revision; for a repository whose answer is
+`release_flow: branch` it records four release-flow signals under `release_flow`:
+`default-branch-not-dev`, `main-not-ancestor-of-dev` (compare `dev...main` neither `behind`
+nor `identical`), `stale-release-pull-request` (an open `release/*` pull request into `main`
+older than 168 hours) and `stale-back-merge-pull-request` (an open `back-merge/*` pull
+request into `dev` older than 24 hours); only pull requests whose head is in the repository
+count. Each signal becomes one fact in a release-flow attention row. Unreadable evidence makes
+the observation unknown, never a signal. A repository without release answers, such as
+ci-kit with its declaration only, gets no release-flow signals.
 
 ### 5.8 Migration
 
@@ -732,27 +764,96 @@ permissions that job needs.
 `FLEET_UPDATE_TOKEN`, `TEMPLATE_UPDATE_TOKEN`, publishing secrets: unchanged.
 
 **Per-repository runbook**, implemented as `scripts/migrate_release_flow.py --repo O/R`
-(owner's admin credentials, dry-run by default, every step idempotent with readback):
+(owner's admin credentials in `GH_TOKEN` or `GITHUB_TOKEN`, dry-run by default, `--apply`
+mutates, every step idempotent with readback):
 
 1. *Prepare on trunk.* Merge into `main`: ci-kit ≥ 4.5.0 template update (filters
    `[dev, main]`) and the project's own filter edits. Nothing behaves differently yet.
 2. *Settle Release Please.* Either merge the open release PR and let its publish finish, or
-   close it and delete `release-please--branches--main*`; its commits ship in the first
-   new-flow release. Never leave it open: a later merge would tag from a stale branch.
+   pass `--close-release-please`: the script closes it (when its head is in this repository)
+   and deletes the branch `release-please--branches--main` and every branch that starts with
+   `release-please--branches--main--`.
+   Its commits ship in the first new-flow release. Never leave it open: a later merge would
+   tag from a stale branch.
 3. *Protect `main` first.* Create `ci-kit/flow/main` (active). Only then:
-4. Create `dev` at `main`; set repository settings (5.4); switch the default branch to `dev`.
-5. Create `ci-kit/flow/dev`, `ci-kit/flow/release` and `ci-kit/flow/tags`; set the old
-   hand-made ruleset to `disabled` (delete it in the cleanup phase).
-6. Retarget every open PR (feature, Renovate, `automation/copier-template-update`) to `dev`.
-7. *Flow PR into `dev`:* Copier answers `release_flow: branch` plus the values the script
-   derives from `.github/release-please/config.json` (`bump-minor-pre-major`; non-hidden
+4. Create `dev` at `main` and `ci-kit/flow/dev` right after it; set repository settings (5.4);
+   switch the default branch to `dev` (refused while `ci-kit/flow/main` is not active).
+5. Create `ci-kit/flow/release` and `ci-kit/flow/tags`; set the old hand-made ruleset to
+   `disabled` (delete it in the cleanup phase).
+6. Retarget every open PR into `main` (feature, Renovate, `automation/copier-template-update`)
+   to `dev`. Heads `release/*` and `release-please--*` stay; a PR whose head is this
+   repository's `dev` is left as it is and named as one to close.
+7. *Flow PR into `dev`:* Copier answers `release_flow: branch` plus the values derived
+   from `.github/release-please/config.json` (`bump-minor-pre-major`; non-hidden
    section types; `extra-files` and an existing `version.txt` → `version_files`); `git rm
    .github/release-please/` (Copier never deletes `_skip_if_exists` files); the publish
-   workflow rewritten to the contract; repository docs.
-8. Special baselines: marketdesk gets a tag `v0.21.1` on the commit of `assets-v0.21.1`;
-   its first `dry-run` cut is compared by hand with the three component changelogs before
-   the real cut.
+   workflow rewritten to the contract; repository docs. The owner opens and merges this PR;
+   the script only reports it (below).
+8. Special baselines: marketdesk gets a tag `v0.21.1` on the commit of `assets-v0.21.1`
+   (`--baseline-tag v0.21.1 --baseline-from assets-v0.21.1`); its first `dry-run` cut is
+   compared by hand with the three component changelogs before the real cut.
 9. `ci-kit release doctor`, then `create-release-branch` with `dry-run: true`, then the first real release.
+
+The script's steps, in this order: `branch-filters`, `ruleset-main` (its read-only part),
+`release-please`, `ruleset-main`, `dev-branch`, `ruleset-dev`, `settings`, `default-branch`,
+`ruleset-release`, `ruleset-tags`, `legacy-ruleset`, `retarget`, `flow-pr`, `baseline-tag`
+(only with `--baseline-tag`), then `next`, which names `ci-kit release doctor` and the
+dry-run cut. Each step reports `done`, `changed`, `would-change` (dry run), `pending` (left to
+the owner) or `refused`; the first refusal stops the run. Exit status: 2 on a refusal or an
+API error, 3 when a step is pending, else 0 (a dry-run plan included).
+
+These refusals all come before the first change, so a run that stops on one has closed,
+deleted and written nothing:
+- a workflow on `main` (other than `release.yml` and `--keep-main` paths) filters
+  `pull_request` or `pull_request_target` on `main` only, a generated workflow's `push`
+  filter lacks `dev`, or triggers cannot be read;
+- neither `.copier-answers.release.yml` nor `.ci/modules/release.yml` is on `dev` (when it
+  exists) or `main`: the release module is not installed;
+- `dev` exists and lacks commits of `main`;
+- the old ruleset is ambiguous (several hand-made rulesets cover `main`; pass
+  `--legacy-ruleset ID`), or `--legacy-ruleset` names one that does not cover `main`;
+- the old ruleset, unless already disabled, would take protection with it when disabled: it
+  includes a ref other than `refs/heads/main` and `~DEFAULT_BRANCH`, requires approvals,
+  code-owner review, last-push approval or review-thread resolution, binds a required check
+  to an App, or has a rule type other than deletion, non_fast_forward, pull_request and
+  required_status_checks;
+- no required checks are found (`--check`, else the old ruleset, else an existing
+  `ci-kit/flow/dev`), or one is not published at `--checks-revision` (default: `main`'s head);
+- a workflow run on `main` is queued or in progress, or a Release Please PR is open without
+  `--close-release-please`.
+
+Besides a failed readback, three refusals come after changes: `default-branch` while
+`ci-kit/flow/main` is not active; `flow-pr` when the answers file is not valid YAML or not a
+mapping, or when the answers do not say `branch` and there is no Release Please config; and
+`baseline-tag`, the last step, when the `--baseline-from` tag is missing or `--baseline-tag`
+already points elsewhere. A dry run reaches the `flow-pr` and `baseline-tag` refusals, so run
+it first; it does not reach the `default-branch` one, which a dry run skips while
+`ci-kit/flow/main` would still change.
+
+The old ruleset is a repository branch ruleset outside `ci-kit/flow/` that covers `main`:
+its include names `refs/heads/main` or `~DEFAULT_BRANCH` and its exclude names neither.
+Organization rulesets are named in the detail and left alone. Disabling and re-enabling it
+send only `enforcement` and read the ruleset back, refusing when its rules changed.
+
+`flow-pr` reads `dev`, or `main` while a dry run has not created `dev` yet; it never opens a
+pull request. Answers that say `release_flow: branch` with `.github/release-please/` gone are
+`done`. With the declaration and no Copier answers it is `done` once
+`.github/release-please/` is gone, else `pending` with `git rm -r .github/release-please/`.
+Otherwise it derives the answers from the Release Please config into the report's
+`derived_answers` and is `pending`. A config the derivation cannot express (component
+packages, a release type other than `simple`, a `version-file` other than `version.txt`, a
+glob, a structured file named as a plain `extra-files` path) leaves it `pending` with the
+reason and no answers, and the later steps still run. It refuses when the answers file is
+not valid YAML, or when the answers do not say `branch` and there is no config to derive from.
+
+`--report PATH` writes the run's report as JSON: `repository`, `steps`, `settings_before`
+(the merge settings before the run changed them; `null` when it changed none) and
+`derived_answers`. A later run, forward or rollback, that records no settings keeps the
+`settings_before` of an existing report at that path when the file names the same
+repository. Flag combinations are refused at parsing: `--settings-from` without
+`--rollback`; `--check`, `--checks-revision`, `--keep-main`, `--close-release-please`,
+`--baseline-tag` or `--baseline-from` with `--rollback`; one of `--baseline-tag` and
+`--baseline-from` without the other.
 
 **ci-kit bootstrap and versions.**
 - **v4.5.0** (expected number; released by Release Please, the last feature release of the
@@ -761,7 +862,9 @@ permissions that job needs.
 - Rehearsal in a throwaway public repository `quokkify/ci-kit-sandbox-release` on `@v4.5.0`
   (section 5.9). Fixes ship as 4.5.x through the old flow.
 - ci-kit migrates itself: one trunk PR swaps `release.yml`, `verify_ci_gate.py` and the
-  validator contract; then runbook steps 2–9. The next ci-kit release is the first one cut
+  validator contract; then runbook steps 2–9. ci-kit has no Copier answers for the release
+  module: the migration and `doctor` accept the declaration `.ci/modules/release.yml` in
+  their place, so for ci-kit the flow PR step is only `git rm -r .github/release-please/`. The next ci-kit release is the first one cut
   with the new flow, including a real fleet-update.
 - Pilots opt in, in the fleet's order: gh-pages-subdir-action, skills, q4j. Then archgate
   (second publisher), the five non-publishing repositories, path-of-exile-starter, marketdesk last.
@@ -770,13 +873,63 @@ permissions that job needs.
   script, the Release Please code paths of the renderer and `tests/release_please_17_*.cjs`.
   Its fleet update is a deletion-only PR per consumer; no behaviour changes on the breaking release.
 
-**Rollback.** Per repository, `migrate_release_flow.py --rollback`: disable the three
-branch rulesets of the flow and re-enable the old one (`ci-kit/flow/tags` stays: it is
-right under either flow), switch the default branch to `main`, retarget PRs, revert
-the flow PR, merge `dev` into `main` through one PR, restore merge settings. If new-flow
-releases happened, set `.github/release-please/manifest.json` to the latest tag's version by
-hand before re-enabling Release Please. Possible for every repository until v5.0.0; that is
-why v5 is last. ci-kit rolls back the same way plus a revert of its trunk PR.
+**Rollback.** Per repository, `migrate_release_flow.py --rollback`, dry-run unless
+`--apply`, keeping `main` protected at every step. In this order:
+1. `settings` reads `--settings-from` (the forward run's report) first; it refuses another
+   repository's report and a report without `settings_before`.
+2. `legacy-ruleset` re-enables the disabled old ruleset that covers `main` (several: pass
+   `--legacy-ruleset ID`; an active one is kept as it is; none: refused, since `main` would
+   be left without a pull-request rule).
+3. `default-branch` switches to `main`.
+4. `flow-rulesets` disables `ci-kit/flow/dev`, `ci-kit/flow/main` and `ci-kit/flow/release`,
+   only after reading back that the old ruleset covers `main` and is active (when it covers
+   `main` through `~DEFAULT_BRANCH` alone, that the default branch is `main`).
+   `ci-kit/flow/tags` stays: it is right under either flow.
+5. `retarget` moves every open PR into `dev` to `main`; `back-merge/*` heads stay on `dev`.
+6. `merge-dev` opens one PR `dev → main` and is `pending` until `main` contains `dev`: merge
+   it with a merge commit, or delete `dev` after a squash merge.
+7. `settings` restores the recorded merge settings: `pending` without `--settings-from`,
+   `done` when the report records `null` (the run that wrote it changed none).
+8. `manual` is `done` only when `merge-dev` is done and `main`'s
+   `.copier-answers.release.yml` no longer says `release_flow: branch` (or is gone): revert
+   the flow PR by hand. If new-flow releases happened, set
+   `.github/release-please/manifest.json` to the latest tag's version by hand before
+   re-enabling Release Please; the step's detail says so.
+
+The rollback leaves behind `dev`, the three disabled flow rulesets, `ci-kit/flow/tags`, a
+baseline tag, and the Release Please PR and branches that `--close-release-please` closed and
+deleted. Possible for every repository until v5.0.0;
+that is why v5 is last. ci-kit rolls back the same way plus a revert of its trunk PR.
+
+**`ci-kit release doctor --repository O/R`** (optionally `--checkout PATH`) sends only `GET`
+requests and reports each check as `ok`, `warn`, `fail` or `unknown`; it exits 1 on any
+`fail` or `unknown`, so a `warn` must be read. A read refused to the token (403 or 404) is
+`unknown` ("token cannot read …"), except where a 404 means absent: a file or directory on
+`dev`, the `dev` branch itself, a branch's effective rules and its classic protection. An
+answer a check cannot handle is `unknown` for that check only. The checks:
+- `default branch`: `dev`.
+- `settings`: the merge settings of 5.4; `squash message` reports
+  `squash_merge_commit_message`.
+- `ruleset ci-kit/flow/<key>` for each of the four: present and active, target, include,
+  no exclude, exactly the profile's rule types (plus a `code_scanning` rule on `dev` and
+  `main`, named), merge methods, strictness, the tags `update` flag off, no bypass actors,
+  and the four review flags as the reconciler writes them for the ruleset's own approvals
+  count. An approvals count other than 0 on `dev` is a `warn` (the automatic back-merge
+  would wait for a person). A ruleset whose bypass list the token cannot see reads `unknown`.
+- `required checks`: `main` requires exactly `dev`'s checks plus `Release guard / verify`.
+- `release answers`: on `dev`, `.copier-answers.release.yml` says `release_flow: branch`, or
+  there are no answers and `.ci/modules/release.yml` is present.
+- `release-please directory`: `.github/release-please/` is absent on `dev`.
+- `published contexts`: `dev`'s checks were published on the latest merged PR into `dev`;
+  the guard context on the latest release PR (a `warn` until the first one).
+- `release app`: `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` exist, an installation
+  with that Client ID is present, not suspended, and includes the repository.
+- `main ancestor of dev`; a failure names the open back-merge PRs.
+- `other rulesets`: a `warn` for every ruleset outside the flow whose rules apply to `main`
+  or `dev` (from the branches' effective rules), naming the ruleset and its rule types; for
+  any other active branch ruleset on `~DEFAULT_BRANCH`, `dev` or `main`; and for classic
+  branch protection on either branch.
+- `last release`: with `--checkout`, the nearest release tag on `main` in that clone.
 
 ### 5.9 Testing strategy
 
@@ -841,7 +994,9 @@ why v5 is last. ci-kit rolls back the same way plus a revert of its trunk PR.
    - concurrency: a second dispatch waits and then gets `CIK-REL-002`; a release merge pushed
      while the previous run's back-merge still waits;
    - a release PR body near GitHub's 65,536-character limit;
-   - the hash-locked install of the token-holding jobs against PyPI.
+   - the hash-locked install of the token-holding jobs against PyPI;
+   - the four assumptions of section 8 that decide whether a migration run can finish or
+     `doctor` can be green, settled before the first real `--apply`.
 
 ### 5.10 Phasing
 
@@ -893,7 +1048,7 @@ Phases 1–3 are independent of the owner and of each other's deployment; 4 onwa
 - Fixture capture script for the replay and notes goldens; investigation of the 8 transitions the probe missed.
 - Release PR body template (what merging does, pre-merge checklist, post-merge checklist) and the Releasing chapter text. Decided in Plan 2: both written.
 - Error codes (`CIK-REL-0xx`) and `docs/errors/*` pages in the existing style. Decided in Plan 2: `CIK-REL-001` to `CIK-REL-015`, one runbook each.
-- Thresholds for the new fleet-health signals.
+- Thresholds for the new fleet-health signals. Decided in Plan 3: a release PR after 168 hours, a back-merge PR after 24 hours.
 - Per-repository plans for the project-owned edits in 5.3, marketdesk's in particular.
 - `docs/versioning.md`, `docs/modules.md`, `CONTRIBUTING.md` rewrites; `examples/release-*.yml` replacement.
 
@@ -919,7 +1074,9 @@ Design risks
   nested commits, inline override markers) are a known, documented gap.
 - **Order of the default switch.** Steps 1 and 3 of the runbook exist because of two verified
   traps: required checks that only run for PRs into `main`, and the `~DEFAULT_BRANCH` ruleset
-  leaving `main` unprotected. The script must refuse to continue when either is unresolved.
+  leaving `main` unprotected. The script refuses to continue when either is unresolved: a
+  workflow whose pull-request filter names `main` only stops the run, and the default branch
+  is not switched while `ci-kit/flow/main` is not active.
 - **A human squash-merges a back-merge PR.** `dev` then no longer contains `main`; the
   back-merge job reports it with `CIK-REL-015` and `cut` refuses with the cause. Recovery: a
   re-run of the back-merge job opens a new back-merge PR that merges with a merge commit.
@@ -936,6 +1093,32 @@ Design risks
   `dev`'s workflow files, including the fleet updater in ci-kit. Same trust as trunk now, but worth stating.
 - **marketdesk** changes its public tag scheme (`assets-v…` → `v…`) and image tags; whatever
   deploys from those tags must change in the same PR. It goes last for that reason.
+
+Migration and `doctor` assumptions, settled in the sandbox before the first real `--apply`
+(each decides whether a run can finish or `doctor` can be green):
+
+| Assumption | If false |
+|---|---|
+| The readback of a tag ruleset's `update` rule carries `parameters.update_allows_fetch_and_merge` | the reconciler and `doctor` read a missing flag as `false`, so they would not see a fetch-and-merge setting reported in another shape |
+| The guard's check context is exactly `Release guard / verify` | `main` requires a check that never arrives and no release PR can merge |
+| `PUT /rulesets/{id}` accepts a body with `enforcement` alone | the old ruleset cannot be disabled or re-enabled by the tool: a rejected body refuses with nothing changed; a body accepted with another result refuses after the write (the read-back enforcement is not the one sent, or the rule types changed, named before and after), and the ruleset is repaired by hand |
+| `user/installations/{id}/repositories` answers for the operator's login | `release app` is `unknown` and `doctor` exits 1 for every repository on a selected-repositories installation |
+
+The other platform assumptions of the migration script and `doctor` were listed in the review
+of the branch that built them.
+
+Follow-ups left out of Plan 3:
+- `scan_filters` matches branch names literally; a glob such as `ma*` in a pull-request
+  filter is not seen as naming `main`.
+- The `release-please` step refuses only while a run on `main` is `queued` or
+  `in_progress`, not while one is `waiting`, `pending` or `requested`.
+- `doctor` does not compare the App installation's permissions with the three the guide asks
+  for, and passes a `dev` ruleset that requires no checks.
+- The reconciler ignores `--approvals` and `--allowed-merge-method` for the `release` and
+  `tags` profiles instead of refusing them.
+- Fleet health has no grace period for `main-not-ancestor-of-dev` while a fresh back-merge
+  pull request is open.
+- `scripts/migrate_release_flow.py` is one module of about 1,100 lines and is not split.
 
 ## Amendments after implementing Plan 2 (2026-12-08)
 
@@ -963,3 +1146,34 @@ Design risks
 | The guard demands a merged hotfix only at the next push to the release branch | 5.6 | a guard that passed is not re-run when `main` moves |
 | Release-please files render byte-identically; the answers file gains `release_flow` | 5.1 | Copier records every asked question |
 | Builder items decided; rehearsal list extended | 5.9 item 6; 7; 8 | the items were decided or found unverifiable while building |
+
+## Amendments after implementing Plan 3 (2026-12-11)
+
+| What changed | Section | Why |
+|---|---|---|
+| `ci-kit/flow/main` requires strict status checks, `ci-kit/flow/dev` does not; the legacy `--branch` ruleset stays strict | 5.4; 5.6 | a release PR must contain `main`'s tip after a hotfix; a strict `dev` would hold every back-merge PR as out of date while `dev` moves |
+| Flow rulesets are written with `bypass_actors: []`; a listed actor is drift | 5.4 | "no bypass actors" is enforced, not only stated |
+| Review flags follow the ruleset's approvals count, from one function shared by the reconciler and `doctor` | 5.4; 5.8 `doctor` | a ruleset the reconciler writes with any approvals count must pass `doctor` |
+| The tags `update` rule is compared by its flag; a missing flag reads as `false` | 5.4; 8 | the readback shape of that rule is unverified |
+| `doctor` accepts one `code_scanning` rule on `dev` and `main` and names it | 5.4; 5.8 `doctor` | the reconciler writes it with `--codeql-alert-threshold` |
+| `ruleset-dev` runs right after `dev-branch`, before the settings and the default switch | 5.8 runbook | an old ruleset on `refs/heads/main` left the new default branch unprotected until then |
+| The refusals of the read-only phase run before the first change, including a `dev` that lacks `main` and a repository without the release module; three later refusals are named | 5.8 runbook | a refusal after a change leaves a half-migrated repository |
+| The old ruleset is not disabled while it carries protection the flow rulesets lack (approvals, review requirements, App-bound checks, other rule types, other refs) | 5.8 runbook | disabling it must never weaken protection without a decision |
+| Old-ruleset candidates exclude only `ci-kit/flow/` names | 5.8 runbook | a reconciler-written `ci-kit/security/…` ruleset would stay active and demand an approval on every release PR |
+| Release Please branches match `release-please--branches--main` exactly or followed by `--` | 5.8 step 2 | a prefix match also closed pull requests of branches such as `maintenance` |
+| `flow-pr` reports and never opens a PR; it reads `main` while a dry run has no `dev`; an underivable config is `pending` and the later steps still run | 5.8 step 7 | the flow PR is the owner's, and a dry run cannot read a branch it has not created |
+| The derivation keeps one `version.txt` entry; a renamed version file, a glob or a structured file given as a plain path leaves `flow-pr` `pending` with no answers | 5.8 step 7 | the engine has only `plain` and `annotated`; a dropped version file ships a stale version |
+| The declaration `.ci/modules/release.yml` stands in for the Copier answers in the migration and `doctor` | 5.8 | ci-kit, the first repository to migrate, is not a Copier consumer of the release module |
+| `retarget` leaves this repository's `dev → main` PR alone and names it to close | 5.8 step 6 | its head cannot become its base |
+| The report names its `repository`; a run that records no settings keeps a same-repository `settings_before`; `null` means the run that wrote the report changed no setting | 5.8 | that object is the only record of the original merge settings |
+| Flag combinations a direction never reads are refused at parsing | 5.8 | an ignored flag must not look accepted |
+| Rollback re-enables the old ruleset before it disables the flow rulesets, after reading back that it covers `main` | 5.8 Rollback | `main` stays protected at every step |
+| Rollback's `manual` step is `done` only when `dev` is merged and `main`'s answers no longer say `branch` | 5.8 Rollback | a `done` rests on something read back |
+| A ruleset's enforcement is changed by sending `enforcement` alone and reading the ruleset back | 5.8; 8 | no assumption that `PUT` accepts a `GET` detail unchanged |
+| `doctor`'s checks listed, with `release answers`, `release-please directory`, foreign rules, classic protection, hidden bypass lists and unexpected answers | 5.1; 5.8 | `doctor` reports what the guide's prerequisites ask and what the migration leaves to the owner |
+| The guard job has `contents: read` only and its `ci-kit` step holds no token | 5.1 | the guard reads only the checkout |
+| Fleet reports name the default branch; the four release-flow signals and their thresholds | 5.7; 7 | `main` is no longer the default branch on the flow |
+| The back-merge moves to `back_merge.py`; `branch_model.py` and `doctor.py` join the engine | 5.1 | one module per command group; one definition of the branch model |
+| Plan 3 gained Task 9 (guard without a token, the guide's prerequisites) and Task 10 (the back-merge out of `flow.py`) | Plan 3 | items the Plan 2 reviews deferred to Plan 3 |
+| Remaining Plan 2 review items stay out of Plan 3 | — | each waits for the rehearsal, the renderer cleanup or a first consumer |
+| Rehearsal list gains four migration and `doctor` assumptions; follow-ups listed | 5.9 item 6; 8 | each decides whether a run can finish or `doctor` can be green |

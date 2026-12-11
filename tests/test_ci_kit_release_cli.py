@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+sys.path.insert(0, str(TOOLS))
 
 from ci_kit.cli import main
 from ci_kit.release.errors import ReleaseError
@@ -26,8 +28,9 @@ class ReleaseCliTest(unittest.TestCase):
         self.config = mock.patch("ci_kit.release.config.load_config").start()
         self.addCleanup(mock.patch.stopall)
         self.commands = {}
-        for name in ("cut", "refresh", "guard", "tag", "back_merge"):
-            patched = mock.patch(f"ci_kit.release.flow.{name}", return_value=0).start()
+        for module, name in (("flow", "cut"), ("flow", "refresh"), ("flow", "guard"), ("flow", "tag"),
+                             ("back_merge", "back_merge")):
+            patched = mock.patch(f"ci_kit.release.{module}.{name}", return_value=0).start()
             self.commands[name] = patched
 
     def test_release_cut_passes_parsed_options(self):
@@ -122,6 +125,15 @@ class ReleaseCliTest(unittest.TestCase):
             main(["nope"])
         for name in ("plan", "doctor", "update", "add", "gate", "release"):
             self.assertIn(name, err.getvalue())
+
+
+class ReleaseModuleImportTest(unittest.TestCase):
+    def test_release_modules_do_not_import_the_cli(self):
+        code = ("import sys\nimport ci_kit.release.flow, ci_kit.release.back_merge\n"
+                "print('ci_kit.cli' in sys.modules)")
+        env = {**os.environ, "PYTHONPATH": str(TOOLS)}
+        result = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "False"), result.stderr)
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ class ModuleRenderTests(unittest.TestCase):
         jobs = workflow["jobs"]
         self.assertEqual(set(jobs), {"create-release-branch", "refresh-release-branch", "release-guard", "tag-release", "back-merge"})
         self.assertEqual(jobs["release-guard"]["name"], "Release guard")
-        self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read", "pull-requests": "read"})
+        self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read"})
         cut_if = jobs["create-release-branch"]["if"]
         refresh_if = jobs["refresh-release-branch"]["if"]
         self.assertEqual(cut_if, "github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')")
@@ -215,6 +215,15 @@ class ModuleRenderTests(unittest.TestCase):
                 self.assertEqual(jobs[name]["secrets"], {"RELEASE_APP_PRIVATE_KEY": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"})
                 self.assertEqual(jobs[name]["permissions"], {"contents": "read"})
         self.assertNotIn("secrets", jobs["release-guard"])
+
+    def test_guard_context_is_the_check_github_publishes(self) -> None:
+        from ci_kit.release import branch_model
+
+        callers = [job for job in self.branch_jobs().values() if "release-guard.yml@" in str(job.get("uses", ""))]
+        self.assertEqual(len(callers), 1)
+        guard = yaml.safe_load((ROOT / ".github/workflows/release-guard.yml").read_text())
+        (job_id, job), = guard["jobs"].items()
+        self.assertEqual(f"{callers[0]['name']} / {job.get('name', job_id)}", branch_model.GUARD_CONTEXT)
 
     def test_branch_flow_with_publish_workflow(self) -> None:
         dest = self.render_branch(
@@ -543,6 +552,23 @@ class ModuleOptionsTests(unittest.TestCase):
                      f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
             self.assertIn(text, guide)
         self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
+        setup = guide[guide.index("\n### One-time setup\n"):guide.index("\n### Normal release\n")]
+        for text in ("`release_flow: branch`", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
+                     "`ci-kit/flow/tags`", "`Release guard / verify`", "`.github/release-please/`",
+                     "`scripts/migrate_release_flow.py`", "ci-kit release doctor --repository"):
+            self.assertIn(text, setup)
+        self.assertLess(setup.index("ci-kit release doctor --repository"), setup.index("RELEASE_APP_PRIVATE_KEY"))
+        for text in ("retargets open pull requests", "reports them as pending", "`gh` login",
+                     "edit the repository's rulesets", "read `unknown`"):
+            self.assertIn(text, setup)
+        self.assertNotIn("prepare them with", setup)
+        failures = guide[guide.index("\n### When a job fails\n"):guide.index("\n## Check the installation\n")]
+        for text in ("the run exits with code 3", "`Mint release token` failed because the organization variable "
+                     "`RELEASE_APP_CLIENT_ID` is empty"):
+            self.assertIn(text, failures)
+        hotfix = guide[guide.index("\n### Hotfix\n"):guide.index("\n### Roll forward\n")]
+        self.assertIn("out of date", hotfix)
+        self.assertNotIn("demands it", hotfix)
 
     def test_gitleaks_options_render(self) -> None:
         template = shared_template_repo()

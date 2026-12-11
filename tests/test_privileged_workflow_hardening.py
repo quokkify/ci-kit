@@ -343,7 +343,7 @@ class ReleaseFlowAppTokenTests(unittest.TestCase):
     TOKEN_WORKFLOWS = {"release-branch": "run", "release-tag": "tag", "release-back-merge": "back-merge"}
     JOB_PERMISSIONS = {
         "release-branch": {"run": {"contents": "read"}},
-        "release-guard": {"verify": {"contents": "read", "pull-requests": "read"}},
+        "release-guard": {"verify": {"contents": "read"}},
         "release-tag": {"tag": {"contents": "read"}},
         "release-back-merge": {"back-merge": {"contents": "read"}},
     }
@@ -426,6 +426,17 @@ class ReleaseFlowAppTokenTests(unittest.TestCase):
         self.assertNotIn("RELEASE_APP_PRIVATE_KEY", text)
         self.assertNotIn("create-github-app-token", text)
         self.assertNotIn("secrets", triggers(load(WORKFLOWS / "release-guard.yml"))["workflow_call"] or {})
+
+    def test_release_guard_holds_no_token(self) -> None:
+        """Regression guard: `ci-kit release guard` reads only the checkout, so its job holds no token at all."""
+        text = (WORKFLOWS / "release-guard.yml").read_text(encoding="utf-8")
+        job = load(WORKFLOWS / "release-guard.yml")["jobs"]["verify"]
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        for step in job["steps"]:
+            with self.subTest(step=step.get("name")):
+                self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN"} & set(step.get("env") or {}))
+        self.assertNotIn("github.token", text)
+        self.assertNotIn("secrets.", text)
 
     def test_called_workflow_never_exceeds_job_permissions(self) -> None:
         ranks = {"none": 0, "read": 1, "write": 2}

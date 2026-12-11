@@ -509,7 +509,7 @@ def console_lines(result: Result) -> list[str]:
             f"docker={FEATURE_LABELS[inventory.docker]} "
             f"codeql={FEATURE_LABELS[inventory.codeql]} "
             f"allure={FEATURE_LABELS[inventory.allure_report]} "
-            f"release-please={FEATURE_LABELS[inventory.release_please]} "
+            f"release={FEATURE_LABELS[inventory.release_please]} "
             f"renovate={FEATURE_LABELS[inventory.renovate]} "
             f"state={sanitize_text(inventory.state)} "
             f"modules={sanitize_text(','.join(inventory.modules))}"
@@ -524,7 +524,7 @@ def feature_summary(results: Sequence[Result]) -> tuple[str, str]:
         "docker": sum(inventory.docker == "enabled" for inventory in inventories),
         "codeql": sum(inventory.codeql == "enabled" for inventory in inventories),
         "allure": sum(inventory.allure_report == "enabled" for inventory in inventories),
-        "release-please": sum(inventory.release_please == "enabled" for inventory in inventories),
+        "release": sum(inventory.release_please == "enabled" for inventory in inventories),
         "renovate": sum(inventory.renovate == "enabled" for inventory in inventories),
     }
     component_counts: dict[str, int] = {}
@@ -578,7 +578,8 @@ ATTENTION_BUCKETS = (
     AttentionBucket("failed", "failed", "failed", "❌"),
     AttentionBucket("pr-ci", "PR with failed CI", "PRs with failed CI", "❌"),
     AttentionBucket("auto-merge", "auto-merge failed", "auto-merge failed", "❌"),
-    AttentionBucket("main-ci", "failing CI on main", "failing CI on main", "❌"),
+    AttentionBucket("main-ci", "failing CI on the default branch", "failing CI on the default branch", "❌"),
+    AttentionBucket("release-flow", "release-flow problem", "release-flow problems", "⚠️"),
     AttentionBucket("gap", "configuration gap", "configuration gaps", "⚠️"),
     AttentionBucket("drift", "drift", "drift", "🟡"),
     AttentionBucket("unknown", "unrecognized status", "unrecognized statuses", "❔"),
@@ -661,6 +662,36 @@ def age_text(days: Any) -> str:
     return "today" if days == 0 else f"{days}d" if isinstance(days, int) else "?"
 
 
+def age_hours_text(hours: Any) -> str:
+    if type(hours) is not int or hours < 0:
+        return "?"
+    return f"{hours // 24}d" if hours >= 48 else f"{hours}h"
+
+
+def release_flow_facts(health: dict[str, Any]) -> list[Fact]:
+    flow = health.get("release_flow")
+    if not isinstance(flow, dict) or flow.get("status") != "observed" or not isinstance(flow.get("signals"), list):
+        return []
+    facts: list[Fact] = []
+    for signal in flow["signals"]:
+        if not isinstance(signal, dict):
+            continue
+        kind = signal.get("signal")
+        if kind == "default-branch-not-dev":
+            branch = str(health.get("default_branch") or "?")
+            name = f"`{branch}`" if GIT_REF_PATTERN.fullmatch(branch) else markdown_text(branch)
+            facts.append(Fact("release-flow", f"Default branch is {name}, not `dev`, on the release-branch flow.", "**Run** scripts/migrate_release_flow.py for this repository."))
+        elif kind == "main-not-ancestor-of-dev":
+            facts.append(Fact("release-flow", "`main` is not an ancestor of `dev`: a back-merge is pending.", "**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z with a merge commit."))
+        elif kind == "stale-release-pull-request":
+            facts.append(Fact("release-flow", f"Release PR {pull_request_link(signal)} open {age_hours_text(signal.get('age_hours'))}.", "**Merge** or close it; a release in flight blocks the next cut."))
+        elif kind == "stale-back-merge-pull-request":
+            facts.append(Fact("release-flow", f"Back-merge PR {pull_request_link(signal)} open {age_hours_text(signal.get('age_hours'))}.", "**Fix** its checks or conflict; auto-merge completes it."))
+        else:
+            facts.append(Fact("release-flow", f"Release-flow signal {markdown_text(str(kind))}: {markdown_text(str(signal.get('detail')))}.", "**Review** the release-flow signal in the JSON report."))
+    return facts
+
+
 def missing_outputs(inventory: TemplateInventory) -> list[str]:
     missing = list(inventory.missing_baseline)
     missing.extend(FEATURE_PATHS[key] for key in ("codeql", "release_please", "renovate") if getattr(inventory, key) == "missing")
@@ -716,7 +747,8 @@ def attention_facts(result: Result, pull_request: dict[str, Any] | None) -> tupl
         facts.append(Fact("auto-merge", f"The fleet could not merge{target.replace(' on PR', ' PR')}: {markdown_text(str(result.auto_merge.get('reason')))}.", "**Fix** the cause; the next daily merge pass retries, or merge the PR manually."))
     failing = [str(check.get("context")) for check in (health.get("default_ci") or {}).get("checks", []) if isinstance(check, dict) and check.get("status") == "failed"]
     if failing:
-        facts.append(Fact("main-ci", "CI on `main` failing: " + ", ".join(markdown_text(context) for context in failing) + ".", "**Fix** the failing checks on the default branch."))
+        facts.append(Fact("main-ci", "CI on the default branch failing: " + ", ".join(markdown_text(context) for context in failing) + ".", "**Fix** the failing checks on the default branch."))
+    facts.extend(release_flow_facts(health))
     return tuple(sorted(facts, key=lambda fact: BUCKET_ORDER[fact.bucket]))
 
 
@@ -902,7 +934,7 @@ def _fleet_section(rows: Sequence[ReportRow], results: Sequence[Result]) -> list
     lines = ["<details>", f"<summary>Fleet — {status_counts or 'no repositories'}</summary>", ""]
     if rows:
         marked = any(row.glyph != "✅" for row in rows)
-        lines.append(("| | " if marked else "| ") + "Repository | Template | CI on `main` | Last automation PR |")
+        lines.append(("| | " if marked else "| ") + "Repository | Template | CI on default branch | Last automation PR |")
         lines.append(("| :-: | " if marked else "| ") + "--- | --- | --- | --- |")
         for row in rows:
             inventory = row.result.inventory
@@ -915,7 +947,7 @@ def _fleet_section(rows: Sequence[ReportRow], results: Sequence[Result]) -> list
             lines.append("| " + (f"{row.glyph} | " if marked else "") + " | ".join(cells) + " |")
         explanation = (
             "**Template** is the version recorded in `.copier-answers.yml`; `→` names this run's target. "
-            "**CI on `main`** counts required checks from active rulesets that passed at the current default-branch commit; "
+            "**CI on default branch** counts required checks from active rulesets that passed at the current default-branch commit; "
             "❌ names failed checks and `?` names checks with no run for that exact revision (often scheduled workflows such as CodeQL): "
             "missing evidence, not a failure."
         )
@@ -1389,7 +1421,7 @@ def ensure_pull_request(
         "Automated `copier update` from the shared "
         "[`quokkify/ci-kit`](https://github.com/quokkify/ci-kit) template.\n\n"
         "This keeps the organization baseline (validation, CodeQL, Gitleaks, "
-        "Release Please, and Renovate) synchronized "
+        "release automation, and Renovate) synchronized "
         + (
             "and may be merged by the fleet's daily merge pass once its checks pass and the branch still holds only the updater's commit; major version bumps always wait for a maintainer.\n\n"
             if auto_merge
@@ -2006,7 +2038,7 @@ def add_module_pull_request(repository: Repository, *, branch: str, module: str,
         "## Summary\n\n"
         f"Adds the `{module}` module from the shared [`quokkify/ci-kit`](https://github.com/quokkify/ci-kit) template "
         f"at `{target_ref}`.\n\n"
-        f"Merging this pull request triggers the `{module}` module's workflow on `main`.\n"
+        f"Merging this pull request triggers the `{module}` module's workflow on the default branch.\n"
     )
     return create_pull_request(
         [

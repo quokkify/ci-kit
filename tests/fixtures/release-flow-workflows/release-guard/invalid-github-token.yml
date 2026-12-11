@@ -1,0 +1,49 @@
+name: Release guard
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .toolkit
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      # From here on Python runs isolated (-I) and outside the checkout, so
+      # modules in the caller repository (a root pip/, json.py, yaml.py) are
+      # never imported in place of the interpreter's or the toolkit's own.
+      - name: Install ci-kit
+        working-directory: ${{ runner.temp }}
+        run: python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"
+      - name: Run release command
+        id: release
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_KIT_RENDERER: ${{ github.workspace }}/.toolkit/scripts/enrich_release_notes.py
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          ci-kit release guard --repo "$GITHUB_WORKSPACE" --repository "$GITHUB_REPOSITORY" \
+            --head-ref "$HEAD_REF" --head-repository "$HEAD_REPOSITORY"
