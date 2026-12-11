@@ -327,8 +327,9 @@ class FakeGitHub:
         self.on_mutation: Any = None
         self.calls: list[tuple[str, str, Any]] = []
 
-    def add_pull(self, number: int, head: str, base: str = "main") -> None:
-        self.pulls[number] = {"number": number, "state": "open", "head": {"ref": head}, "base": {"ref": base}}
+    def add_pull(self, number: int, head: str, base: str = "main", *, head_repo: str = REPO) -> None:
+        self.pulls[number] = {"number": number, "state": "open", "head": {"ref": head, "repo": {"full_name": head_repo}},
+                              "base": {"ref": base}}
 
     def ruleset_named(self, name: str) -> list[dict[str, Any]]:
         return [item for item in self.rulesets.values() if item["name"] == name]
@@ -676,11 +677,27 @@ class MigrateTest(TestCase):
     def test_legacy_ruleset_with_permissive_review_flags_passes(self) -> None:
         fake = ready_repo()
         fake.rulesets[7]["rules"][1]["parameters"].update(
-            dismiss_stale_reviews_on_push=False, require_last_push_approval=False)
+            dismiss_stale_reviews_on_push=True, require_last_push_approval=False)
         fake.rulesets[7]["bypass_actors"] = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
         report = migrate(fake, apply=True)
         self.assertEqual(module.exit_code(report), 0)
         self.assertEqual(fake.rulesets[7]["enforcement"], "disabled")
+
+    def test_legacy_ruleset_with_last_push_approval_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["rules"][1]["parameters"]["require_last_push_approval"] = True
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main",
+                                             "ruleset 7 (main) requires last-push approval")
+
+    def test_legacy_ruleset_on_other_branches_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["conditions"]["ref_name"]["include"] = ["~DEFAULT_BRANCH", "refs/heads/stable",
+                                                                 "refs/heads/main"]
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(
+            fake, report, "ruleset-main", "ruleset 7 (main) also protects refs/heads/stable; "
+            "disabling it would remove their protection")
 
     def test_security_ruleset_of_the_reconciler_is_a_legacy_candidate(self) -> None:
         fake = ready_repo()
@@ -775,9 +792,16 @@ class MigrateTest(TestCase):
         self.assertEqual({pull["base"]["ref"] for pull in fake.pulls.values()}, {"dev"})
 
     def test_existing_dev_must_contain_main(self) -> None:
+        # dev-branch keeps its own check: dev can move between the read-only phase and this step.
         fake = ready_repo()
         fake.refs["heads/dev"] = {"sha": "c" * 40, "type": "commit"}
-        fake.compare_status = "diverged"
+        fake.contents["dev"] = dict(fake.contents["main"])
+        fake.compare_status = "behind"
+
+        def diverge(method: str, path: str) -> None:
+            fake.compare_status = "diverged"
+
+        fake.on_mutation = diverge
         report = migrate(fake, apply=True)
         self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("dev-branch", "refused"))
         self.assertIn("diverged", report.steps[-1].detail)
@@ -790,12 +814,118 @@ class MigrateTest(TestCase):
         self.assertIn("git rm -r .github/release-please/", next(s for s in report.steps if s.name == "flow-pr").detail)
         self.assertEqual(report.steps[-1], module.Step("next", "pending", report.steps[-1].detail))
 
-    def test_flow_pr_refuses_without_the_release_module(self) -> None:
+    def test_missing_release_module_refuses_before_any_mutation(self) -> None:
         fake = ready_repo()
         del fake.contents["main"][".copier-answers.release.yml"]
-        report = migrate(fake, apply=False)
-        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("flow-pr", "refused"))
-        self.assertIn(".copier-answers.release.yml", report.steps[-1].detail)
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(
+            fake, report, "ruleset-main", "the release module is not installed: neither "
+            ".copier-answers.release.yml nor .ci/modules/release.yml at main")
+
+    def test_missing_release_module_is_read_on_an_existing_dev(self) -> None:
+        fake = ready_repo()
+        fake.refs["heads/dev"] = dict(fake.refs["heads/main"])
+        fake.contents["dev"] = {key: value for key, value in fake.contents["main"].items()
+                                if key != ".copier-answers.release.yml"}
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main", "nor .ci/modules/release.yml at dev")
+
+    def test_declaration_without_copier_answers_is_the_installed_flow(self) -> None:
+        cases = {"declaration only": (False, "done", "main carries .ci/modules/release.yml (no Copier answers)"),
+                 "release-please still present": (True, "pending", "git rm -r .github/release-please/")}
+        for case, (release_please, status, detail) in cases.items():
+            with self.subTest(case=case):
+                fake = ready_repo()
+                del fake.contents["main"][".copier-answers.release.yml"]
+                fake.contents["main"][".ci/modules/release.yml"] = "release_flow: branch\n"
+                if release_please:
+                    fake.contents["main"][".github/release-please/config.json"] = TEMPLATE_CONFIG
+                report = migrate(fake, apply=False)
+                step = next(s for s in report.steps if s.name == "flow-pr")
+                self.assertEqual(step.status, status)
+                self.assertIn(detail, step.detail)
+                self.assertIsNone(report.derived_answers)
+
+    def test_existing_dev_without_main_refuses_before_any_mutation(self) -> None:
+        head = "release-please--branches--main"
+        fake = ready_repo()
+        fake.add_pull(5, head)
+        fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        fake.refs["heads/dev"] = {"sha": "c" * 40, "type": "commit"}
+        fake.contents["dev"] = dict(fake.contents["main"])
+        fake.compare_status = "diverged"
+        report = migrate(fake, apply=True, close_release_please=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main",
+                                             "dev exists but lacks commits of main (compare status diverged)")
+        self.assertEqual(fake.ruleset_named("ci-kit/flow/main"), [])
+        self.assertEqual(fake.pulls[5]["state"], "open")
+
+    def test_underivable_config_leaves_flow_pr_pending_and_runs_later_steps(self) -> None:
+        fake = FakeGitHub()
+        config = json.loads(TEMPLATE_CONFIG)
+        config["packages"]["."]["version-file"] = "VERSION"
+        fake.contents["main"][".github/release-please/config.json"] = json.dumps(config)
+        fake.refs["tags/assets-v0.21.1"] = {"sha": MAIN_SHA, "type": "commit"}
+        report = migrate(fake, apply=True, baseline_tag="v0.21.1", baseline_from="assets-v0.21.1")
+        step = next(s for s in report.steps if s.name == "flow-pr")
+        self.assertEqual(step.status, "pending")
+        self.assertIn("version-file 'VERSION' is not version.txt", step.detail)
+        self.assertIn("write the answers by hand", step.detail)
+        self.assertIsNone(report.derived_answers)
+        self.assertEqual(statuses(report)["baseline-tag"], "changed")
+        self.assertEqual(module.exit_code(report), 3)
+        for broken in ("{not json", "[1, 2]"):
+            with self.subTest(config=broken):
+                fake = FakeGitHub()
+                fake.contents["main"][".github/release-please/config.json"] = broken
+                report = migrate(fake, apply=False)
+                step = next(s for s in report.steps if s.name == "flow-pr")
+                self.assertEqual(step.status, "pending")
+                self.assertIn("write the answers by hand", step.detail)
+                self.assertEqual(module.exit_code(report), 3)
+
+    def test_ruleset_dev_runs_right_after_dev_branch(self) -> None:
+        names = [step.name for step in migrate(ready_repo(), apply=True).steps]
+        self.assertEqual(names, ["branch-filters", "release-please", "ruleset-main", "dev-branch", "ruleset-dev",
+                                 "settings", "default-branch", "ruleset-release", "ruleset-tags", "legacy-ruleset",
+                                 "retarget", "flow-pr", "next"])
+
+    def test_dev_is_protected_before_the_default_switch(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["conditions"]["ref_name"]["include"] = ["refs/heads/main"]
+        migrate(fake, apply=True)
+        dev_post = next(i for i, c in enumerate(fake.calls)
+                        if c[:2] == ("POST", f"{PREFIX}/rulesets") and c[2]["name"] == "ci-kit/flow/dev")
+        switch = next(i for i, c in enumerate(fake.calls) if c[0] == "PATCH" and "default_branch" in (c[2] or {}))
+        self.assertLess(dev_post, switch)
+
+    def test_retarget_leaves_the_rollback_merge_pull_request_alone(self) -> None:
+        fake = ready_repo()
+        fake.add_pull(2, "dev")
+        fake.add_pull(3, "dev", head_repo="someone/widgets")
+        fake.add_pull(4, "feat/y")
+        report = migrate(fake, apply=True)
+        self.assertEqual([fake.pulls[n]["base"]["ref"] for n in (1, 2, 3, 4)], ["dev", "main", "dev", "dev"])
+        self.assertFalse([c for c in fake.calls if c[:2] == ("PATCH", f"{PREFIX}/pulls/2")])
+        step = next(s for s in report.steps if s.name == "retarget")
+        self.assertIn("#1, #3, #4", step.detail)
+        self.assertIn("left #2 (dev \u2192 main) as it is: close it", step.detail)
+
+    def test_fork_pull_request_named_like_release_please_is_not_ours(self) -> None:
+        head = "release-please--branches--main"
+        fake = ready_repo()
+        fake.add_pull(5, head, head_repo="someone/widgets")
+        report = migrate(fake, apply=True)
+        self.assertEqual(statuses(report)["release-please"], "done")
+        self.assertEqual(module.exit_code(report), 0)
+        fake = ready_repo()
+        fake.add_pull(5, head, head_repo="someone/widgets")
+        fake.add_pull(6, head, head_repo="ACME/Widgets")
+        fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        report = migrate(fake, apply=True, close_release_please=True)
+        self.assertEqual(statuses(report)["release-please"], "changed")
+        self.assertEqual((fake.pulls[5]["state"], fake.pulls[6]["state"]), ("open", "closed"))
+        self.assertIn("close #6;", next(s for s in report.steps if s.name == "release-please").detail)
 
     def test_baseline_tag_created_once_never_moved(self) -> None:
         options = {"baseline_tag": "v0.21.1", "baseline_from": "assets-v0.21.1"}
@@ -885,9 +1015,57 @@ class MigrateCliTest(TestCase):
             code, _, err = self.run_main(fake, ["--repo", REPO, "--apply", "--report", str(report_path)])
             written = json.loads(report_path.read_text())
         self.assertEqual(code, 2)
-        self.assertIn("ERROR: flow-pr", err)
+        self.assertIn("ERROR: ruleset-main: the release module is not installed", err)
+        self.assertEqual(fake.mutations(), [])
+        self.assertIsNone(written["settings_before"])
+        self.assertEqual(written["steps"][-1]["status"], "refused")
+
+    def test_late_refusal_keeps_the_recorded_settings(self) -> None:
+        fake = ready_repo()
+        fake.fail_once.add(("PATCH", f"{PREFIX}/pulls/1"))
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            code, _, err = self.run_main(fake, ["--repo", REPO, "--apply", "--report", str(report_path)])
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR: retarget", err)
         self.assertIs(written["settings_before"]["allow_rebase_merge"], True)
         self.assertEqual(written["steps"][-1]["status"], "refused")
+
+    def test_rollback_report_keeps_the_recorded_settings(self) -> None:
+        # Regression guard: a rollback that refused early overwrote the forward report's settings with null.
+        fake = ready_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            self.assertEqual(self.run_main(fake, ["--repo", REPO, "--apply", "--report", str(report_path)])[0], 0)
+            original = json.loads(report_path.read_text())["settings_before"]
+            self.assertIs(original["allow_rebase_merge"], True)
+            fake.rulesets[8] = {**legacy_ruleset(8, "protect main"), "enforcement": "disabled"}
+            code, _, _ = self.run_main(fake, ["--repo", REPO, "--rollback", "--apply", "--report", str(report_path)])
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(report_path.read_text())["settings_before"], original)
+            del fake.rulesets[8]
+            code, _, _ = self.run_main(fake, ["--repo", REPO, "--rollback", "--apply",
+                                              "--settings-from", str(report_path)])
+        self.assertEqual(code, 3)
+        self.assertIs(fake.repo["allow_rebase_merge"], True)
+
+    def test_flag_combinations_are_refused_before_github_is_read(self) -> None:
+        forward_only = [["--check", "Validate"], ["--checks-revision", "a" * 40], ["--keep-main", TEST],
+                        ["--close-release-please"], ["--baseline-tag", "v1.0.0", "--baseline-from", "assets-v1.0.0"]]
+        cases = [(["--settings-from", "report.json"], "--settings-from")]
+        cases += [(["--rollback", *flags], flags[0]) for flags in forward_only]
+        for argv, flag in cases:
+            with self.subTest(argv=argv):
+                fake = ready_repo()
+                with patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit) as raised:
+                    self.run_main(fake, ["--repo", REPO, "--apply", *argv])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertEqual(fake.calls, [])
+        for argv in (["--rollback", "--legacy-ruleset", "7", "--report", "r.json", "--settings-from", "r.json"],
+                     ["--legacy-ruleset", "7", "--report", "r.json"]):
+            with self.subTest(accepted=argv):
+                self.assertIsNone(module._flag_error(module.parser().parse_args(["--repo", REPO, *argv])))
 
     def test_unexpected_error_keeps_the_report(self) -> None:
         def boom(*args: Any, **kwargs: Any) -> Any:
@@ -1113,6 +1291,72 @@ class RollbackTest(TestCase):
         self.assertEqual([(s.name, s.status) for s in report.steps], [("settings", "refused")])
         self.assertIn("not JSON", report.steps[0].detail)
         self.assertEqual(fake.mutations(), [])
+
+    def test_forward_report_without_a_settings_change_restores_nothing(self) -> None:
+        fake, _ = converged()
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps({"repository": REPO, "settings_before": None}))
+        report = rollback(fake, apply=True, settings_from=str(path))
+        step = next(s for s in report.steps if s.name == "settings")
+        self.assertEqual(step.status, "done")
+        self.assertIn("forward run recorded no change", step.detail)
+        self.assertEqual(module.exit_code(report), 3)
+
+    def test_settings_file_without_settings_before_refuses(self) -> None:
+        for document in ({"repository": REPO}, {"repository": REPO, "settings_before": []},
+                         {"settings_before": None}):
+            with self.subTest(document=document):
+                fake, _ = converged()
+                path = self.directory / "forward.json"
+                path.write_text(json.dumps(document))
+                report = rollback(fake, apply=True, settings_from=str(path))
+                self.assertEqual([(s.name, s.status) for s in report.steps], [("settings", "refused")])
+                self.assertEqual(fake.mutations(), [])
+
+    def test_merge_dev_says_how_to_merge_and_opens_one_pull_request(self) -> None:
+        fake, forward = converged()
+        settings = self.settings_file(forward)
+        for _ in range(2):
+            report = rollback(fake, apply=True, settings_from=settings)
+            step = next(s for s in report.steps if s.name == "merge-dev")
+            self.assertEqual(step.status, "pending")
+            self.assertIn("with a merge commit, or delete dev after a squash merge", step.detail)
+        merges = [pull for pull in fake.pulls.values() if pull["head"]["ref"] == "dev" and pull["base"]["ref"] == "main"]
+        self.assertEqual(len(merges), 1)
+
+    def test_no_ruleset_to_reenable_says_what_to_do(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[7]["enforcement"] = "evaluate"
+        report = rollback(fake, apply=True)
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("legacy-ruleset", "refused")])
+        self.assertIn("7 (main) is in evaluate", report.steps[0].detail)
+        del fake.rulesets[7]
+        report = rollback(fake, apply=True)
+        self.assertIn("main has only ci-kit/flow/main", report.steps[0].detail)
+        self.assertIn("--legacy-ruleset ID", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_enforcement_change_sends_only_the_enforcement(self) -> None:
+        fake, forward = converged()
+        rollback(fake, apply=True, settings_from=self.settings_file(forward))
+        puts = [call[2] for call in fake.calls if call[0] == "PUT"]
+        self.assertGreaterEqual(len(puts), 4)
+        self.assertEqual(puts, [{"enforcement": "active"}] + [{"enforcement": "disabled"}] * (len(puts) - 1))
+
+    def test_enforcement_readback_with_changed_rules_refuses(self) -> None:
+        fake, _ = converged()
+        original = fake.request
+
+        def reset_rules(method: str, path: str, payload: Any = None) -> Any:
+            result = original(method, path, payload)
+            if method == "PUT":
+                fake.rulesets[int(path.rsplit("/", 1)[1])]["rules"] = []
+            return result
+
+        fake.request = reset_rules  # type: ignore[method-assign]
+        report = rollback(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "refused"))
+        self.assertIn("rules changed", report.steps[-1].detail)
 
     def test_main_dispatches_rollback(self) -> None:
         fake, forward = converged()

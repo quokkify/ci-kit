@@ -102,13 +102,16 @@ ruleset. `--revision` is needed only when a required check must be preflighted.
 the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
 every change back, and `--rollback` reverses it. Keep the `--report` file of the
 forward run: it records the merge settings found before the migration changed
-them, re-runs with the same `--report` path keep those recorded values, and it is
-the input of `--settings-from` on rollback (refused for another repository's
-report). The
+them (`null` when it changed none). A later run, forward or rollback, that writes
+to the same `--report` path and records no settings of its own keeps the recorded
+value when the file names the same repository. The file is the input of
+`--settings-from` on rollback, which refuses another repository's report and a
+report without `settings_before`; a `null` there restores nothing. The
 migration refuses rather than weaken protection: it stops while the old ruleset
-requires approvals, code-owner review, review thread resolution, checks bound to an
-App, or rule types the flow rulesets lack. It closes an open Release Please pull
-request only when `--close-release-please` is passed.
+requires approvals, code-owner review, last-push approval, review thread
+resolution, checks bound to an App, or rule types the flow rulesets lack, and
+while it also protects branches other than `main`. It closes an open Release
+Please pull request only when `--close-release-please` is passed.
 
 ## Private workflow repositories
 
