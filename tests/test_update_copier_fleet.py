@@ -1827,6 +1827,71 @@ class FleetReportTests(TestCase):
         self.assertIn("1 open, CI unknown (a PR (link unavailable))", markdown)
         self.assertIn("| 🔀 | [a](https://github.com/quokkify/a) | v3.2.3 → v3.3.0 | ? | PR (link unavailable) open ? · CI ? |", markdown)
 
+    def flow_health(self, signals, default_branch="main"):
+        return {"default_branch": default_branch, "release_flow": {"status": "observed", "flow": "branch", "signals": signals}}
+
+    def test_release_flow_signals_need_attention(self) -> None:
+        signals = [
+            {"signal": "default-branch-not-dev", "detail": "default branch is main"},
+            {"signal": "main-not-ancestor-of-dev", "detail": "compare dev...main is diverged"},
+            {"signal": "stale-release-pull-request", "detail": "release PR open", "url": "https://github.com/quokkify/a/pull/7", "number": 7, "age_hours": 192},
+            {"signal": "stale-back-merge-pull-request", "detail": "back-merge PR open", "url": "https://github.com/quokkify/a/pull/8", "number": 8, "age_hours": 25},
+        ]
+        results = [fleet.Result("quokkify/a", "up-to-date", inventory=self.inventory(), health=self.flow_health(signals))]
+        markdown = fleet.markdown_report(results)
+        rows = self.attention_rows(markdown)
+        self.assertTrue(markdown.startswith("## Copier fleet: ❌ action required — 1 release-flow problem\n"))
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].startswith("| ⚠️ | [a](https://github.com/quokkify/a) |"))
+        self.assertIn("Default branch is `main`, not `dev`, on the release-branch flow.", rows[0])
+        self.assertIn("`main` is not an ancestor of `dev`: a back-merge is pending.", rows[0])
+        self.assertIn("Release PR [#7](https://github.com/quokkify/a/pull/7) open 8d.", rows[0])
+        self.assertIn("Back-merge PR [#8](https://github.com/quokkify/a/pull/8) open 25h.", rows[0])
+        self.assertIn("**Run** scripts/migrate_release_flow.py for this repository.", rows[0])
+        self.assertIn("**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z with a merge commit.", rows[0])
+        self.assertIn("**Merge** or close it; a release in flight blocks the next cut.", rows[0])
+        self.assertIn("**Fix** its checks or conflict; auto-merge completes it.", rows[0])
+
+    def test_release_flow_ranks_after_failing_default_branch_ci(self) -> None:
+        health = {**self.flow_health([{"signal": "default-branch-not-dev", "detail": "x"}]),
+                  "default_ci": {"checks": [{"context": "Tests", "status": "failed"}]}}
+        results = [fleet.Result("quokkify/flow", "up-to-date", inventory=self.inventory(), health=self.flow_health([{"signal": "default-branch-not-dev", "detail": "x"}])),
+                   fleet.Result("quokkify/gap", "unknown-module", "x", inventory=self.inventory()),
+                   fleet.Result("quokkify/red", "up-to-date", inventory=self.inventory(), health=health)]
+        rows = self.attention_rows(fleet.markdown_report(results))
+        self.assertEqual([row.split("](https://github.com/quokkify/", 1)[1].split(")", 1)[0] for row in rows], ["red", "flow", "gap"])
+        self.assertIn("CI on the default branch failing: Tests. Default branch is `main`", rows[0])
+
+    def test_flow_signal_text_is_sanitized(self) -> None:
+        signals = [
+            {"signal": "default-branch-not-dev", "detail": "x"},
+            {"signal": "signal-from-a-newer-collector", "detail": "| x\n# <script>"},
+            {"signal": "stale-release-pull-request", "detail": "x", "url": "javascript:alert(1)", "number": 7, "age_hours": "| x"},
+        ]
+        health = self.flow_health(signals, default_branch="| x\n# <script>")
+        markdown = fleet.markdown_report([fleet.Result("quokkify/a", "up-to-date", inventory=self.inventory(), health=health)])
+        row = self.attention_rows(markdown)[0]
+        self.assertEqual(row.count("|"), 5)
+        self.assertNotIn("<script>", markdown)
+        self.assertNotIn("\n# <script>", markdown)
+        self.assertNotIn("javascript:", markdown)
+        self.assertIn("Default branch is &#124; x&#92;x0a&#35; &#60;script&#62;, not `dev`", row)
+        self.assertIn("Release-flow signal signal-from-a-newer-collector: &#124; x&#92;x0a&#35; &#60;script&#62;.", row)
+        self.assertIn("Release PR PR (link unavailable) open ?.", row)
+
+    def test_health_without_release_flow_renders_as_before(self) -> None:
+        health = {"default_ci": {"checks": [{"context": "Tests", "status": "passed"}]}, "required_checks": {"checks": [{"context": "Tests"}]},
+                  "pull_request": None, "pull_request_observation": {"status": "observed"}}
+        results = [fleet.Result("quokkify/a", "up-to-date", inventory=self.inventory(), health=health)]
+        markdown = fleet.markdown_report(results)
+        self.assertTrue(markdown.startswith("## Copier fleet: ✅ nothing to do\n"))
+        self.assertNotIn("Needs your attention", markdown)
+        self.assertIn("| [a](https://github.com/quokkify/a) | v3.2.3 | 1/1 ✅ | none |", markdown)
+        for flow in ({"status": "unknown", "reason": "release-flow evidence unavailable"}, {"status": "observed", "flow": None, "signals": []}, "garbage"):
+            with self.subTest(flow=flow):
+                markdown = fleet.markdown_report([fleet.Result("quokkify/a", "up-to-date", inventory=self.inventory(), health={**health, "release_flow": flow})])
+                self.assertTrue(markdown.startswith("## Copier fleet: ✅ nothing to do\n"))
+
     def test_failing_ci_on_main_and_expired_exception_need_attention(self) -> None:
         health = {"default_ci": {"checks": [{"context": "Tests", "status": "failed"}, {"context": "Lint", "status": "passed"}]},
                   "required_checks": {"checks": [{"context": "Tests"}, {"context": "Lint"}]},

@@ -68,7 +68,7 @@ raw CLI errors or credentials.
 The Markdown report (the job summary) opens with one verdict:
 `❌ action required` for failures, configuration gaps (including expired
 health exceptions), automation PRs with failed CI, failing required checks on
-the default branch, unrecognized statuses
+the default branch, release-flow problems, unrecognized statuses
 or a stopped rollout; `🟡 drift in N` for
 dry-run drift only; `🔀 N PRs open` when PRs are only in flight; otherwise
 `✅ nothing to do`. A full rollout renders it once from the merged pilot and
@@ -80,8 +80,8 @@ matches a successful pilot gate shows `CI ✅ · pilot gate`; this is render-onl
 the JSON keeps the raw PR evidence and the gate result in `rollout.pilots`.
 
 `Needs your attention` has one row per repository, ordered conflict, failure,
-PR with failed CI, auto-merge failed, failing CI on the default branch, configuration gap,
-drift, unrecognized status; any status the report does not know is shown with
+PR with failed CI, auto-merge failed, failing CI on the default branch, release-flow problem,
+configuration gap, drift, unrecognized status; any status the report does not know is shown with
 its raw value. Re-run commands (for failed repositories and, in dry runs, the
 write-mode command for drift, repeating an explicit template ref) and raw errors follow in a collapsed block. `not-managed`,
 `not-applicable` and `foreign-template` repositories appear only in the fleet
@@ -90,6 +90,20 @@ CI on default branch (passed/required checks, with `?` for checks without exact-
 evidence) and the last automation PR; inventory columns stay in the JSON report.
 Untrusted text is neutralized with HTML entities in prose and table cells and
 with `<pre>` blocks for raw errors, so no backslash escapes show.
+
+Repositories whose `.copier-answers.release.yml` sets `release_flow: branch`
+(the `dev → release/X.Y.Z → main` flow; a missing key means `release-please`)
+get four release-flow signals, read at the default revision and recorded under
+`release_flow` in the JSON report: `default-branch-not-dev` (the default
+branch is not `dev`; run `scripts/migrate_release_flow.py`),
+`main-not-ancestor-of-dev` (`main` is ahead of or diverged from `dev`, so a
+back-merge is pending), `stale-release-pull-request` (an open `release/*` PR
+into `main` older than 168 hours, one week) and
+`stale-back-merge-pull-request` (an open `back-merge/*` PR into `dev` older
+than 24 hours). Only pull requests from the repository itself count. Each
+signal is one fact in a `⚠️` release-flow row. Unreadable evidence makes the
+observation unknown, never a signal; a health object without `release_flow`
+(an older collector) renders as before.
 
 Reading checks on private repositories may require Checks/Contents read access;
 reading classic protection may require additional administration read access.

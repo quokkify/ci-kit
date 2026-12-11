@@ -6,13 +6,20 @@ from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import re
+import sys
 from typing import Any, Callable
 from urllib.parse import quote
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+from ci_kit.release import branch_model  # noqa: E402
+
 SHA = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_EXCEPTIONS = Path(__file__).resolve().parents[1] / ".github/fleet-health-exceptions.json"
+RELEASE_PR_MAX_AGE_HOURS = 168
+BACK_MERGE_PR_MAX_AGE_HOURS = 24
 
 
 class HealthUnavailable(ValueError):
@@ -141,6 +148,55 @@ def check_evidence(request: Callable[[str], Any], repository: str, sha: str, pol
     return {"sha": sha, "status": state, "checks": observed, "policy_coverage": policy.get("status", "unknown")}
 
 
+def stale_pull_requests(request: Callable[[str], Any], repository: str, base: str, head_prefix: str, max_age_hours: int, signal: str, kind: str, now: datetime) -> list[dict[str, Any]]:
+    signals: list[dict[str, Any]] = []
+    for pull in pages(request, f"repos/{repository}/pulls?state=open&base={quote(base, safe='')}"):
+        head = pull.get("head") or {}
+        ref = head.get("ref")
+        if not isinstance(ref, str) or not ref.startswith(head_prefix) or str((head.get("repo") or {}).get("full_name", "")).casefold() != repository.casefold():
+            continue
+        number = pull.get("number")
+        if type(number) is not int or number < 1:
+            raise HealthUnavailable("pull request number unavailable")
+        created = datetime.fromisoformat(pull["created_at"].replace("Z", "+00:00"))
+        age_hours = max(0, int((now - created).total_seconds() // 3600))
+        if age_hours > max_age_hours:
+            signals.append({"signal": signal, "detail": f"{kind} PR #{number} from {ref} open {age_hours}h", "url": f"https://github.com/{repository}/pull/{number}", "number": number, "age_hours": age_hours})
+    return signals
+
+
+def release_flow_signals(request: Callable[[str], Any], repository: str, default_branch: str, sha: str, now: datetime) -> dict[str, Any]:
+    try:
+        content = request(f"repos/{repository}/contents/.copier-answers.release.yml?ref={sha}")
+        if content is None:
+            return {"status": "observed", "flow": None, "signals": []}
+        if not isinstance(content, dict) or content.get("encoding") != "base64" or not isinstance(content.get("content"), str):
+            raise HealthUnavailable("release answers unavailable")
+        answers = yaml.safe_load(base64.b64decode("".join(content["content"].split()), validate=True).decode("utf-8"))
+        if not isinstance(answers, dict):
+            raise HealthUnavailable("release answers unavailable")
+        flow = answers.get("release_flow", "release-please")
+        if not isinstance(flow, str):
+            raise HealthUnavailable("release flow answer unavailable")
+        signals: list[dict[str, Any]] = []
+        if flow == "branch":
+            if default_branch != branch_model.DEV:
+                signals.append({"signal": "default-branch-not-dev", "detail": f"default branch is {default_branch}, not {branch_model.DEV}"})
+            # 404 (None): a flow branch is missing; default-branch-not-dev carries that case.
+            comparison = request(f"repos/{repository}/compare/{branch_model.DEV}...{branch_model.MAIN}")
+            if comparison is not None:
+                status = comparison.get("status") if isinstance(comparison, dict) else None
+                if not isinstance(status, str):
+                    raise HealthUnavailable("branch comparison unavailable")
+                if status not in {"behind", "identical"}:
+                    signals.append({"signal": "main-not-ancestor-of-dev", "detail": f"{branch_model.MAIN} is {status} relative to {branch_model.DEV}"})
+            signals.extend(stale_pull_requests(request, repository, branch_model.MAIN, branch_model.RELEASE_PREFIX, RELEASE_PR_MAX_AGE_HOURS, "stale-release-pull-request", "release", now))
+            signals.extend(stale_pull_requests(request, repository, branch_model.DEV, branch_model.BACK_MERGE_PREFIX, BACK_MERGE_PR_MAX_AGE_HOURS, "stale-back-merge-pull-request", "back-merge", now))
+        return {"status": "observed", "flow": flow, "signals": signals}
+    except Exception:
+        return unknown("release-flow evidence unavailable")
+
+
 def collect_health(repository: str, default_branch: str, target: str | None, automation_branch: str, request: Callable[[str], Any], exception: dict[str, str] | None = None, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     result: dict[str, Any] = {"observed_at": now.isoformat(), "target_template_version": target, "default_branch": default_branch, "applied_template_version": None, "default_sha": None, "adoption": "unknown", "pull_request": None}
@@ -168,6 +224,7 @@ def collect_health(repository: str, default_branch: str, target: str | None, aut
     except Exception:
         result["default_ci"] = unknown("default revision or applied template evidence unavailable")
         result["required_checks"] = unknown("branch policy unavailable")
+        result["release_flow"] = unknown("default revision or applied template evidence unavailable")
         return result
     try:
         policy = required_checks(request, repository, branch)
@@ -178,6 +235,7 @@ def collect_health(repository: str, default_branch: str, target: str | None, aut
         result["default_ci"] = check_evidence(request, repository, sha, policy)
     except Exception:
         result["default_ci"] = {"sha": sha, **unknown("exact-revision CI evidence unavailable")}
+    result["release_flow"] = release_flow_signals(request, repository, branch, sha, now)
     try:
         endpoint = f"repos/{repository}/pulls?state=all&head={quote(repository.split('/')[0] + ':' + automation_branch, safe='')}&base={quote(branch, safe='')}&sort=updated&direction=desc"
         pulls = pages(request, endpoint)
@@ -217,11 +275,13 @@ def collect_health(repository: str, default_branch: str, target: str | None, aut
         if current_metadata.get("default_branch") != branch or revision(request, repository, branch) != sha:
             result["adoption"] = "unknown"
             result["default_ci"] = {"sha": sha, **unknown("default revision changed during observation")}
+            result["release_flow"] = unknown("default revision changed during observation")
             if result["pull_request"] is not None:
                 result["pull_request"]["ci"] = {"sha": result["pull_request"]["head_sha"], **unknown("current default revision changed during observation")}
     except Exception:
         result["adoption"] = "unknown"
         result["default_ci"] = {"sha": sha, **unknown("default revision could not be rechecked")}
+        result["release_flow"] = unknown("default revision could not be rechecked")
         if result["pull_request"] is not None:
             result["pull_request"]["ci"] = {"sha": result["pull_request"]["head_sha"], **unknown("current default revision could not be rechecked")}
     return result

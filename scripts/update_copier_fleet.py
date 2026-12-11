@@ -579,6 +579,7 @@ ATTENTION_BUCKETS = (
     AttentionBucket("pr-ci", "PR with failed CI", "PRs with failed CI", "❌"),
     AttentionBucket("auto-merge", "auto-merge failed", "auto-merge failed", "❌"),
     AttentionBucket("main-ci", "failing CI on the default branch", "failing CI on the default branch", "❌"),
+    AttentionBucket("release-flow", "release-flow problem", "release-flow problems", "⚠️"),
     AttentionBucket("gap", "configuration gap", "configuration gaps", "⚠️"),
     AttentionBucket("drift", "drift", "drift", "🟡"),
     AttentionBucket("unknown", "unrecognized status", "unrecognized statuses", "❔"),
@@ -661,6 +662,36 @@ def age_text(days: Any) -> str:
     return "today" if days == 0 else f"{days}d" if isinstance(days, int) else "?"
 
 
+def age_hours_text(hours: Any) -> str:
+    if type(hours) is not int or hours < 0:
+        return "?"
+    return f"{hours // 24}d" if hours >= 48 else f"{hours}h"
+
+
+def release_flow_facts(health: dict[str, Any]) -> list[Fact]:
+    flow = health.get("release_flow")
+    if not isinstance(flow, dict) or flow.get("status") != "observed" or not isinstance(flow.get("signals"), list):
+        return []
+    facts: list[Fact] = []
+    for signal in flow["signals"]:
+        if not isinstance(signal, dict):
+            continue
+        kind = signal.get("signal")
+        if kind == "default-branch-not-dev":
+            branch = str(health.get("default_branch") or "?")
+            name = f"`{branch}`" if GIT_REF_PATTERN.fullmatch(branch) else markdown_text(branch)
+            facts.append(Fact("release-flow", f"Default branch is {name}, not `dev`, on the release-branch flow.", "**Run** scripts/migrate_release_flow.py for this repository."))
+        elif kind == "main-not-ancestor-of-dev":
+            facts.append(Fact("release-flow", "`main` is not an ancestor of `dev`: a back-merge is pending.", "**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z with a merge commit."))
+        elif kind == "stale-release-pull-request":
+            facts.append(Fact("release-flow", f"Release PR {pull_request_link(signal)} open {age_hours_text(signal.get('age_hours'))}.", "**Merge** or close it; a release in flight blocks the next cut."))
+        elif kind == "stale-back-merge-pull-request":
+            facts.append(Fact("release-flow", f"Back-merge PR {pull_request_link(signal)} open {age_hours_text(signal.get('age_hours'))}.", "**Fix** its checks or conflict; auto-merge completes it."))
+        else:
+            facts.append(Fact("release-flow", f"Release-flow signal {markdown_text(str(kind))}: {markdown_text(str(signal.get('detail')))}.", "**Review** the release-flow signal in the JSON report."))
+    return facts
+
+
 def missing_outputs(inventory: TemplateInventory) -> list[str]:
     missing = list(inventory.missing_baseline)
     missing.extend(FEATURE_PATHS[key] for key in ("codeql", "release_please", "renovate") if getattr(inventory, key) == "missing")
@@ -717,6 +748,7 @@ def attention_facts(result: Result, pull_request: dict[str, Any] | None) -> tupl
     failing = [str(check.get("context")) for check in (health.get("default_ci") or {}).get("checks", []) if isinstance(check, dict) and check.get("status") == "failed"]
     if failing:
         facts.append(Fact("main-ci", "CI on the default branch failing: " + ", ".join(markdown_text(context) for context in failing) + ".", "**Fix** the failing checks on the default branch."))
+    facts.extend(release_flow_facts(health))
     return tuple(sorted(facts, key=lambda fact: BUCKET_ORDER[fact.bucket]))
 
 
