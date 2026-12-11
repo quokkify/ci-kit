@@ -15,8 +15,10 @@ Phase 4 of the [rollout roadmap](2026-12-07-release-flow-4-rollout-roadmap.md): 
 
 | Version | Why | Result |
 |---|---|---|
-| 4.5.0 | plans 1–3 | Published. The fleet update stopped at its third pilot: `Lint (Prettier)` failed on `docs/ci-kit.md` (#633). |
-| 4.5.1 | #633 | See below. |
+| 4.5.0 | plans 1–3 | Published. The fleet update stopped at its third pilot: `Lint (Prettier)` failed on `docs/ci-kit.md`. |
+| 4.5.1 | #633 | Published. The three pilots and the other eight repositories merged their template update; `main` of the pilots stayed green. The updater could not push to one repository outside the release fleet (no write access for its token); that repository is not part of this migration. |
+
+A release pull request opened by the bot has its required checks waiting for approval. Closing and reopening it from a maintainer's account starts them.
 
 ## Defects found
 
@@ -25,11 +27,41 @@ Phase 4 of the [rollout roadmap](2026-12-07-release-flow-4-rollout-roadmap.md): 
 | 1 | fleet update of 4.5.0, third pilot | The recovery table of the Releasing chapter fails `prettier --check` | #633: the table is exempt |
 | 2 | Prettier over a branch-flow render | `.ci/modules/release.yml` in flow style fails `prettier --check` | #633: block style |
 | 3 | first pull request of the sandbox | `ci / plan` reports `CIK-CORE-010` on a fresh branch-flow render with version files: key order differs between the first copy and the render from the answers file | #633: explicit keys, sorted scopes |
+| 4 | first `--apply` of the migration | The `settings` step refuses with "readback differs" although the settings were applied: `GET /repos/{repo}` returns the old merge settings for 3 to 4 seconds after the `PATCH` | #635: bounded readback |
+| 5 | restoring the sandbox's settings by hand | GitHub rejects `squash_merge_commit_title: COMMIT_OR_PR_TITLE` without `squash_merge_commit_message`, so a rollback could not restore GitHub's defaults | #635: the report records the message; title and message travel together |
+
+## Sandbox
+
+`quokkify/ci-kit-sandbox-release`, public, rendered from `v4.5.1`: `core` and `release` with `release_flow: branch` and one plain version file, `version.txt`.
+
+```bash
+export GH_TOKEN=...   # an administrator's token
+python scripts/migrate_release_flow.py --repo quokkify/ci-kit-sandbox-release \
+  --check "ci / gate" --checks-revision <sha of main>            # plan
+python scripts/migrate_release_flow.py --repo quokkify/ci-kit-sandbox-release \
+  --check "ci / gate" --checks-revision <sha of main> --apply --report sandbox.json
+ci-kit release doctor --repository quokkify/ci-kit-sandbox-release
+```
+
+The dry run refuses until the named check is published for the given commit; right after a merge that takes a few minutes. With #635 the apply ends with every step `done` or `changed`. The doctor then reports `ok` for the default branch, the settings, the four rulesets, the required checks, the release answers and the ancestry, and `fail` for the release App, which does not exist yet.
+
+## Assumptions settled
+
+| Assumption | Outcome |
+|---|---|
+| Readback shape of the tags ruleset's `update` rule | `{"type": "update"}` with no parameters. The doctor's comparison by flag accepts it. |
+| Name of the guard's check | `Release guard / verify`, as the `main` profile requires. |
+| A ruleset update with an enforcement-only body | Accepted: `PUT` with only `enforcement` changes the mode and keeps conditions and rules. |
+| A required check nobody has published yet | Accepted on creation of a ruleset. |
+| `user/installations/{id}/repositories` for the operator's login | Open: needs the release App. |
 
 ## Scenarios
 
 | # | Scenario | Status | Evidence |
 |---|---|---|---|
-| 7 | Feature PR aimed at `main` | Passed before the rulesets exist: the guard job fails with `CIK-REL-006` | sandbox pull request 1, check `Release guard / verify` |
+| 2 | Guard required before any commit published it | Passed | A ruleset requiring a context that was never published is created without an error; `ci-kit/flow/main` requires `Release guard / verify` and `ci / gate`. |
+| 7 | Feature PR aimed at `main` | Passed | The guard fails with `CIK-REL-006`; with the rulesets active the pull request is blocked. |
+| 13 | `evaluate` enforcement on a flow ruleset | Differs from the expectation | GitHub accepted `evaluate` on this public repository of a free organization. The profiles do not use it; nothing in the tooling depends on a refusal. |
+| 14 | Merge and squash commit titles through the API | Passed | Both read back as `PR_TITLE`. |
 
-The check is published under the name `Release guard / verify`, the name the `main` profile requires.
+Scenarios 1, 3–6 and 9–12 need the release App: every job of the flow that writes mints its token first. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
