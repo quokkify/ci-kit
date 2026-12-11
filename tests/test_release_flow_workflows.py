@@ -35,6 +35,7 @@ EXPECTED_ERRORS = {
     "release-branch/invalid-token-scope.yml": "token permissions",
     "release-guard/invalid-app-secret.yml": "RELEASE_APP_PRIVATE_KEY",
     "release-guard/invalid-pull-request-target.yml": "pull_request_target",
+    "release-guard/invalid-github-token.yml": "must hold no token",
     "release-tag/invalid-secrets-inherit.yml": "secrets: inherit",
     "release-tag/invalid-job-permissions.yml": "jobs and their permissions",
     "release-tag/invalid-extra-step.yml": "Set up caller tooling",

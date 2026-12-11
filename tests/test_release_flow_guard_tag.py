@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import sys
 import unittest
 from unittest import mock
@@ -11,9 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import test_release_flow_cut_refresh as base
+from ci_kit.cli import main
 from ci_kit.release.errors import ReleaseError
 from ci_kit.release.files import check_version_files
 from ci_kit.release.flow import Run, guard, tag
+from ci_kit.release.gh import Gh
 from ci_kit.release.prepare import section_at
 from module_test_support import git
 from release_flow_support import pull_request
@@ -52,6 +55,18 @@ class GuardTests(GuardTagFixture):
     def test_guard_passes_at_a_fixed_point(self):
         self.assertEqual(self.guard(), 0)
         self.assertEqual(self.gh.calls, [])
+
+    def test_guard_cli_runs_without_a_token(self):
+        """Regression guard: release-guard.yml gives the command no token, so the CLI must pass without one."""
+        repo = self.run_at("release/1.3.0").repo
+        environ = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        with mock.patch.dict(os.environ, environ, clear=True), \
+                mock.patch("ci_kit.release.config.load_config", return_value=CONFIG), \
+                mock.patch.object(Gh, "api", side_effect=AssertionError("the guard called the GitHub API")), \
+                redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+            code = main(["release", "guard", "--repo", str(repo), "--repository", "acme/widget",
+                         "--head-ref", "release/1.3.0", "--head-repository", "acme/widget"])
+        self.assertEqual(code, 0, err.getvalue())
 
     def test_guard_rejects_non_release_heads(self):
         for head in ("feature/x", "dev", "release/1.3", "back-merge/v1.2.0"):

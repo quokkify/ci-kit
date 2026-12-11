@@ -316,7 +316,7 @@ guard installs the toolkit plainly.
 | Workflow | Inputs | Secrets | Outputs | Command |
 |---|---|---|---|---|
 | `release-branch.yml` | `mode: cut\|refresh`, `bump`, `version`, `dry-run`, `client-id` | `RELEASE_APP_PRIVATE_KEY` | `version`, `branch`, `pull-request` | `ci-kit release cut` / `refresh` |
-| `release-guard.yml` | — | — (`GITHUB_TOKEN`, `contents: read`, `pull-requests: read`) | — | `ci-kit release guard` |
+| `release-guard.yml` | — | — (no token; `contents: read`) | — | `ci-kit release guard` |
 | `release-tag.yml` | `client-id` | `RELEASE_APP_PRIVATE_KEY` | `released`, `version`, `tag`, `sha` | `ci-kit release tag` |
 | `release-back-merge.yml` | `tag`, `sha`, `client-id`, `timeout-minutes` (default 45, at most 50) | `RELEASE_APP_PRIVATE_KEY` | `pull-request` | `ci-kit release back-merge` |
 
@@ -360,7 +360,7 @@ jobs:
   release-guard:
     name: Release guard
     if: github.event_name == 'pull_request'
-    permissions: {contents: read, pull-requests: read}   # a called workflow cannot exceed its caller
+    permissions: {contents: read}   # the guard reads only the checkout and holds no token
     uses: quokkify/ci-kit/.github/workflows/release-guard.yml@vX.Y.Z
   tag-release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -1188,11 +1188,11 @@ def codeql_runner_workflow_errors(path: Path) -> list[str]:
 
 RELEASE_FLOW_JOB_PERMISSIONS = {
     "release-branch": {"run": {"contents": "read"}},
-    "release-guard": {"verify": {"contents": "read", "pull-requests": "read"}},
+    "release-guard": {"verify": {"contents": "read"}},
     "release-tag": {"tag": {"contents": "read"}},
     "release-back-merge": {"back-merge": {"contents": "read"}},
 }
-# The App token's scopes; the guard holds no App token and runs on github.token.
+# The App token's scopes; the guard holds no token at all: `ci-kit release guard` reads only the checkout.
 RELEASE_FLOW_TOKEN_PERMISSIONS = {
     "release-branch": {"contents": "write", "pull-requests": "write", "workflows": "write"},
     "release-tag": {"contents": "write", "pull-requests": "read"},
@@ -1335,8 +1335,11 @@ def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
     ]
     expected_scopes = RELEASE_FLOW_TOKEN_PERMISSIONS.get(contract)
     if expected_scopes is None:
-        if reserved in text or mint_steps:
-            errors.append(f"{rel}: must not hold {reserved} or mint an App token")
+        token_env = [name for _, step in steps for name in (step.get("env") if isinstance(step.get("env"), dict) else {})
+                     if name in ("GH_TOKEN", "GITHUB_TOKEN")]
+        if reserved in text or mint_steps or token_env or "github.token" in text or "secrets." in text:
+            errors.append(f"{rel}: must hold no token: no {reserved}, App token, github.token, secrets.* "
+                          "or GH_TOKEN/GITHUB_TOKEN in a step's env")
         return errors
     call = triggers.get("workflow_call") if isinstance(triggers, dict) else None
     declared = call.get("secrets") if isinstance(call, dict) else None

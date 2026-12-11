@@ -187,7 +187,7 @@ class ModuleRenderTests(unittest.TestCase):
         jobs = workflow["jobs"]
         self.assertEqual(set(jobs), {"create-release-branch", "refresh-release-branch", "release-guard", "tag-release", "back-merge"})
         self.assertEqual(jobs["release-guard"]["name"], "Release guard")
-        self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read", "pull-requests": "read"})
+        self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read"})
         cut_if = jobs["create-release-branch"]["if"]
         refresh_if = jobs["refresh-release-branch"]["if"]
         self.assertEqual(cut_if, "github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')")
