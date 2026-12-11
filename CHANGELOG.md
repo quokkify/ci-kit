@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.5.0](https://github.com/quokkify/ci-kit/compare/v4.4.0...v4.5.0) (2026-12-11)
+
+
+### ✨ Features
+
+* **release:** add an opt-in release-branch flow from dev to main ([#630](https://github.com/quokkify/ci-kit/issues/630)) ([47c004a](https://github.com/quokkify/ci-kit/commit/47c004aa706c2d9dda12510059f39c9bfb73d3d6))
+* **release:** add migration and doctor tools for the branch flow ([#632](https://github.com/quokkify/ci-kit/issues/632)) ([d9681a0](https://github.com/quokkify/ci-kit/commit/d9681a06249401bd1d62f3163f25fbb242848244))
+* **release:** add the engine core for the dev-to-main release flow ([#626](https://github.com/quokkify/ci-kit/issues/626)) ([2d47dd2](https://github.com/quokkify/ci-kit/commit/2d47dd2e3569f7fb97e15116ebc0baf5b8f17d07))
+
+
+### 📦 Dependencies
+
+* **renovate:** update renovate to v45 ([#624](https://github.com/quokkify/ci-kit/issues/624)) ([c2ef66d](https://github.com/quokkify/ci-kit/commit/c2ef66da25370081eb6c13687ba39fec3db74587))
+
 ## [4.4.0](https://github.com/quokkify/ci-kit/compare/v4.3.7...v4.4.0) (2026-12-03)
 
 <!-- project-toolkit:release-notes v2 -->
