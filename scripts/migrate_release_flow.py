@@ -18,9 +18,10 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Collection, Literal, Mapping
+from typing import Any, Callable, Collection, Literal, Mapping, TypeVar
 from urllib.parse import quote
 
 import yaml
@@ -232,9 +233,14 @@ _DECLARATION = branch_model.DECLARATION
 _RELEASE_PLEASE_DIR = branch_model.RELEASE_PLEASE_DIR
 _FLOW_PREFIX = branch_model.FLOW_RULESET_PREFIX
 _LEGACY_RULES = frozenset({"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
-_SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message")
+_SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message", "squash_merge_commit_message")
 # GitHub pairs a PR_TITLE merge-commit title only with these messages.
 _PR_TITLE_MESSAGES = ("PR_BODY", "BLANK")
+# GitHub pairs a PR_TITLE squash title only with these messages, and accepts the squash title only with a message.
+_PR_TITLE_SQUASH_MESSAGES = ("PR_BODY", "BLANK", "COMMIT_MESSAGES")
+# GitHub answers GET with the old merge settings for a few seconds after an accepted PATCH.
+READBACK_WAIT_SECONDS = 30
+READBACK_POLL_SECONDS = 2
 # The contents API lists at most this many directory entries and has no pagination.
 _CONTENTS_LIMIT = 1000
 _PAGE_SIZE = 100
@@ -279,8 +285,11 @@ def _sha(value: Any, label: str) -> str:
 class _Run:
     """State shared by the steps of one migration run."""
 
-    def __init__(self, client: GitHubClient, repo: str, options: Options, apply: bool) -> None:
+    def __init__(self, client: GitHubClient, repo: str, options: Options, apply: bool, *,
+                 clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
         self.client = client
+        self.clock = clock
+        self.sleep = sleep
         self.repo = repo
         self.options = options
         self.apply = apply
@@ -335,6 +344,19 @@ class _Run:
         return None if existing is None else self.ruleset_detail(existing.get("id"))
 
 
+_T = TypeVar("_T")
+
+
+def _read_back(run: _Run, read: Callable[[], _T], matches: Callable[[_T], bool]) -> _T:
+    """Read until ``matches`` holds or ``READBACK_WAIT_SECONDS`` pass; return the last read."""
+    deadline = run.clock() + READBACK_WAIT_SECONDS
+    value = read()
+    while not matches(value) and (remaining := deadline - run.clock()) > 0:
+        run.sleep(min(READBACK_POLL_SECONDS, remaining))
+        value = read()
+    return value
+
+
 def _outcome(run: _Run, changed: bool) -> StepStatus:
     if not changed:
         return "done"
@@ -378,7 +400,9 @@ def _switch_default(run: _Run, branch: str, precondition: Callable[[], None] | N
         precondition()
     if run.apply:
         run.send("PATCH", "", {"default_branch": branch})
-        if _mapping(run.get(""), "repository").get("default_branch") != branch:
+        readback = _read_back(run, lambda: _mapping(run.get(""), "repository"),
+                              lambda repository: repository.get("default_branch") == branch)
+        if readback.get("default_branch") != branch:
             raise Refusal(f"default branch readback is not {branch}")
     return Step("default-branch", _outcome(run, True), f"switch the default branch to {branch}")
 
@@ -386,15 +410,24 @@ def _switch_default(run: _Run, branch: str, precondition: Callable[[], None] | N
 def _retarget_to(run: _Run, numbers: list[int], base: str) -> None:
     for number in numbers:
         run.send("PATCH", f"/pulls/{number}", {"base": base})
-        readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
+        readback = _read_back(run, lambda: _mapping(run.get(f"/pulls/{number}"), "pull request"),
+                              lambda pull: _mapping(pull.get("base"), "pull request base").get("ref") == base)
         if _mapping(readback.get("base"), "pull request base").get("ref") != base:
             raise Refusal(f"pull request #{number} readback does not target {base}")
 
 
+def _differing(repository: Mapping[str, Any], desired: Mapping[str, Any]) -> list[str]:
+    return sorted(key for key, value in desired.items() if repository.get(key) != value)
+
+
 def _patch_settings(run: _Run, desired: Mapping[str, Any]) -> None:
-    run.send("PATCH", "", dict(desired))
-    readback = _mapping(run.get(""), "repository")
-    wrong = sorted(key for key, value in desired.items() if readback.get(key) != value)
+    """PATCH the settings; refuse when GitHub's answer differs, then wait out the read lag."""
+    wrong = _differing(_mapping(run.send("PATCH", "", dict(desired)), "repository"), desired)
+    if wrong:
+        raise Refusal(f"repository settings PATCH answered other values for {', '.join(wrong)}")
+    readback = _read_back(run, lambda: _mapping(run.get(""), "repository"),
+                          lambda repository: not _differing(repository, desired))
+    wrong = _differing(readback, desired)
     if wrong:
         raise Refusal(f"repository settings readback differs for {', '.join(wrong)}")
 
@@ -464,7 +497,9 @@ def _release_please(run: _Run) -> Step:
     if run.apply:
         for number in pull_numbers:
             run.send("PATCH", f"/pulls/{number}", {"state": "closed"})
-            if _mapping(run.get(f"/pulls/{number}"), "pull request").get("state") != "closed":
+            pull = _read_back(run, lambda: _mapping(run.get(f"/pulls/{number}"), "pull request"),
+                              lambda readback: readback.get("state") == "closed")
+            if pull.get("state") != "closed":
                 raise Refusal(f"pull request #{number} is still open after closing it")
         for ref in refs:
             run.send("DELETE", f"/git/refs/heads/{_segments(ref)}")
@@ -655,15 +690,16 @@ def _dev_branch(run: _Run) -> Step:
 
 
 def _desired_settings(current: Mapping[str, Any]) -> dict[str, Any]:
-    message = current.get("merge_commit_message")
+    message, squash = current.get("merge_commit_message"), current.get("squash_merge_commit_message")
     return {**branch_model.REPOSITORY_SETTINGS,
-            "merge_commit_message": message if message in _PR_TITLE_MESSAGES else "PR_BODY"}
+            "merge_commit_message": message if message in _PR_TITLE_MESSAGES else "PR_BODY",
+            "squash_merge_commit_message": squash if squash in _PR_TITLE_SQUASH_MESSAGES else "COMMIT_MESSAGES"}
 
 
 def _settings(run: _Run) -> Step:
     current = _mapping(run.get(""), "repository")
     desired = _desired_settings(current)
-    differ = sorted(key for key, value in desired.items() if current.get(key) != value)
+    differ = _differing(current, desired)
     if not differ:
         return Step("settings", "done", "merge settings match")
     if run.apply:
@@ -808,9 +844,10 @@ def _run_steps(run: _Run, steps: list[tuple[str, Callable[[_Run], Step | None]]]
     return True
 
 
-def migrate(client: GitHubClient, repo: str, options: Options, *, apply: bool) -> Report:
+def migrate(client: GitHubClient, repo: str, options: Options, *, apply: bool,
+            clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> Report:
     """Run the forward steps in order; the first refusal stops the run."""
-    run = _Run(client, repo, options, apply)
+    run = _Run(client, repo, options, apply, clock=clock, sleep=sleep)
     steps: list[tuple[str, Callable[[_Run], Step | None]]] = [
         ("branch-filters", _branch_filters),
         ("ruleset-main", _resolve_protection),
@@ -1006,7 +1043,7 @@ def _rollback_settings(run: _Run) -> Step:
         return Step("settings", "pending", f"pass --settings-from <forward report> to restore them; today: {today}")
     if not run.restore_settings:
         return Step("settings", "done", "the forward run recorded no change to the merge settings; nothing to restore")
-    differ = sorted(key for key, value in run.restore_settings.items() if current.get(key) != value)
+    differ = _differing(current, run.restore_settings)
     if not differ:
         return Step("settings", "done", "merge settings match the forward report")
     if run.apply:
@@ -1031,9 +1068,10 @@ def _manual(run: _Run) -> Step:
                                   "latest tag's version before re-enabling Release Please")
 
 
-def rollback(client: GitHubClient, repo: str, options: Options, *, apply: bool) -> Report:
+def rollback(client: GitHubClient, repo: str, options: Options, *, apply: bool,
+             clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> Report:
     """Return a migrated repository to trunk, keeping main protected at every step."""
-    run = _Run(client, repo, options, apply)
+    run = _Run(client, repo, options, apply, clock=clock, sleep=sleep)
     _run_steps(run, [
         ("settings", _rollback_settings_file),
         ("legacy-ruleset", _rollback_legacy),

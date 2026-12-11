@@ -586,7 +586,9 @@ Snapshots have their own concurrency group and never create tags or GitHub Relea
   calculation reads squash subjects, and PR titles are what the title checks validate).
   `squash_merge_commit_message` keeps each repository's current value (`BLANK` in nine,
   `COMMIT_MESSAGES` in archgate, java-test-automation-template and
-  path-of-exile-starter). With `BLANK` a squash commit has no body, so there, as today,
+  path-of-exile-starter) when it is `PR_BODY`, `BLANK` or `COMMIT_MESSAGES`, and becomes
+  `COMMIT_MESSAGES` otherwise; the migration sends it together with the squash title, which
+  GitHub accepts only with a message. With `BLANK` a squash commit has no body, so there, as today,
   a breaking change is signalled by `!` in the PR title; commit footers only count where bodies
   exist. A commit override block in the PR body (5.1) carries `BREAKING CHANGE` and
   `Release-As` footers in every repository. `doctor` reports the value.
@@ -822,6 +824,11 @@ deleted and written nothing:
 - a workflow run on `main` is queued or in progress, or a Release Please PR is open without
   `--close-release-please`.
 
+A readback after a `PATCH` of the repository or of a pull request reads again every 2 seconds
+for up to 30 seconds before it refuses, because GitHub answers `GET` with the old merge
+settings for a few seconds after an accepted `PATCH`. A settings `PATCH` whose answer already
+differs from the values sent refuses at once.
+
 Besides a failed readback, three refusals come after changes: `default-branch` while
 `ci-kit/flow/main` is not active; `flow-pr` when the answers file is not valid YAML or not a
 mapping, or when the answers do not say `branch` and there is no Release Please config; and
@@ -847,7 +854,8 @@ reason and no answers, and the later steps still run. It refuses when the answer
 not valid YAML, or when the answers do not say `branch` and there is no config to derive from.
 
 `--report PATH` writes the run's report as JSON: `repository`, `steps`, `settings_before`
-(the merge settings before the run changed them; `null` when it changed none) and
+(the merge settings before the run changed them, with `merge_commit_message` and
+`squash_merge_commit_message`; `null` when it changed none) and
 `derived_answers`. A later run, forward or rollback, that records no settings keeps the
 `settings_before` of an existing report at that path when the file names the same
 repository. Flag combinations are refused at parsing: `--settings-from` without
@@ -1103,6 +1111,13 @@ Migration and `doctor` assumptions, settled in the sandbox before the first real
 | The guard's check context is exactly `Release guard / verify` | `main` requires a check that never arrives and no release PR can merge |
 | `PUT /rulesets/{id}` accepts a body with `enforcement` alone | the old ruleset cannot be disabled or re-enabled by the tool: a rejected body refuses with nothing changed; a body accepted with another result refuses after the write (the read-back enforcement is not the one sent, or the rule types changed, named before and after), and the ruleset is repaired by hand |
 | `user/installations/{id}/repositories` answers for the operator's login | `release app` is `unknown` and `doctor` exits 1 for every repository on a selected-repositories installation |
+
+Measured on a throwaway repository before the first real `--apply` (2026-12-11): after an
+accepted `PATCH` of the merge settings, whose answer already carries the new values, `GET
+/repos/{owner}/{repo}` returns the old values for about 3 to 4 seconds, so every readback that
+follows a `PATCH` waits up to 30 seconds. GitHub rejects a `squash_merge_commit_title` sent
+without `squash_merge_commit_message` (`invalid_squash_commit_setting_combo`, HTTP 422) even
+when the stored message fits, so the migration and its rollback send the two together.
 
 The other platform assumptions of the migration script and `doctor` were listed in the review
 of the branch that built them.
