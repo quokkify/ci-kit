@@ -67,6 +67,37 @@ A ruleset only requires checks that already exist; it does not create workflows 
 publish Gitleaks/CodeQL checks. Roll out with evaluate/readback first, then active
 only after confirming the generated workflows are present on the target branch.
 
+### Release-flow rulesets
+
+The `dev` → `release/X.Y.Z` → `main` release flow uses four rulesets, one per
+`--profile`. None has bypass actors:
+
+| Profile | Ruleset | Target | Rules |
+| --- | --- | --- | --- |
+| `dev` | `ci-kit/flow/dev` | `refs/heads/dev` | deletion, non-fast-forward, pull request (squash or merge), required checks (not strict) |
+| `main` | `ci-kit/flow/main` | `refs/heads/main` | deletion, non-fast-forward, pull request (merge only), required checks plus `Release guard / verify` (strict: the branch must be up to date) |
+| `release` | `ci-kit/flow/release` | `refs/heads/release/**` | non-fast-forward |
+| `tags` | `ci-kit/flow/tags` | `refs/tags/v*` | deletion, update (tags are immutable once created) |
+
+`release` and `tags` take no `--check`; `main` refuses a check list without
+`Release guard / verify`. `--approvals N` sets the required approving reviews
+(default `1`); with `0` the last-push approval is also turned off, since it would
+otherwise still demand a second person. `--allowed-merge-method` overrides a
+profile's merge methods. `--allow-unpublished CONTEXT` exempts a required check from
+the published-context preflight; use it for the guard, which first runs on a
+release pull request. Every exempted context must be one of the `--check` values.
+
+```sh
+python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile main --approvals 0 \
+  --check <today's check> --check "Release guard / verify" \
+  --allow-unpublished "Release guard / verify" --revision SHA --dry-run
+```
+
+Then run the same command with `--active` in place of `--dry-run`. `evaluate`
+enforcement is an Enterprise feature, so profiles skip it: a profile requires
+`--dry-run` or `--active`, refuses `--branch`, and a dry run previews the active
+ruleset. `--revision` is needed only when a required check must be preflighted.
+
 ## Private workflow repositories
 
 A private reusable workflow works only when the owner/organization grants the caller repository Actions access. The caller receives a scoped token to download workflow code, and outside collaborators may indirectly view logs containing workflow output. Cross-owner and organization policy restrictions apply; public toolkit workflows avoid most access-policy friction but remain supply-chain code and must be pinned.

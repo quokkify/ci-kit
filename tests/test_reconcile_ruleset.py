@@ -20,6 +20,9 @@ assert spec and spec.loader
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
+sys.path.insert(0, str(ROOT / "tools"))
+
+from ci_kit.release import branch_model  # noqa: E402
 
 
 class FakeClient:
@@ -73,6 +76,16 @@ class RulesetReconcilerTests(TestCase):
         for method, body in captured.items():
             with self.subTest(method=method):
                 self._validate_ruleset_request(body, schema, method)
+        for key, checks in self.PROFILE_CHECKS.items():
+            with self.subTest(profile=key):
+                profile_client = self._client(contexts=["Validate", branch_model.GUARD_CONTEXT])
+                body = module.build_profile_desired(key, checks, "active", approvals=0)
+                profile_client.responses[("POST", "/repos/acme/widgets/rulesets")] = {"id": 9, **body}
+                profile_client.responses[("GET", "/repos/acme/widgets/rulesets/9")] = {"id": 9, **body}
+                module.reconcile(profile_client, "acme/widgets", "", checks, "abc", "active", False,
+                                 profile=key, approvals=0)
+                posted = next(call[2] for call in profile_client.calls if call[0] == "POST")
+                self._validate_ruleset_request(posted, schema, "POST")
 
     def test_pinned_github_schema_rejects_invalid_complete_bodies(self) -> None:
         schema = json.loads((ROOT / "tests/fixtures/github_ruleset_request_schema_2022-11-28.json").read_text())
@@ -110,6 +123,12 @@ class RulesetReconcilerTests(TestCase):
                 target = target[key]
             target[path[-1]] = value
             invalid.append((f"invalid type at {path}", bad_type))
+        bad_merge_method = module.build_profile_desired("main", ["Validate", branch_model.GUARD_CONTEXT], "active")
+        bad_merge_method["rules"][2]["parameters"]["allowed_merge_methods"] = ["fast-forward"]
+        invalid.append(("invalid allowed_merge_methods", bad_merge_method))
+        bad_update = module.build_profile_desired("tags", [], "active")
+        bad_update["rules"][1]["parameters"] = {}
+        invalid.append(("update rule without update_allows_fetch_and_merge", bad_update))
         for label, candidate in invalid:
             with self.subTest(case=label):
                 with self.assertRaises(AssertionError):
@@ -302,6 +321,220 @@ class RulesetReconcilerTests(TestCase):
         client = self._client(existing={"not": "a list"})
         with self.assertRaisesRegex(module.ReconcileError, "expected a list"):
             module.reconcile(client, "acme/widgets", "main", ["gitleaks"], "abc", "evaluate", False)
+
+    PROFILE_CHECKS = {
+        "dev": ["Validate"],
+        "main": ["Validate", "Release guard / verify"],
+        "release": [],
+        "tags": [],
+    }
+
+    def test_profiles_match_the_design_table(self) -> None:
+        expected = {
+            "dev": ("ci-kit/flow/dev", "branch", "refs/heads/dev",
+                    ["deletion", "non_fast_forward", "pull_request", "required_status_checks"]),
+            "main": ("ci-kit/flow/main", "branch", "refs/heads/main",
+                     ["deletion", "non_fast_forward", "pull_request", "required_status_checks"]),
+            "release": ("ci-kit/flow/release", "branch", "refs/heads/release/**", ["non_fast_forward"]),
+            "tags": ("ci-kit/flow/tags", "tag", "refs/tags/v*", ["deletion", "update"]),
+        }
+        self.assertEqual(set(branch_model.PROFILES), set(expected))
+        for key, (name, target, include, rule_types) in expected.items():
+            with self.subTest(profile=key):
+                desired = module.build_profile_desired(key, self.PROFILE_CHECKS[key], "active", approvals=0)
+                self.assertEqual(desired["name"], name)
+                self.assertEqual(desired["target"], target)
+                self.assertEqual(desired["enforcement"], "active")
+                self.assertEqual(desired["conditions"]["ref_name"]["include"], [include])
+                self.assertEqual(desired["conditions"]["ref_name"]["exclude"], [])
+                self.assertEqual([rule["type"] for rule in desired["rules"]], rule_types)
+        by_type = {key: {rule["type"]: rule for rule in module.build_profile_desired(
+            key, self.PROFILE_CHECKS[key], "active", approvals=0)["rules"]} for key in ("dev", "main")}
+        for key, methods, strict in (("dev", ["squash", "merge"], False), ("main", ["merge"], True)):
+            with self.subTest(profile=key):
+                params = by_type[key]["pull_request"]["parameters"]
+                self.assertEqual(params["allowed_merge_methods"], methods)
+                self.assertEqual(params["required_approving_review_count"], 0)
+                status = by_type[key]["required_status_checks"]["parameters"]
+                self.assertIs(status["strict_required_status_checks_policy"], strict)
+                self.assertEqual(status["required_status_checks"],
+                                 [{"context": check} for check in sorted(self.PROFILE_CHECKS[key])])
+        self.assertEqual(module.build_profile_desired("tags", [], "active")["rules"], [
+            {"type": "deletion"},
+            {"type": "update", "parameters": {"update_allows_fetch_and_merge": False}},
+        ])
+        self.assertEqual(module.build_profile_desired("release", [], "active")["rules"],
+                         [{"type": "non_fast_forward"}])
+
+    def test_legacy_mode_stays_strict(self) -> None:
+        desired = module.build_desired(module.managed_name("acme", "widgets"), "main", ["gitleaks"], "active", None)
+        status = next(rule for rule in desired["rules"] if rule["type"] == "required_status_checks")
+        self.assertIs(status["parameters"]["strict_required_status_checks_policy"], True)
+
+    def test_profile_strictness_is_compared(self) -> None:
+        name = branch_model.PROFILES["dev"].name
+        desired = module.build_profile_desired("dev", ["Validate"], "active", approvals=0)
+        strict_rules = [
+            {**rule, "parameters": {**rule["parameters"], "strict_required_status_checks_policy": True}}
+            if rule["type"] == "required_status_checks" else rule
+            for rule in desired["rules"]
+        ]
+        detail = {"id": 7, **desired, "rules": strict_rules}
+        client = self._client([{"id": 7, "name": name}], contexts=["Validate"])
+        client.responses[("PUT", "/repos/acme/widgets/rulesets/7")] = {"id": 7, **desired}
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = deque([detail, {"id": 7, **desired}])
+        result = module.reconcile(client, "acme/widgets", "", ["Validate"], "abc", "active", False,
+                                  profile="dev", approvals=0)
+        self.assertEqual(result["action"], "update")
+        put = next(call[2] for call in client.calls if call[0] == "PUT")
+        status = next(rule for rule in put["rules"] if rule["type"] == "required_status_checks")
+        self.assertIs(status["parameters"]["strict_required_status_checks_policy"], False)
+
+    def test_zero_approvals_drop_last_push_approval(self) -> None:
+        for approvals, last_push in ((0, False), (1, True)):
+            with self.subTest(approvals=approvals):
+                desired = module.build_profile_desired("dev", ["Validate"], "active", approvals=approvals)
+                params = next(rule for rule in desired["rules"] if rule["type"] == "pull_request")["parameters"]
+                self.assertEqual(params["required_approving_review_count"], approvals)
+                self.assertIs(params["require_last_push_approval"], last_push)
+
+    def test_main_profile_requires_the_guard_check(self) -> None:
+        with self.assertRaisesRegex(module.ReconcileError, "Release guard / verify"):
+            module.build_profile_desired("main", ["Validate"], "active")
+
+    def test_release_and_tags_refuse_checks_and_codeql(self) -> None:
+        for key in ("release", "tags"):
+            with self.subTest(profile=key, refused="check"):
+                with self.assertRaises(module.ReconcileError):
+                    module.build_profile_desired(key, ["Validate"], "active")
+            with self.subTest(profile=key, refused="codeql"):
+                with self.assertRaises(module.ReconcileError):
+                    module.build_profile_desired(key, [], "active", codeql_threshold="errors")
+        for key in ("dev", "main"):
+            with self.subTest(profile=key, refused="no check"):
+                with self.assertRaises(module.ReconcileError):
+                    module.build_profile_desired(key, [], "active")
+
+    def test_profiles_have_no_evaluate_step(self) -> None:
+        client = self._client(contexts=["Validate"])
+        with self.assertRaisesRegex(module.ReconcileError, r"--dry-run.*--active"):
+            module.reconcile(client, "acme/widgets", "", ["Validate"], "abc", "evaluate", False, profile="dev")
+        self.assertEqual(client.calls, [])
+        result = module.reconcile(client, "acme/widgets", "", ["Validate"], "abc", "evaluate", True, profile="dev")
+        self.assertEqual(result["desired"]["enforcement"], "active")
+        self.assertEqual(result["profile"], "dev")
+        self.assertNotIn("POST", {call[0] for call in client.calls})
+        self.assertNotIn("PUT", {call[0] for call in client.calls})
+
+    def test_allow_unpublished_skips_only_named_contexts(self) -> None:
+        guard = branch_model.GUARD_CONTEXT
+        checks = ["Validate", guard]
+        desired = module.build_profile_desired("main", checks, "active", approvals=0)
+        client = self._client(contexts=["Validate"])
+        client.responses[("POST", "/repos/acme/widgets/rulesets")] = {"id": 7, **desired}
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = {"id": 7, **desired}
+        result = module.reconcile(client, "acme/widgets", "", checks, "abc", "active", False,
+                                  profile="main", approvals=0, allow_unpublished=[guard])
+        self.assertEqual(result["action"], "create")
+        self.assertTrue(result["matches"])
+        with self.assertRaisesRegex(module.ReconcileError, guard):
+            module.reconcile(self._client(contexts=["Validate"]), "acme/widgets", "", checks, "abc", "active", False,
+                             profile="main", approvals=0)
+        strange = self._client(contexts=["Validate"])
+        with self.assertRaisesRegex(module.ReconcileError, "Other"):
+            module.reconcile(strange, "acme/widgets", "", checks, "abc", "active", False,
+                             profile="main", approvals=0, allow_unpublished=["Other"])
+        self.assertNotIn("POST", {call[0] for call in strange.calls})
+
+    def test_release_and_tags_need_no_revision(self) -> None:
+        desired = module.build_profile_desired("tags", [], "active")
+        client = self._client()
+        client.responses[("POST", "/repos/acme/widgets/rulesets")] = {"id": 7, **desired}
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = {"id": 7, **desired}
+        result = module.reconcile(client, "acme/widgets", "", [], None, "active", False, profile="tags")
+        self.assertEqual(result["action"], "create")
+        self.assertTrue(result["matches"])
+        self.assertFalse([call for call in client.calls if "check-runs" in call[1]])
+
+    def test_profile_create_then_noop_repeat(self) -> None:
+        name = branch_model.PROFILES["dev"].name
+        desired = module.build_profile_desired("dev", ["Validate"], "active", approvals=0)
+        summary = {"id": 7, "name": name, "target": "branch", "enforcement": "active"}
+        detail = {
+            "id": 7, "node_id": "R_7", "name": name, "target": "branch", "enforcement": "active",
+            "conditions": desired["conditions"], "rules": desired["rules"],
+            "source": "acme/widgets", "source_type": "Repository", "bypass_actors": [],
+            "current_user_can_bypass": True, "_links": {"self": {"href": "https://example.test"}},
+        }
+        client = self._client(contexts=["Validate"])
+        client.responses[("POST", "/repos/acme/widgets/rulesets")] = {"id": 7, **detail}
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = deque([detail, detail])
+        client.responses[("GET", "/repos/acme/widgets/rulesets?includes_parents=true&per_page=100&page=1")] = deque([[], [summary]])
+        first = module.reconcile(client, "acme/widgets", "", ["Validate"], "abc", "active", False, profile="dev", approvals=0)
+        second = module.reconcile(client, "acme/widgets", "", ["Validate"], "abc", "active", False, profile="dev", approvals=0)
+        self.assertEqual(first["action"], "create")
+        self.assertEqual(second["action"], "noop")
+        self.assertEqual(len([call for call in client.calls if call[0] == "POST"]), 1)
+        self.assertEqual(len([call for call in client.calls if call[0] == "PUT"]), 0)
+
+    def test_legacy_mode_treats_absent_merge_methods_as_github_default(self) -> None:
+        name = module.managed_name("acme", "widgets")
+        desired = module.build_desired(name, "main", ["gitleaks"], "active", None)
+        params = next(rule for rule in desired["rules"] if rule["type"] == "pull_request")["parameters"]
+        self.assertNotIn("allowed_merge_methods", params)
+        detail_rules = [
+            {**rule, "parameters": {**rule["parameters"], "allowed_merge_methods": ["rebase", "merge", "squash"]}}
+            if rule["type"] == "pull_request" else rule
+            for rule in desired["rules"]
+        ]
+        client = self._client([{"id": 7, "name": name}])
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = {"id": 7, **desired, "rules": detail_rules}
+        result = module.reconcile(client, "acme/widgets", "main", ["gitleaks"], "abc", "active", False)
+        self.assertEqual(result["action"], "noop")
+        self.assertIsNone(result["profile"])
+
+    def test_policy_view_compares_merge_methods_unordered(self) -> None:
+        def view(methods: list[str]) -> dict[str, Any]:
+            return module._policy_view(module.build_profile_desired(
+                "dev", ["Validate"], "active", merge_methods=methods))
+
+        self.assertEqual(view(["merge", "squash"]), view(["squash", "merge"]))
+        self.assertNotEqual(view(["merge"]), view(["merge", "squash"]))
+
+    def test_http_error_carries_status(self) -> None:
+        from urllib.error import HTTPError
+
+        error = HTTPError("https://api.github.com", 404, "missing", Message(), io.BytesIO(b"Not Found"))
+        with patch.object(module, "urlopen", side_effect=error):
+            with self.assertRaises(module.ReconcileError) as caught:
+                module.GitHubClient("token").request("GET", "/repos/acme/widgets")
+        self.assertEqual(caught.exception.status, 404)
+
+    def test_cli_profile_flags(self) -> None:
+        args = module.parser().parse_args([
+            "--repo", "acme/widgets", "--profile", "main", "--check", "Validate",
+            "--allowed-merge-method", "merge", "--allowed-merge-method", "squash",
+            "--approvals", "0", "--allow-unpublished", "A", "--allow-unpublished", "B",
+        ])
+        self.assertEqual(args.profile, "main")
+        self.assertEqual(args.merge_methods, ["merge", "squash"])
+        self.assertEqual(args.approvals, 0)
+        self.assertEqual(args.allow_unpublished, ["A", "B"])
+        for bad in (["--profile", "other"], ["--allowed-merge-method", "fast-forward"]):
+            with self.subTest(argv=bad), patch("sys.stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as caught:
+                    module.parser().parse_args(["--repo", "acme/widgets", *bad])
+                self.assertEqual(caught.exception.code, 2)
+        for argv in (
+            ["--profile", "dev", "--branch", "main", "--check", "Validate", "--dry-run"],
+            ["--profile", "dev", "--check", "Validate"],
+            ["--approvals", "-1", "--check", "gitleaks"],
+        ):
+            with self.subTest(argv=argv), patch("sys.stderr", new_callable=io.StringIO), \
+                    patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(SystemExit) as caught:
+                    module.main(["--repo", "acme/widgets", *argv])
+                self.assertEqual(caught.exception.code, 2)
 
 
 if __name__ == "__main__":
