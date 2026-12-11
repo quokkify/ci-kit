@@ -228,6 +228,32 @@ class ReleaseDoctorTest(unittest.TestCase):
         self.assertEqual(item.status, "fail")
         self.assertIn("deletion", item.detail)
 
+    def test_excluded_ref_fails(self):
+        responses = healthy()
+        responses[("GET", f"{R}/rulesets/11")]["conditions"]["ref_name"]["exclude"] = ["refs/heads/dev"]
+        item = check(responses, "ruleset ci-kit/flow/dev")
+        self.assertEqual(item.status, "fail")
+        self.assertIn("exclude is refs/heads/dev, expected none", item.detail)
+
+    def test_hidden_bypass_list_is_unknown(self):
+        responses = healthy()
+        del responses[("GET", f"{R}/rulesets/12")]["bypass_actors"]
+        code, output, _ = run(responses)
+        item = check(responses, "ruleset ci-kit/flow/main")
+        self.assertEqual(item.status, "unknown")
+        self.assertIn("token cannot see the bypass list", item.detail)
+        self.assertEqual(code, 1, output)
+
+    def test_hidden_bypass_list_does_not_hide_a_failure(self):
+        responses = healthy()
+        detail = responses[("GET", f"{R}/rulesets/12")]
+        del detail["bypass_actors"]
+        set_rule(detail, "pull_request", allowed_merge_methods=["merge", "squash"])
+        item = check(responses, "ruleset ci-kit/flow/main")
+        self.assertEqual(item.status, "fail")
+        self.assertIn("merge methods", item.detail)
+        self.assertIn("token cannot see the bypass list", item.detail)
+
     def test_required_checks_must_differ_only_by_the_guard(self):
         responses = healthy()
         set_rule(responses[("GET", f"{R}/rulesets/12")], "required_status_checks",
@@ -311,6 +337,7 @@ class ReleaseDoctorTest(unittest.TestCase):
         self.assertEqual(item.status, "fail")
         self.assertIn("#12", item.detail)
         self.assertNotIn("#11", item.detail)
+        self.assertIn("main is not an ancestor of dev (compare status: diverged", item.detail)
 
     def test_forbidden_endpoint_is_unknown_not_a_crash(self):
         responses = healthy()
@@ -376,15 +403,15 @@ class ReleaseDoctorTest(unittest.TestCase):
     def test_text_from_github_is_printed_on_one_line(self):
         responses = healthy()
         responses[("GET", RULESETS)] = [*responses[("GET", RULESETS)],
-                                        {"id": 20, "name": "evil\n::error::x", "target": "branch", "enforcement": "active"}]
+                                        {"id": 20, "name": "evil\n::error::x\u2028::warning::y\u2029z", "target": "branch", "enforcement": "active"}]
         responses[("GET", f"{R}/rulesets/20")] = {
-            "id": 20, "name": "evil\n::error::x", "target": "branch", "enforcement": "active",
+            "id": 20, "name": "evil\n::error::x\u2028::warning::y\u2029z", "target": "branch", "enforcement": "active",
             "conditions": {"ref_name": {"include": ["refs/heads/dev"], "exclude": []}}, "rules": []}
         _, output, _ = run(responses)
         lines = output.splitlines()
         self.assertEqual(len(lines), len(checks_of(responses)))
         self.assertFalse(any(line.startswith("::") for line in lines), output)
-        self.assertIn("evil ::error::x", output)
+        self.assertIn("evil ::error::x ::warning::y z", output)
 
     def test_lists_are_read_to_their_end(self):
         responses = healthy()

@@ -32,7 +32,8 @@ RELEASE_PLEASE_DIR = ".github/release-please"
 STACKING_INCLUDES = ("~DEFAULT_BRANCH", f"refs/heads/{branch_model.DEV}", f"refs/heads/{branch_model.MAIN}")
 # Accepted on the dev and main rulesets: the reconciler writes it with --codeql-alert-threshold.
 OPTIONAL_RULES = {branch_model.DEV: {"code_scanning"}, branch_model.MAIN: {"code_scanning"}}
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+HIDDEN_BYPASS = "token cannot see the bypass list (it needs to be able to edit rulesets)"
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 @dataclass(frozen=True)
@@ -163,9 +164,13 @@ def _contexts(detail: dict[str, Any]) -> set[str]:
     return {str(item.get("context")) for item in statuses if isinstance(item, dict)}
 
 
-def _includes(detail: dict[str, Any]) -> list[str]:
+def _ref_names(detail: dict[str, Any], key: str) -> list[str]:
     ref_name = (detail.get("conditions") or {}).get("ref_name") or {}
-    return [str(item) for item in ref_name.get("include") or ()]
+    return [str(item) for item in ref_name.get(key) or ()]
+
+
+def _includes(detail: dict[str, Any]) -> list[str]:
+    return _ref_names(detail, "include")
 
 
 def _on_off(value: Any) -> str:
@@ -187,6 +192,9 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
         includes = _includes(detail)
         if includes != [profile.include]:
             problems.append(f"include is {', '.join(includes) or 'empty'}, expected {profile.include}")
+        excludes = _ref_names(detail, "exclude")
+        if excludes:
+            problems.append(f"exclude is {', '.join(excludes)}, expected none")
         types = {str(rule.get("type")) for rule in detail.get("rules") or () if isinstance(rule, dict)}
         expected = set(profile.rules)
         extra = types - expected
@@ -204,6 +212,8 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
             strict = bool(_rule(detail, "required_status_checks").get("strict_required_status_checks_policy"))
             if strict != profile.strict_checks:
                 problems.append(f"strict status checks are {_on_off(strict)}, expected {_on_off(profile.strict_checks)}")
+        # GitHub omits bypass_actors when the token cannot edit the ruleset.
+        hidden_bypass = "bypass_actors" not in detail
         if detail.get("bypass_actors"):
             problems.append(f"{len(detail['bypass_actors'])} bypass actors, expected none")
         notes = []
@@ -211,8 +221,12 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
             notes.append(f"{pull_request.get('required_approving_review_count', 0)} approvals")
         if accepted:
             notes.append(f"also {', '.join(sorted(accepted))}")
+        if hidden_bypass:
+            notes.append(HIDDEN_BYPASS)
         if problems:
             return [Check(name, "fail", "; ".join(problems + notes))]
+        if hidden_bypass:
+            return [Check(name, "unknown", "; ".join(notes))]
         return [Check(name, "ok", "; ".join(["active", *notes]))]
 
     return check
@@ -392,7 +406,7 @@ def _main_ancestor_of_dev(reader: _Reader) -> list[Check]:
     status = compare.get("status")
     if status in ("behind", "identical"):
         return [Check(name, "ok", str(status))]
-    detail = f"main is {status} dev and has {compare.get('ahead_by')} commits dev lacks"
+    detail = f"main is not an ancestor of dev (compare status: {status}; {compare.get('ahead_by')} commits dev lacks)"
     try:
         pulls = reader.all(f"{reader.base}/pulls?state=open&base={branch_model.DEV}&per_page={PAGE_SIZE}",
                            f"open pull requests into {branch_model.DEV}")
