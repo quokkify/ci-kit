@@ -433,6 +433,6 @@ Checks, in this order (all `GET`; a `ReleaseError` with `.status` 403/404 inside
 
 ### Task 10: The back-merge moved out of `flow.py`
 
-- A behaviour-preserving refactor: the back-merge and everything only it uses move verbatim to `tools/ci_kit/release/back_merge.py`; the workflow-command escaping moves from `tools/ci_kit/cli.py` to `tools/ci_kit/annotations.py`, so the release modules no longer import the CLI; `flow.py` builds its release patterns from `commits.VERSION_PATTERN`.
+- A behaviour-preserving refactor: the back-merge and everything only it uses move verbatim to `tools/ci_kit/release/back_merge.py`; the workflow-command escaping moves from `tools/ci_kit/cli.py` to `tools/ci_kit/annotations.py`, so the release modules no longer import the CLI; `tools/ci_kit/release/commits.py` exposes its version pattern as `VERSION_PATTERN`, from which `flow.py` builds its release patterns.
 - Tests change only in import paths and patch targets, plus one new test that importing `ci_kit.release.flow` and `ci_kit.release.back_merge` leaves `ci_kit.cli` unloaded.
 - Commit: `refactor(release): move the back-merge out of flow.py`.

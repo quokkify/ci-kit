@@ -108,10 +108,12 @@ value when the file names the same repository. The file is the input of
 `--settings-from` on rollback, which refuses another repository's report and a
 report without `settings_before`. A `null` `settings_before` is accepted only
 from a report whose `repository` field names the same repository; it means the
-forward run recorded no change, so the rollback's `settings` step is `done`
-without restoring anything. Pass the report of the forward `--apply` run: a
-report written by a rollback or by a dry run records no settings of its own and
-can also hold `null`, and passing it would restore nothing. The
+run that wrote the report changed no setting, so the rollback's `settings` step
+is `done` without restoring anything. Pass the report of the `--apply` run that
+changed the settings, or a later report written to the same `--report` path,
+which carries its value over: a report of a dry run, of a rollback, or of a
+later `--apply` run written to another path records no settings of its own and
+can hold `null`, and passing it leaves the flow's settings in place. The
 migration refuses rather than weaken protection: it stops while the old ruleset
 requires approvals, code-owner review, last-push approval, review thread
 resolution, checks bound to an App, or rule types the flow rulesets lack, and

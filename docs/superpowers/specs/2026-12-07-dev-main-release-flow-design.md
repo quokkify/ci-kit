@@ -822,6 +822,14 @@ deleted and written nothing:
 - a workflow run on `main` is queued or in progress, or a Release Please PR is open without
   `--close-release-please`.
 
+Besides a failed readback, three refusals come after changes: `default-branch` while
+`ci-kit/flow/main` is not active; `flow-pr` when the answers file is not valid YAML or not a
+mapping, or when the answers do not say `branch` and there is no Release Please config; and
+`baseline-tag`, the last step, when the `--baseline-from` tag is missing or `--baseline-tag`
+already points elsewhere. A dry run reaches the `flow-pr` and `baseline-tag` refusals, so run
+it first; it does not reach the `default-branch` one, which a dry run skips while
+`ci-kit/flow/main` would still change.
+
 The old ruleset is a repository branch ruleset outside `ci-kit/flow/` that covers `main`:
 its include names `refs/heads/main` or `~DEFAULT_BRANCH` and its exclude names neither.
 Organization rulesets are named in the detail and left alone. Disabling and re-enabling it
@@ -881,7 +889,7 @@ repository. Flag combinations are refused at parsing: `--settings-from` without
 6. `merge-dev` opens one PR `dev → main` and is `pending` until `main` contains `dev`: merge
    it with a merge commit, or delete `dev` after a squash merge.
 7. `settings` restores the recorded merge settings: `pending` without `--settings-from`,
-   `done` when the report records `null` (the forward run changed none).
+   `done` when the report records `null` (the run that wrote it changed none).
 8. `manual` is `done` only when `merge-dev` is done and `main`'s
    `.copier-answers.release.yml` no longer says `release_flow: branch` (or is gone): revert
    the flow PR by hand. If new-flow releases happened, set
@@ -889,14 +897,16 @@ repository. Flag combinations are refused at parsing: `--settings-from` without
    re-enabling Release Please; the step's detail says so.
 
 The rollback leaves behind `dev`, the three disabled flow rulesets, `ci-kit/flow/tags`, a
-baseline tag and the closed Release Please PR. Possible for every repository until v5.0.0;
+baseline tag, and the Release Please PR and branches that `--close-release-please` closed and
+deleted. Possible for every repository until v5.0.0;
 that is why v5 is last. ci-kit rolls back the same way plus a revert of its trunk PR.
 
 **`ci-kit release doctor --repository O/R`** (optionally `--checkout PATH`) sends only `GET`
 requests and reports each check as `ok`, `warn`, `fail` or `unknown`; it exits 1 on any
 `fail` or `unknown`, so a `warn` must be read. A read refused to the token (403 or 404) is
-`unknown` ("token cannot read …"), and an answer a check cannot handle is `unknown` for that
-check only. The checks:
+`unknown` ("token cannot read …"), except where a 404 means absent: a file or directory on
+`dev`, the `dev` branch itself, a branch's effective rules and its classic protection. An
+answer a check cannot handle is `unknown` for that check only. The checks:
 - `default branch`: `dev`.
 - `settings`: the merge settings of 5.4; `squash message` reports
   `squash_merge_commit_message`.
@@ -1091,7 +1101,7 @@ Migration and `doctor` assumptions, settled in the sandbox before the first real
 |---|---|
 | The readback of a tag ruleset's `update` rule carries `parameters.update_allows_fetch_and_merge` | the reconciler and `doctor` read a missing flag as `false`, so they would not see a fetch-and-merge setting reported in another shape |
 | The guard's check context is exactly `Release guard / verify` | `main` requires a check that never arrives and no release PR can merge |
-| `PUT /rulesets/{id}` accepts a body with `enforcement` alone | the old ruleset cannot be disabled or re-enabled by the tool; the step refuses before anything changed |
+| `PUT /rulesets/{id}` accepts a body with `enforcement` alone | the old ruleset cannot be disabled or re-enabled by the tool: a rejected body refuses with nothing changed; a body accepted with another result refuses after the write (the read-back enforcement is not the one sent, or the rule types changed, named before and after), and the ruleset is repaired by hand |
 | `user/installations/{id}/repositories` answers for the operator's login | `release app` is `unknown` and `doctor` exits 1 for every repository on a selected-repositories installation |
 
 The other platform assumptions of the migration script and `doctor` were listed in the review
@@ -1100,8 +1110,8 @@ of the branch that built them.
 Follow-ups left out of Plan 3:
 - `scan_filters` matches branch names literally; a glob such as `ma*` in a pull-request
   filter is not seen as naming `main`.
-- The `release-please` step waits only for runs `queued` or `in_progress`, not for runs
-  `waiting`, `pending` or `requested`.
+- The `release-please` step refuses only while a run on `main` is `queued` or
+  `in_progress`, not while one is `waiting`, `pending` or `requested`.
 - `doctor` does not compare the App installation's permissions with the three the guide asks
   for, and passes a `dev` ruleset that requires no checks.
 - The reconciler ignores `--approvals` and `--allowed-merge-method` for the `release` and
@@ -1147,15 +1157,15 @@ Follow-ups left out of Plan 3:
 | The tags `update` rule is compared by its flag; a missing flag reads as `false` | 5.4; 8 | the readback shape of that rule is unverified |
 | `doctor` accepts one `code_scanning` rule on `dev` and `main` and names it | 5.4; 5.8 `doctor` | the reconciler writes it with `--codeql-alert-threshold` |
 | `ruleset-dev` runs right after `dev-branch`, before the settings and the default switch | 5.8 runbook | an old ruleset on `refs/heads/main` left the new default branch unprotected until then |
-| Every read-only refusal runs before the first change, including a `dev` that lacks `main` and a repository without the release module | 5.8 runbook | a refusal after a change leaves a half-migrated repository |
+| The refusals of the read-only phase run before the first change, including a `dev` that lacks `main` and a repository without the release module; three later refusals are named | 5.8 runbook | a refusal after a change leaves a half-migrated repository |
 | The old ruleset is not disabled while it carries protection the flow rulesets lack (approvals, review requirements, App-bound checks, other rule types, other refs) | 5.8 runbook | disabling it must never weaken protection without a decision |
 | Old-ruleset candidates exclude only `ci-kit/flow/` names | 5.8 runbook | a reconciler-written `ci-kit/security/…` ruleset would stay active and demand an approval on every release PR |
 | Release Please branches match `release-please--branches--main` exactly or followed by `--` | 5.8 step 2 | a prefix match also closed pull requests of branches such as `maintenance` |
 | `flow-pr` reports and never opens a PR; it reads `main` while a dry run has no `dev`; an underivable config is `pending` and the later steps still run | 5.8 step 7 | the flow PR is the owner's, and a dry run cannot read a branch it has not created |
-| The derivation keeps one `version.txt` entry and refuses a renamed version file, a glob and a structured file given as a plain path | 5.8 step 7 | the engine has only `plain` and `annotated`; a dropped version file ships a stale version |
+| The derivation keeps one `version.txt` entry; a renamed version file, a glob or a structured file given as a plain path leaves `flow-pr` `pending` with no answers | 5.8 step 7 | the engine has only `plain` and `annotated`; a dropped version file ships a stale version |
 | The declaration `.ci/modules/release.yml` stands in for the Copier answers in the migration and `doctor` | 5.8 | ci-kit, the first repository to migrate, is not a Copier consumer of the release module |
 | `retarget` leaves this repository's `dev → main` PR alone and names it to close | 5.8 step 6 | its head cannot become its base |
-| The report names its `repository`; a run that records no settings keeps a same-repository `settings_before`; `null` means nothing to restore | 5.8 | that object is the only record of the original merge settings |
+| The report names its `repository`; a run that records no settings keeps a same-repository `settings_before`; `null` means the run that wrote the report changed no setting | 5.8 | that object is the only record of the original merge settings |
 | Flag combinations a direction never reads are refused at parsing | 5.8 | an ignored flag must not look accepted |
 | Rollback re-enables the old ruleset before it disables the flow rulesets, after reading back that it covers `main` | 5.8 Rollback | `main` stays protected at every step |
 | Rollback's `manual` step is `done` only when `dev` is merged and `main`'s answers no longer say `branch` | 5.8 Rollback | a `done` rests on something read back |
