@@ -32,6 +32,7 @@ DEV_SHA = "d" * 40
 RELEASE_SHA = "e" * 40
 CLIENT_ID = "Iv1.c1ient5ecret"
 ANSWERS = f"{R}/contents/.copier-answers.release.yml?ref=dev"
+DECLARATION = f"{R}/contents/.ci/modules/release.yml?ref=dev"
 RELEASE_PLEASE = f"{R}/contents/.github/release-please?ref=dev"
 INSTALLATIONS = "orgs/acme/installations?per_page=100"
 COMPARE = f"{R}/compare/dev...main"
@@ -55,6 +56,20 @@ def content(text):
 def ruleset_detail(key, **changes):
     desired = reconcile.build_profile_desired(key, CHECKS[key], "active", approvals=0)
     return {"id": RULESET_IDS[key], "source_type": "Repository", "bypass_actors": [], **desired, **changes}
+
+
+def effective_rules(key):
+    """What rules/branches/<branch> answers when only the flow ruleset of ``key`` applies."""
+    return [{**rule, "ruleset_source_type": "Repository", "ruleset_source": REPOSITORY,
+             "ruleset_id": RULESET_IDS[key]} for rule in ruleset_detail(key)["rules"]]
+
+
+def rules_on(branch):
+    return f"{R}/rules/branches/{branch}?per_page=100"
+
+
+def protection_of(branch):
+    return f"{R}/branches/{branch}/protection"
 
 
 def summary(key):
@@ -91,6 +106,10 @@ def healthy():
             {"id": 55, "client_id": CLIENT_ID, "app_slug": "acme-release", "repository_selection": "all", "suspended_at": None},
         ]},
         ("GET", COMPARE): {"status": "behind", "ahead_by": 0, "behind_by": 3},
+        ("GET", rules_on("main")): effective_rules("main"),
+        ("GET", rules_on("dev")): effective_rules("dev"),
+        ("GET", protection_of("main")): not_found(),
+        ("GET", protection_of("dev")): not_found(),
     }
 
 
@@ -190,10 +209,33 @@ class ReleaseDoctorTest(unittest.TestCase):
     def test_ruleset_detail_names_the_approvals_count(self):
         responses = healthy()
         set_rule(responses[("GET", f"{R}/rulesets/11")], "pull_request", required_approving_review_count=2)
+        set_rule(responses[("GET", f"{R}/rulesets/12")], "pull_request", required_approving_review_count=2)
         item = check(responses, "ruleset ci-kit/flow/dev")
-        self.assertEqual(item.status, "ok")
+        self.assertEqual(item.status, "warn")
         self.assertIn("2 approvals", item.detail)
+        self.assertIn("the automatic back-merge would wait for a person", item.detail)
+        main_check = check(responses, "ruleset ci-kit/flow/main")
+        self.assertEqual(main_check.status, "ok")
+        self.assertIn("2 approvals", main_check.detail)
         self.assertIn("0 approvals", check(healthy(), "ruleset ci-kit/flow/main").detail)
+
+    def test_review_flags_must_match_the_branch_model(self):
+        for key, identifier in (("dev", 11), ("main", 12)):
+            for flag, value in branch_model.PULL_REQUEST_FLAGS.items():
+                with self.subTest(profile=key, flag=flag):
+                    responses = healthy()
+                    set_rule(responses[("GET", f"{R}/rulesets/{identifier}")], "pull_request", **{flag: not value})
+                    item = check(responses, f"ruleset ci-kit/flow/{key}")
+                    self.assertEqual(item.status, "fail")
+                    self.assertIn(f"{flag} is {'on' if not value else 'off'}, expected {'on' if value else 'off'}",
+                                  item.detail)
+
+    def test_tags_update_rule_allowing_fetch_and_merge_fails(self):
+        responses = healthy()
+        set_rule(responses[("GET", f"{R}/rulesets/14")], "update", update_allows_fetch_and_merge=True)
+        item = check(responses, "ruleset ci-kit/flow/tags")
+        self.assertEqual(item.status, "fail")
+        self.assertIn("update_allows_fetch_and_merge is on, expected off", item.detail)
 
     def test_strict_status_check_policy_must_match_the_profile(self):
         responses = healthy()
@@ -279,13 +321,24 @@ class ReleaseDoctorTest(unittest.TestCase):
         responses[("GET", ANSWERS)] = content("_commit: v1.0.0\n")
         self.assertEqual(check(responses, "release answers").status, "fail")
         responses[("GET", ANSWERS)] = not_found()
+        responses[("GET", DECLARATION)] = not_found()
         item = check(responses, "release answers")
         self.assertEqual((item.status, item.detail), (
-            "fail", "no .copier-answers.release.yml on dev: the release module is not installed"))
+            "fail", "neither .copier-answers.release.yml nor .ci/modules/release.yml on dev: "
+                    "the release module is not installed"))
         responses[("GET", ANSWERS)] = forbidden()
         item = check(responses, "release answers")
         self.assertEqual(item.status, "unknown")
         self.assertIn("token cannot read", item.detail)
+
+    def test_declaration_without_copier_answers_is_installed(self):
+        responses = healthy()
+        responses[("GET", ANSWERS)] = not_found()
+        responses[("GET", DECLARATION)] = content("release_flow: branch\n")
+        item = check(responses, "release answers")
+        self.assertEqual((item.status, item.detail), ("ok", "no Copier answers; .ci/modules/release.yml is on dev"))
+        responses[("GET", DECLARATION)] = forbidden()
+        self.assertEqual(check(responses, "release answers").status, "unknown")
 
     def test_release_please_directory_outcomes(self):
         responses = healthy()
@@ -299,6 +352,7 @@ class ReleaseDoctorTest(unittest.TestCase):
     def test_missing_dev_branch_fails_both_answer_checks(self):
         responses = healthy()
         responses[("GET", ANSWERS)] = not_found()
+        responses[("GET", DECLARATION)] = not_found()
         responses[("GET", f"{R}/branches/dev")] = not_found()
         answers = check(responses, "release answers")
         directory = check(responses, "release-please directory")
@@ -399,6 +453,86 @@ class ReleaseDoctorTest(unittest.TestCase):
         self.assertEqual([item.status for item in warnings], ["warn"])
         self.assertIn("main", warnings[0].detail)
         self.assertEqual(code, 0, output)
+
+    def test_foreign_rule_from_an_all_branches_ruleset_warns(self):
+        # Regression guard: an active ~ALL ruleset was reported as "none on dev or main".
+        responses = healthy()
+        responses[("GET", RULESETS)] = [*responses[("GET", RULESETS)],
+                                        {"id": 30, "name": "everything", "target": "branch", "enforcement": "active"}]
+        responses[("GET", f"{R}/rulesets/30")] = {
+            "id": 30, "name": "everything", "target": "branch", "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+            "rules": [{"type": "required_linear_history"}]}
+        foreign = {"type": "required_linear_history", "ruleset_source_type": "Repository",
+                   "ruleset_source": REPOSITORY, "ruleset_id": 30}
+        for branch in ("main", "dev"):
+            responses[("GET", rules_on(branch))] = [*responses[("GET", rules_on(branch))], foreign]
+        code, output, _ = run(responses)
+        warnings = [item for item in checks_of(responses) if item.name == "other rulesets"]
+        self.assertEqual([item.status for item in warnings], ["warn", "warn"])
+        self.assertIn("everything on main: required_linear_history", warnings[0].detail)
+        self.assertIn("everything on dev: required_linear_history", warnings[1].detail)
+        self.assertEqual(code, 0, output)
+
+    def test_foreign_rules_from_a_pattern_or_organization_ruleset_warn(self):
+        responses = healthy()
+        responses[("GET", rules_on("main"))] = [
+            *responses[("GET", rules_on("main"))],
+            {"type": "pull_request", "ruleset_source_type": "Organization", "ruleset_source": "acme",
+             "ruleset_id": 40, "parameters": {"required_approving_review_count": 2}},
+            {"type": "commit_message_pattern", "ruleset_source_type": "Organization", "ruleset_source": "acme",
+             "ruleset_id": 40}]
+        responses[("GET", rules_on("dev"))] = [
+            *responses[("GET", rules_on("dev"))],
+            {"type": "deletion", "ruleset_source_type": "Repository", "ruleset_source": REPOSITORY, "ruleset_id": 41}]
+        warnings = [item for item in checks_of(responses) if item.name == "other rulesets"]
+        self.assertEqual([item.status for item in warnings], ["warn", "warn"])
+        self.assertIn("ruleset 40 (Organization acme) on main: commit_message_pattern, pull_request", warnings[0].detail)
+        self.assertIn("ruleset 41 (Repository acme/widgets) on dev: deletion", warnings[1].detail)
+
+    def test_classic_branch_protection_warns(self):
+        responses = healthy()
+        responses[("GET", protection_of("main"))] = {"url": "https://example.test"}
+        responses[("GET", protection_of("dev"))] = forbidden()
+        results = [item for item in checks_of(responses) if item.name == "other rulesets"]
+        self.assertEqual([(item.status, item.detail) for item in results], [
+            ("warn", "classic branch protection is also on main"),
+            ("unknown", "token cannot read the classic branch protection of dev"),
+        ])
+
+    def test_nothing_foreign_is_ok_and_a_missing_dev_is_not_a_crash(self):
+        item = check(healthy(), "other rulesets")
+        self.assertEqual((item.status, item.detail), ("ok", "none on dev or main"))
+        responses = healthy()
+        responses[("GET", rules_on("dev"))] = not_found()
+        responses[("GET", protection_of("dev"))] = not_found()
+        self.assertEqual(check(responses, "other rulesets").status, "ok")
+
+    def test_one_bad_answer_does_not_hide_the_other_checks(self):
+        # Regression guard: a ref_name list raised a traceback and printed nothing.
+        responses = healthy()
+        responses[("GET", f"{R}/rulesets/11")]["conditions"]["ref_name"] = ["refs/heads/dev"]
+        code, output, _ = run(responses)
+        results = checks_of(responses)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(output.splitlines()), len(results))
+        item = next(item for item in results if item.name == "ruleset ci-kit/flow/dev")
+        self.assertEqual((item.status, item.detail), ("unknown", "unexpected answer: AttributeError"))
+        self.assertEqual(results[0], collect(REPOSITORY, FakeGh(REPOSITORY, healthy()))[0])
+        self.assertEqual(sum(item.status == "ok" for item in results), len(results) - 1)
+
+    def test_keyboard_interrupt_is_not_caught(self):
+        responses = healthy()
+        with mock.patch("ci_kit.release.doctor._main_ancestor_of_dev", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            checks_of(responses)
+
+    def test_app_repository_list_is_matched_without_case(self):
+        responses = healthy()
+        responses[("GET", INSTALLATIONS)]["installations"][1]["repository_selection"] = "selected"
+        responses[("GET", "user/installations/55/repositories?per_page=100")] = {
+            "total_count": 1, "repositories": [{"full_name": "Acme/Widgets"}]}
+        self.assertEqual(check(responses, "release app").status, "ok")
 
     def test_text_from_github_is_printed_on_one_line(self):
         responses = healthy()

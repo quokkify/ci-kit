@@ -17,6 +17,7 @@ import yaml
 
 from . import branch_model
 from .commits import last_tag
+from .config import DECLARATION
 from .errors import ReleaseError
 from .gh import Gh
 
@@ -99,10 +100,13 @@ class _Reader:
 
 
 def _guarded(name: str, check: Callable[[_Reader], list[Check]], reader: _Reader) -> list[Check]:
+    """Run one check; an answer it cannot handle is ``unknown`` for that check only."""
     try:
         return check(reader)
     except ReleaseError as error:
         return [_unknown(name, error)]
+    except Exception as error:  # noqa: BLE001 - one bad answer must not hide the other checks
+        return [Check(name, "unknown", f"unexpected answer: {type(error).__name__}")]
 
 
 def _repository(reader: _Reader) -> dict[str, Any]:
@@ -205,9 +209,14 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
             problems.append(f"unexpected rules {', '.join(sorted(extra - accepted))}")
         pull_request = _rule(detail, "pull_request")
         if profile.merge_methods is not None and "pull_request" in types:
+            for flag, want in branch_model.PULL_REQUEST_FLAGS.items():
+                if bool(pull_request.get(flag)) != want:
+                    problems.append(f"{flag} is {_on_off(pull_request.get(flag))}, expected {_on_off(want)}")
             methods = sorted(pull_request.get("allowed_merge_methods") or branch_model.MERGE_METHODS)
             if methods != sorted(profile.merge_methods):
                 problems.append(f"merge methods are {', '.join(methods)}, expected {', '.join(sorted(profile.merge_methods))}")
+        if "update" in types and _rule(detail, "update").get("update_allows_fetch_and_merge"):
+            problems.append("update_allows_fetch_and_merge is on, expected off")
         if profile.takes_checks and "required_status_checks" in types:
             strict = bool(_rule(detail, "required_status_checks").get("strict_required_status_checks_policy"))
             if strict != profile.strict_checks:
@@ -217,8 +226,12 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
         if detail.get("bypass_actors"):
             problems.append(f"{len(detail['bypass_actors'])} bypass actors, expected none")
         notes = []
+        approvals = pull_request.get("required_approving_review_count", 0)
         if "pull_request" in types:
-            notes.append(f"{pull_request.get('required_approving_review_count', 0)} approvals")
+            notes.append(f"{approvals} approvals")
+        waits = profile.key == branch_model.DEV and "pull_request" in types and approvals != branch_model.FLEET_APPROVALS
+        if waits:
+            notes.append(f"expected {branch_model.FLEET_APPROVALS}: the automatic back-merge would wait for a person")
         if accepted:
             notes.append(f"also {', '.join(sorted(accepted))}")
         if hidden_bypass:
@@ -227,7 +240,7 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
             return [Check(name, "fail", "; ".join(problems + notes))]
         if hidden_bypass:
             return [Check(name, "unknown", "; ".join(notes))]
-        return [Check(name, "ok", "; ".join(["active", *notes]))]
+        return [Check(name, "warn" if waits else "ok", "; ".join(["active", *notes]))]
 
     return check
 
@@ -268,7 +281,10 @@ def _release_answers(reader: _Reader) -> list[Check]:
     name = "release answers"
     answer = _on_dev(reader, ANSWERS_FILE, f"{ANSWERS_FILE} on {branch_model.DEV}")
     if answer is None:
-        return [Check(name, "fail", f"no {ANSWERS_FILE} on {branch_model.DEV}: the release module is not installed")]
+        if _on_dev(reader, DECLARATION, f"{DECLARATION} on {branch_model.DEV}") is not None:
+            return [Check(name, "ok", f"no Copier answers; {DECLARATION} is on {branch_model.DEV}")]
+        return [Check(name, "fail", f"neither {ANSWERS_FILE} nor {DECLARATION} on {branch_model.DEV}: "
+                                    "the release module is not installed")]
     try:
         text = base64.b64decode(str(answer.get("content", "")) if isinstance(answer, dict) else "").decode("utf-8")
         data = yaml.safe_load(text)
@@ -381,7 +397,8 @@ def _release_app(reader: _Reader) -> list[Check]:
         if found.get("repository_selection") == "selected":
             repositories = reader.all(f"user/installations/{found.get('id')}/repositories?per_page={PAGE_SIZE}",
                                       f"the repositories of installation {slug}", "repositories")
-            if not any(isinstance(item, dict) and item.get("full_name") == reader.repository for item in repositories):
+            if not any(isinstance(item, dict) and str(item.get("full_name")).casefold() == reader.repository.casefold()
+                       for item in repositories):
                 problems.append(f"installation {slug} is not installed on {reader.repository}")
                 return
             notes.append(f"installation {slug} (selected repositories)")
@@ -419,17 +436,68 @@ def _main_ancestor_of_dev(reader: _Reader) -> list[Check]:
     return [Check(name, "fail", f"{detail}; no open back-merge pull request")]
 
 
+def _effective_rules(reader: _Reader, branch: str) -> list[Any] | None:
+    """The rules that apply to ``branch`` from every ruleset; None when the branch does not exist."""
+    try:
+        return reader.all(f"{reader.base}/rules/branches/{branch}?per_page={PAGE_SIZE}", f"the rules of {branch}")
+    except ReleaseError as error:
+        if error.status == 404:
+            return None
+        raise
+
+
+def _foreign_rules(reader: _Reader, rulesets: list[dict[str, Any]], name: str) -> tuple[list[Check], set[Any]]:
+    """One warning per ruleset outside the flow that adds rules to dev or main, and the ids warned about."""
+    flow_names = {profile.name for profile in branch_model.PROFILES.values()}
+    flow_ids = {item.get("id") for item in rulesets if item.get("name") in flow_names}
+    names = {item.get("id"): str(item.get("name")) for item in rulesets}
+    warnings: list[Check] = []
+    seen: set[Any] = set()
+    for branch in (branch_model.MAIN, branch_model.DEV):
+        grouped: dict[Any, tuple[str, set[str]]] = {}
+        for rule in _effective_rules(reader, branch) or ():
+            if not isinstance(rule, dict) or rule.get("ruleset_id") in flow_ids:
+                continue
+            ruleset_id = rule.get("ruleset_id")
+            label = names.get(ruleset_id) or (f"ruleset {ruleset_id} "
+                                              f"({rule.get('ruleset_source_type')} {rule.get('ruleset_source')})")
+            grouped.setdefault(ruleset_id, (label, set()))[1].add(str(rule.get("type")))
+        for ruleset_id, (label, types) in grouped.items():
+            seen.add(ruleset_id)
+            warnings.append(Check(name, "warn", f"{label} on {branch}: {', '.join(sorted(types))}; "
+                                                "its rules stack on the flow's"))
+    return warnings, seen
+
+
+def _classic_protection(reader: _Reader, name: str) -> list[Check]:
+    results = []
+    for branch in (branch_model.MAIN, branch_model.DEV):
+        what = f"the classic branch protection of {branch}"
+        try:
+            reader.get(f"{reader.base}/branches/{branch}/protection", what)
+        except ReleaseError as error:
+            if error.status == 404:
+                continue
+            results.append(_unknown(name, error))
+            continue
+        results.append(Check(name, "warn", f"classic branch protection is also on {branch}"))
+    return results
+
+
 def _other_rulesets(reader: _Reader) -> list[Check]:
     name = "other rulesets"
-    warnings = []
-    for item in _rulesets(reader):
+    rulesets = _rulesets(reader)
+    warnings, seen = _foreign_rules(reader, rulesets, name)
+    for item in rulesets:
         ruleset = str(item.get("name"))
-        if ruleset.startswith(FLOW_PREFIX) or item.get("target") != "branch" or item.get("enforcement") != "active":
+        if (ruleset.startswith(FLOW_PREFIX) or item.get("target") != "branch" or item.get("enforcement") != "active"
+                or item.get("id") in seen):
             continue
         stacking = [include for include in _includes(_ruleset_detail(reader, item.get("id"), ruleset))
                     if include in STACKING_INCLUDES]
         if stacking:
             warnings.append(Check(name, "warn", f"{ruleset} on {', '.join(stacking)}: its rules stack on the flow's"))
+    warnings.extend(_classic_protection(reader, name))
     return warnings or [Check(name, "ok", "none on dev or main")]
 
 
