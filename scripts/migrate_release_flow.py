@@ -789,28 +789,36 @@ _MANUAL_ROLLBACK = ("revert the flow PR; if releases were cut under the new flow
                     ".github/release-please/manifest.json to the latest tag's version before re-enabling Release Please")
 
 
-def _read_settings_file(path: str, repo: str) -> dict[str, Any]:
-    """Read ``settings_before`` from a forward report of ``repo``; only the recorded keys with their types pass."""
+def _read_settings_file(path: str, repo: str, *, flag: str = "--settings-from",
+                        require_repository: bool = False) -> dict[str, Any]:
+    """Read ``settings_before`` from a forward report of ``repo``; only the recorded keys with their types pass.
+
+    A ``repository`` field that differs from ``repo`` always refuses. A report without the field is
+    accepted unless ``require_repository`` is set: reports written before the field existed have none,
+    so ``--settings-from`` accepts them, while the forward carry-over of ``--report`` requires the field.
+    """
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise Refusal(f"--settings-from {path}: cannot read it: {exc}") from exc
+        raise Refusal(f"{flag} {path}: cannot read it: {exc}") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise Refusal(f"--settings-from {path} is not JSON: {exc}") from exc
+        raise Refusal(f"{flag} {path} is not JSON: {exc}") from exc
     if isinstance(document, dict) and "repository" in document and document["repository"] != repo:
-        raise Refusal(f"--settings-from {path} is the report of {document['repository']!r}, not {repo!r}")
+        raise Refusal(f"{flag} {path} is the report of {document['repository']!r}, not {repo!r}")
+    if require_repository and not (isinstance(document, dict) and "repository" in document):
+        raise Refusal(f"{flag} {path} names no repository")
     settings = document.get("settings_before") if isinstance(document, dict) else None
     if not isinstance(settings, dict):
-        raise Refusal(f"--settings-from {path} has no settings_before object")
+        raise Refusal(f"{flag} {path} has no settings_before object")
     unknown, missing = sorted(set(settings) - set(_SETTINGS_KEYS)), sorted(set(_SETTINGS_KEYS) - set(settings))
     if unknown or missing:
-        raise Refusal(f"--settings-from {path}: settings_before must have exactly the keys {', '.join(_SETTINGS_KEYS)}"
+        raise Refusal(f"{flag} {path}: settings_before must have exactly the keys {', '.join(_SETTINGS_KEYS)}"
                       f"{'; unknown: ' + ', '.join(unknown) if unknown else ''}"
                       f"{'; missing: ' + ', '.join(missing) if missing else ''}")
     for key in _SETTINGS_KEYS:
         expected = type(branch_model.REPOSITORY_SETTINGS.get(key, ""))
         if type(settings[key]) is not expected:
-            raise Refusal(f"--settings-from {path}: settings_before.{key} must be a {expected.__name__}")
+            raise Refusal(f"{flag} {path}: settings_before.{key} must be a {expected.__name__}")
     return {key: settings[key] for key in _SETTINGS_KEYS}
 
 
@@ -1010,9 +1018,11 @@ def main(argv: list[str] | None = None) -> int:
     report = (rollback if args.rollback else migrate)(GitHubClient(token), args.repo, options, apply=args.apply)
     if not args.rollback and report.settings_before is None and args.report and Path(args.report).is_file():
         try:
-            report.settings_before = _read_settings_file(args.report, args.repo)
-        except Refusal:
-            pass  # not a forward report of this repository: it is overwritten below
+            report.settings_before = _read_settings_file(args.report, args.repo, flag="--report",
+                                                         require_repository=True)
+        except Refusal as exc:
+            print(f"NOTE: overwriting --report {args.report}; its settings are not carried over: {exc}",
+                  file=sys.stderr)
     text = json.dumps(asdict(report), indent=2, sort_keys=True)
     print(text)
     if args.report:

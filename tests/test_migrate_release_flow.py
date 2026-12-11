@@ -860,6 +860,23 @@ class MigrateCliTest(TestCase):
         self.assertEqual(written["repository"], REPO)
         self.assertIsNone(written["settings_before"])
 
+    def test_report_without_a_repository_is_not_carried_over(self) -> None:
+        # Regression guard: a file holding only planted settings must not be relabelled as this repository's report.
+        fake = ready_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            argv = ["--repo", REPO, "--apply", "--report", str(report_path)]
+            self.run_main(fake, argv)
+            planted = {**json.loads(report_path.read_text())["settings_before"], "allow_rebase_merge": False}
+            report_path.write_text(json.dumps({"settings_before": planted}))
+            code, _, err = self.run_main(fake, argv)
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(written["repository"], REPO)
+        self.assertIsNone(written["settings_before"])
+        self.assertIn(f"overwriting --report {report_path}", err)
+        self.assertIn("names no repository", err)
+
     def test_refused_run_still_writes_the_report(self) -> None:
         fake = ready_repo()
         del fake.contents["main"][".copier-answers.release.yml"]
