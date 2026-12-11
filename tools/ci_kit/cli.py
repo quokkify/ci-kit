@@ -231,6 +231,18 @@ def _release_command(name: str, options):
     return handler
 
 
+def _release_doctor(args: argparse.Namespace) -> int:
+    from .release import doctor
+    from .release.errors import ReleaseError
+    from .release.gh import Gh
+
+    try:
+        return doctor.doctor(args.repository, Gh(args.repository), Path(args.checkout) if args.checkout else None)
+    except ReleaseError as error:
+        print(f"ci-kit release doctor: {error}", file=sys.stderr)
+        return error.exit_code
+
+
 def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
     release = sub.add_parser("release", help="cut, guard, tag and back-merge dev/main releases")
     commands = release.add_subparsers(dest="release_command", required=True)
@@ -264,6 +276,10 @@ def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParser
     back_merge.add_argument("--tag", required=True)
     back_merge.add_argument("--sha", required=True)
     back_merge.add_argument("--timeout-minutes", type=int, default=45)
+    doctor = commands.add_parser("doctor", help="check that a repository is set up for the release flow (read-only)")
+    doctor.add_argument("--repository", required=True)
+    doctor.add_argument("--checkout")
+    doctor.set_defaults(func=_release_doctor)
     return commands
 
 
