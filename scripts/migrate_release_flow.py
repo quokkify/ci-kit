@@ -43,6 +43,10 @@ _BLOCKING_EVENTS = ("pull_request", "pull_request_target")
 _NOTICE_EVENTS = ("push", "workflow_run")
 # Release Please's changelog sections that are not hidden when changelog-sections is absent.
 _DEFAULT_RELEASE_TYPES = ("feat", "fix", "perf", "revert")
+# The simple strategy's version file; its version-file option renames it.
+_VERSION_TXT = "version.txt"
+# A string extra-files path with these suffixes also gets a structured updater on its version field.
+_STRUCTURED_SUFFIXES = (".json", ".yaml", ".yml", ".toml", ".xml")
 # The release_types and release_version_files questions of copier.yml accept only these.
 _RELEASE_TYPE = re.compile(r"[a-z][a-z0-9-]*")
 _REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
@@ -113,8 +117,13 @@ def scan_filters(workflows: Mapping[str, str], keep_main: Collection[str] = ()) 
 def _version_file_path(entry: Any) -> str:
     if isinstance(entry, str):
         path = entry
+        if path.lower().endswith(_STRUCTURED_SUFFIXES):
+            raise Refusal(f"extra-files path {path!r}: Release Please updates its version field; "
+                          "write this entry by hand")
     elif isinstance(entry, Mapping) and entry.get("type") == "generic" and isinstance(entry.get("path"), str):
         path = entry["path"]
+        if entry.get("glob"):
+            raise Refusal(f"extra-files entry {entry!r} is a glob pattern; list the files by hand")
     else:
         raise Refusal(f"extra-files entry {entry!r} is not a path or a generic updater; derive the answers by hand")
     if not path or path.startswith("/") or "\\" in path or "\n" in path or ".." in path.split("/"):
@@ -162,10 +171,13 @@ def derive_release_answers(config: Mapping[str, Any], has_version_txt: bool) -> 
     bump = option("bump-minor-pre-major", False)
     if not isinstance(bump, bool):
         raise Refusal(f"bump-minor-pre-major {bump!r} is not a boolean")
+    version_file = option("version-file")
+    if version_file is not None and version_file != _VERSION_TXT:
+        raise Refusal(f"version-file {version_file!r} is not {_VERSION_TXT}; derive the answers by hand")
     extra_files = option("extra-files", [])
     if not isinstance(extra_files, list):
         raise Refusal(f"extra-files {extra_files!r} is not a list")
-    version_files = [{"path": "version.txt", "kind": "plain"}] if has_version_txt else []
+    version_files = [{"path": _VERSION_TXT, "kind": "plain"}] if has_version_txt else []
     for entry in extra_files:
         path = _version_file_path(entry)
         if all(item["path"] != path for item in version_files):
@@ -583,7 +595,7 @@ def _flow_pr(run: _Run) -> Step:
             raise Refusal(f"{_RELEASE_PLEASE_DIR}/config.json at {ref} is not valid JSON") from exc
         if not isinstance(config, Mapping):
             raise Refusal(f"{_RELEASE_PLEASE_DIR}/config.json at {ref} is not an object")
-        run.report.derived_answers = derive_release_answers(config, run.file("version.txt", ref) is not None)
+        run.report.derived_answers = derive_release_answers(config, run.file(_VERSION_TXT, ref) is not None)
     elif answers.get("release_flow") != "branch":
         raise Refusal(f"no {_RELEASE_PLEASE_DIR}/config.json at {ref} to derive the answers from")
     return Step("flow-pr", "pending", f"open the flow PR into {branch_model.DEV} with these answers "

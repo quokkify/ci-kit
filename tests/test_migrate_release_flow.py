@@ -166,6 +166,37 @@ class DeriveReleaseAnswersTest(TestCase):
             {"path": "README.md", "kind": "annotated"},
         ])
 
+    def test_derivation_refuses_a_glob_extra_file(self) -> None:
+        config = simple(**{"extra-files": [{"type": "generic", "path": "docs/**/*.md", "glob": True}]})
+        with self.assertRaises(module.Refusal) as raised:
+            module.derive_release_answers(config, has_version_txt=False)
+        self.assertIn("docs/**/*.md", str(raised.exception))
+
+    def test_derivation_refuses_another_version_file(self) -> None:
+        configs = {
+            "top level": {"release-type": "simple", "version-file": "VERSION", "packages": {".": {}}},
+            "package": simple(**{"version-file": "VERSION"}),
+        }
+        for form, config in configs.items():
+            with self.subTest(form=form), self.assertRaises(module.Refusal) as raised:
+                module.derive_release_answers(config, has_version_txt=False)
+            self.assertIn("'VERSION'", str(raised.exception))
+
+    def test_version_file_naming_version_txt_is_accepted(self) -> None:
+        answers = module.derive_release_answers(simple(**{"version-file": "version.txt"}), has_version_txt=True)
+        self.assertEqual(answers["release_version_files"], [{"path": "version.txt", "kind": "plain"}])
+
+    def test_derivation_refuses_a_structured_string_extra_file(self) -> None:
+        for path in ("package.json", "chart/Chart.yaml", "Cargo.toml", "pom.xml", "x.YML"):
+            with self.subTest(path=path), self.assertRaises(module.Refusal) as raised:
+                module.derive_release_answers(simple(**{"extra-files": [path]}), has_version_txt=False)
+            self.assertIn(repr(path), str(raised.exception))
+            self.assertIn("version field", str(raised.exception))
+        with self.subTest(path="generic package.json"):
+            config = simple(**{"extra-files": [{"type": "generic", "path": "package.json"}]})
+            self.assertEqual(module.derive_release_answers(config, has_version_txt=False)["release_version_files"],
+                             [{"path": "package.json", "kind": "annotated"}])
+
     def test_refuses_an_extra_file_path_copier_rejects(self) -> None:
         for path in ("../outside.md", "/README.md", "docs\\guide.md", "a\nb.md", ""):
             with self.subTest(path=path), self.assertRaises(module.Refusal) as raised:
