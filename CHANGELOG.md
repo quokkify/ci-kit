@@ -2,10 +2,12 @@
 
 ## [4.5.1](https://github.com/quokkify/ci-kit/compare/v4.5.0...v4.5.1) (2026-12-11)
 
+<!-- project-toolkit:release-notes v2 -->
+**At a glance:** 1 fixed
 
-### 🐛 Bug Fixes
+### 🐛 Fixed
 
-* **templates:** stop updates from failing Prettier and drift checks ([#633](https://github.com/quokkify/ci-kit/issues/633)) ([ed1666e](https://github.com/quokkify/ci-kit/commit/ed1666e6b40288f452542732c8eceb90068e52ab))
+- **templates:** stop updates from failing Prettier and drift checks — The 4.5.0 template update failed `prettier --check` on `docs/ci-kit.md` in projects that format their whole tree. In the branch flow, `ci / plan` reported drift on a fresh render with version files declared. Both are fixed; the release declaration now renders in block style. ([#633](https://github.com/quokkify/ci-kit/pull/633))
 
 ## [4.5.0](https://github.com/quokkify/ci-kit/compare/v4.4.0...v4.5.0) (2026-12-11)
 
