@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from ci_kit.release import branch_model  # noqa: E402
-from reconcile_ruleset import GitHubClient, ReconcileError, _find_existing, list_rulesets, reconcile  # noqa: E402
+from reconcile_ruleset import (GitHubClient, ReconcileError, _find_existing, check_contexts,  # noqa: E402
+                               list_rulesets, reconcile)
 
 
 class Refusal(RuntimeError):
@@ -226,6 +227,7 @@ class Options:
 _RELEASE_PLEASE_HEAD = f"release-please--branches--{branch_model.MAIN}"
 _RELEASE_ANSWERS = ".copier-answers.release.yml"
 _RELEASE_PLEASE_DIR = ".github/release-please"
+_FLOW_PREFIX = "ci-kit/flow/"
 _LEGACY_RULES = frozenset({"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
 _SETTINGS_KEYS = (*branch_model.REPOSITORY_SETTINGS, "merge_commit_message")
 # GitHub pairs a PR_TITLE merge-commit title only with these messages.
@@ -282,6 +284,7 @@ class _Run:
         self.report = Report()
         self.checks: list[str] = []
         self.legacy: Mapping[str, Any] | None = None
+        self.notices: list[str] = []
         self._main_sha: str | None = None
 
     def get(self, path: str) -> Any:
@@ -359,6 +362,17 @@ def _branch_filters(run: _Run) -> Step:
     return Step("branch-filters", "done", "; ".join(notices) or f"{len(workflows)} workflows run on dev")
 
 
+def _is_release_please_head(name: str) -> bool:
+    """A Release Please branch of main: exactly the head, or the head followed by ``--``."""
+    return name == _RELEASE_PLEASE_HEAD or name.startswith(f"{_RELEASE_PLEASE_HEAD}--")
+
+
+def _release_please_refs(run: _Run) -> list[str]:
+    names = [str(_mapping(item, "ref").get("ref", "")).removeprefix("refs/heads/") for item in
+             _paged(run.client, f"/repos/{run.repo}/git/matching-refs/heads/{_segments(_RELEASE_PLEASE_HEAD)}")]
+    return [name for name in names if _is_release_please_head(name)]
+
+
 def _release_please(run: _Run) -> Step:
     for status in ("in_progress", "queued"):
         runs = _mapping(run.get(f"/actions/runs?branch={branch_model.MAIN}&status={status}&per_page=1"), "workflow runs")
@@ -366,9 +380,8 @@ def _release_please(run: _Run) -> Step:
             raise Refusal(f"a workflow run on {branch_model.MAIN} is queued or in progress; "
                           "let it finish (a Release Please publish must complete), then re-run")
     pulls = [pull for pull in run.open_pulls()
-             if str(_mapping(pull.get("head"), "pull request head").get("ref", "")).startswith(_RELEASE_PLEASE_HEAD)]
-    refs = [str(_mapping(item, "ref").get("ref", "")).removeprefix("refs/heads/") for item in
-            _paged(run.client, f"/repos/{run.repo}/git/matching-refs/heads/{_segments(_RELEASE_PLEASE_HEAD)}")]
+             if _is_release_please_head(str(_mapping(pull.get("head"), "pull request head").get("ref", "")))]
+    refs = _release_please_refs(run)
     numbers = ", ".join(f"#{pull.get('number')}" for pull in pulls)
     if pulls and not run.options.close_release_please:
         raise Refusal(f"Release Please PR {numbers} is open: merge it and let its publish finish, "
@@ -385,7 +398,7 @@ def _release_please(run: _Run) -> Step:
                 raise Refusal(f"pull request #{number} is still open after closing it")
         for ref in refs:
             run.send("DELETE", f"/git/refs/heads/{_segments(ref)}")
-        if _paged(run.client, f"/repos/{run.repo}/git/matching-refs/heads/{_segments(_RELEASE_PLEASE_HEAD)}"):
+        if _release_please_refs(run):
             raise Refusal("Release Please branches are still present after deleting them")
     return Step("release-please", _outcome(run, True), detail)
 
@@ -419,13 +432,13 @@ def _resolve_legacy(run: _Run) -> list[str]:
         if detail is None:
             raise Refusal(f"ruleset {run.options.legacy_ruleset} does not exist")
         detail = _mapping(detail, "ruleset detail")
-        if detail.get("source_type", "Repository") != "Repository" or str(detail.get("name", "")).startswith("ci-kit/"):
-            raise Refusal(f"ruleset {_label(detail)} is not a hand-made repository ruleset")
+        if detail.get("source_type", "Repository") != "Repository" or str(detail.get("name", "")).startswith(_FLOW_PREFIX):
+            raise Refusal(f"ruleset {_label(detail)} is not a repository ruleset outside ci-kit/flow/")
         run.legacy = detail
         return notices
     candidates = []
     for item in own:
-        if str(item.get("name", "")).startswith("ci-kit/") or item.get("target") != "branch":
+        if str(item.get("name", "")).startswith(_FLOW_PREFIX) or item.get("target") != "branch":
             continue
         detail = run.ruleset_detail(item.get("id"))
         ref_name = _mapping(_mapping(detail.get("conditions"), "ruleset conditions").get("ref_name"), "ref_name")
@@ -446,12 +459,25 @@ def _guard_legacy(legacy: Mapping[str, Any]) -> None:
         rule = _mapping(rule, "ruleset rule")
         types.append(str(rule.get("type")))
         if rule.get("type") == "pull_request":
-            approvals = _mapping(rule.get("parameters") or {}, "pull_request parameters").get(
-                "required_approving_review_count") or 0
+            parameters = _mapping(rule.get("parameters") or {}, "pull_request parameters")
+            approvals = parameters.get("required_approving_review_count") or 0
             if approvals > branch_model.FLEET_APPROVALS:
                 plural = "" if approvals == 1 else "s"
                 raise Refusal(f"ruleset {_label(legacy)} requires {approvals} approval{plural}; the flow rulesets "
                               f"require {branch_model.FLEET_APPROVALS}. Change it by hand first, then re-run.")
+            for key, what in (("require_code_owner_review", "code-owner review"),
+                              ("required_review_thread_resolution", "review thread resolution")):
+                if parameters.get(key):
+                    raise Refusal(f"ruleset {_label(legacy)} requires {what}; the flow rulesets do not. "
+                                  "Change it by hand first, then re-run.")
+        if rule.get("type") == "required_status_checks":
+            parameters = _mapping(rule.get("parameters") or {}, "status-check parameters")
+            for check in parameters.get("required_status_checks") or []:
+                check = _mapping(check, "status check")
+                if check.get("integration_id") is not None:
+                    raise Refusal(f"ruleset {_label(legacy)} binds check {check.get('context')!r} to app "
+                                  f"{check.get('integration_id')}; the flow rulesets bind no check to an app. "
+                                  "Change it by hand first, then re-run.")
     extra = sorted(set(types) - _LEGACY_RULES)
     if extra:
         raise Refusal(f"ruleset {_label(legacy)} has rules the flow rulesets do not have: {', '.join(extra)}. "
@@ -472,8 +498,9 @@ def _reconcile_profile(run: _Run, profile: str, checks: list[str], revision: str
     return Step(name, _outcome(run, action != "noop"), f"{branch_model.PROFILES[profile].name}: {action}")
 
 
-def _ruleset_main(run: _Run) -> Step:
-    notices = _resolve_legacy(run)
+def _resolve_protection(run: _Run) -> None:
+    """Read-only refusals of ruleset-main, run before anything is closed or deleted."""
+    run.notices = _resolve_legacy(run)
     if run.legacy is not None and run.legacy.get("enforcement") != "disabled":
         _guard_legacy(run.legacy)
     checks = list(run.options.checks) or _required_contexts(run.legacy) or _required_contexts(run.flow_ruleset("dev"))
@@ -481,9 +508,17 @@ def _ruleset_main(run: _Run) -> Step:
     if not run.checks:
         raise Refusal("no required checks found on a legacy ruleset or ci-kit/flow/dev; pass --check")
     revision = run.options.checks_revision or run.main_sha()
+    missing = sorted(set(run.checks) - check_contexts(run.client, run.repo, revision))
+    if missing:
+        raise Refusal(f"required check context(s) not published for {revision}: {', '.join(missing)}; "
+                      "pass --checks-revision with the head SHA of a recent pull request")
+
+
+def _ruleset_main(run: _Run) -> Step:
+    revision = run.options.checks_revision or run.main_sha()
     step = _reconcile_profile(run, "main", [*run.checks, branch_model.GUARD_CONTEXT], revision,
                               [branch_model.GUARD_CONTEXT])
-    return Step(step.name, step.status, "; ".join([step.detail, *notices]))
+    return Step(step.name, step.status, "; ".join([step.detail, *run.notices]))
 
 
 def _dev_branch(run: _Run) -> Step:
@@ -598,6 +633,9 @@ def _flow_pr(run: _Run) -> Step:
         run.report.derived_answers = derive_release_answers(config, run.file(_VERSION_TXT, ref) is not None)
     elif answers.get("release_flow") != "branch":
         raise Refusal(f"no {_RELEASE_PLEASE_DIR}/config.json at {ref} to derive the answers from")
+    else:
+        return Step("flow-pr", "pending", f"{_RELEASE_PLEASE_DIR}/ is still present at {ref} without a readable "
+                                          f"config.json: write the answers by hand and `git rm -r {_RELEASE_PLEASE_DIR}/`")
     return Step("flow-pr", "pending", f"open the flow PR into {branch_model.DEV} with these answers "
                                       f"and `git rm -r {_RELEASE_PLEASE_DIR}/`")
 
@@ -637,8 +675,9 @@ def _baseline_tag(run: _Run) -> Step:
 def migrate(client: GitHubClient, repo: str, options: Options, *, apply: bool) -> Report:
     """Run the forward steps in order; the first refusal stops the run."""
     run = _Run(client, repo, options, apply)
-    steps: list[tuple[str, Callable[[_Run], Step]]] = [
+    steps: list[tuple[str, Callable[[_Run], Step | None]]] = [
         ("branch-filters", _branch_filters),
+        ("ruleset-main", _resolve_protection),
         ("release-please", _release_please),
         ("ruleset-main", _ruleset_main),
         ("dev-branch", _dev_branch),
@@ -656,7 +695,9 @@ def migrate(client: GitHubClient, repo: str, options: Options, *, apply: bool) -
         steps.append(("baseline-tag", _baseline_tag))
     for name, step in steps:
         try:
-            run.report.steps.append(step(run))
+            result = step(run)
+            if result is not None:
+                run.report.steps.append(result)
         except (ReconcileError, Refusal) as exc:
             run.report.steps.append(Step(name, "refused", str(exc)))
             return run.report

@@ -631,6 +631,100 @@ class MigrateTest(TestCase):
                                                   "code_scanning. Move or remove them by hand first, then re-run.")
         self.assertEqual(fake.mutations(), [])
 
+    def assert_refused_without_mutation(self, fake: FakeGitHub, report: Any, step: str, text: str) -> None:
+        self.assertEqual(module.exit_code(report), 2)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), (step, "refused"))
+        self.assertIn(text, report.steps[-1].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_legacy_ruleset_with_code_owner_review_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["rules"][1]["parameters"]["require_code_owner_review"] = True
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main", "ruleset 7 (main) requires code-owner review")
+
+    def test_legacy_ruleset_with_thread_resolution_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["rules"][1]["parameters"]["required_review_thread_resolution"] = True
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main",
+                                             "ruleset 7 (main) requires review thread resolution")
+
+    def test_legacy_ruleset_with_app_bound_check_refuses_before_any_mutation(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["rules"][2]["parameters"]["required_status_checks"][0]["integration_id"] = 15368
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main", "binds check 'Validate' to app 15368")
+
+    def test_legacy_ruleset_with_permissive_review_flags_passes(self) -> None:
+        fake = ready_repo()
+        fake.rulesets[7]["rules"][1]["parameters"].update(
+            dismiss_stale_reviews_on_push=False, require_last_push_approval=False)
+        fake.rulesets[7]["bypass_actors"] = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+        report = migrate(fake, apply=True)
+        self.assertEqual(module.exit_code(report), 0)
+        self.assertEqual(fake.rulesets[7]["enforcement"], "disabled")
+
+    def test_security_ruleset_of_the_reconciler_is_a_legacy_candidate(self) -> None:
+        fake = ready_repo()
+        fake.rulesets = {7: {**legacy_ruleset(7, "ci-kit/security/acme/widgets", approvals=1),
+                             "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}}}
+        report = migrate(fake, apply=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main",
+                                             "ruleset 7 (ci-kit/security/acme/widgets) requires 1 approval")
+
+    def test_only_release_please_branches_of_main_are_closed(self) -> None:
+        fake = ready_repo()
+        own, other = "release-please--branches--main--components--x", "release-please--branches--maintenance"
+        for number, head in ((5, own), (6, other)):
+            fake.add_pull(number, head)
+            fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        report = migrate(fake, apply=True, close_release_please=True)
+        self.assertEqual(statuses(report)["release-please"], "changed")
+        self.assertEqual((fake.pulls[5]["state"], fake.pulls[6]["state"]), ("closed", "open"))
+        self.assertNotIn(f"heads/{own}", fake.refs)
+        self.assertIn(f"heads/{other}", fake.refs)
+
+    def test_release_please_branch_of_another_base_does_not_refuse(self) -> None:
+        fake = ready_repo()
+        fake.add_pull(6, "release-please--branches--main-v1")
+        fake.add_pull(7, "release-please--branches--maintenance")
+        report = migrate(fake, apply=True)
+        self.assertEqual(statuses(report)["release-please"], "done")
+        self.assertEqual(module.exit_code(report), 0)
+
+    def test_nothing_is_closed_before_the_protection_refusals(self) -> None:
+        head = "release-please--branches--main"
+        fake = ready_repo()
+        fake.add_pull(5, head)
+        fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        fake.rulesets[8] = legacy_ruleset(8, "protect main")
+        report = migrate(fake, apply=True, close_release_please=True)
+        self.assert_refused_without_mutation(fake, report, "ruleset-main", "pass --legacy-ruleset")
+        self.assertNotIn("release-please", statuses(report))
+        self.assertEqual(fake.pulls[5]["state"], "open")
+        self.assertIn(f"heads/{head}", fake.refs)
+
+    def test_dry_run_with_close_release_please_sends_only_get(self) -> None:
+        head = "release-please--branches--main"
+        fake = ready_repo()
+        fake.add_pull(5, head)
+        fake.refs[f"heads/{head}"] = {"sha": "b" * 40, "type": "commit"}
+        report = migrate(fake, apply=False, close_release_please=True)
+        self.assertEqual(fake.mutations(), [])
+        self.assertEqual(statuses(report)["release-please"], "would-change")
+        self.assertEqual(fake.pulls[5]["state"], "open")
+
+    def test_flow_pr_without_a_readable_config_asks_for_answers_by_hand(self) -> None:
+        fake = ready_repo()
+        fake.contents["main"][".github/release-please/manifest.json"] = '{".": "1.0.0"}'
+        report = migrate(fake, apply=False)
+        step = next(s for s in report.steps if s.name == "flow-pr")
+        self.assertEqual(step.status, "pending")
+        self.assertIsNone(report.derived_answers)
+        self.assertNotIn("these answers", step.detail)
+        self.assertIn("write the answers by hand", step.detail)
+
     def test_retarget_skips_release_heads(self) -> None:
         fake = ready_repo()
         fake.pulls.clear()
