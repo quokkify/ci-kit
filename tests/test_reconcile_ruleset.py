@@ -564,13 +564,17 @@ class RulesetReconcilerTests(TestCase):
                 self.assertNotIn("PUT", {call[0] for call in client.calls})
 
     def test_pull_request_flags_come_from_the_branch_model(self) -> None:
-        for approvals in (0, 1):
+        for approvals in (0, 1, 2):
             with self.subTest(approvals=approvals):
                 desired = module.build_profile_desired("dev", ["Validate"], "active", approvals=approvals)
                 params = next(rule for rule in desired["rules"] if rule["type"] == "pull_request")["parameters"]
-                expected = {**branch_model.PULL_REQUEST_FLAGS, "require_last_push_approval": approvals > 0}
-                self.assertEqual({key: params[key] for key in branch_model.PULL_REQUEST_FLAGS}, expected)
-        self.assertIs(branch_model.PULL_REQUEST_FLAGS["require_last_push_approval"], False)
+                expected = branch_model.pull_request_flags(approvals)
+                self.assertEqual({key: params[key] for key in expected}, expected)
+                self.assertEqual(set(params), {"required_approving_review_count", "allowed_merge_methods", *expected})
+        self.assertEqual(branch_model.pull_request_flags(0), {
+            "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
+            "require_last_push_approval": False, "required_review_thread_resolution": False})
+        self.assertIs(branch_model.pull_request_flags(1)["require_last_push_approval"], True)
         legacy = module.build_desired(module.managed_name("acme", "widgets"), "main", ["gitleaks"], "active", None)
         self.assertEqual(json.dumps(legacy), json.dumps({
             "name": "ci-kit/security/acme/widgets", "target": "branch", "enforcement": "active",

@@ -88,8 +88,8 @@ def _pull_request_rule(approvals: int, merge_methods: Sequence[str] | None) -> d
     """Build the pull_request rule; without merge_methods the field is omitted (GitHub's default)."""
     if isinstance(approvals, bool) or not isinstance(approvals, int) or approvals < 0:
         raise ReconcileError("--approvals must be a non-negative integer")
-    parameters: dict[str, Any] = {"required_approving_review_count": approvals, **branch_model.PULL_REQUEST_FLAGS}
-    parameters["require_last_push_approval"] = approvals > 0
+    parameters: dict[str, Any] = {"required_approving_review_count": approvals,
+                                  **branch_model.pull_request_flags(approvals)}
     if merge_methods is not None:
         methods = list(merge_methods)
         if not methods or any(method not in branch_model.MERGE_METHODS for method in methods):

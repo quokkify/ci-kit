@@ -208,8 +208,9 @@ class ReleaseDoctorTest(unittest.TestCase):
 
     def test_ruleset_detail_names_the_approvals_count(self):
         responses = healthy()
-        set_rule(responses[("GET", f"{R}/rulesets/11")], "pull_request", required_approving_review_count=2)
-        set_rule(responses[("GET", f"{R}/rulesets/12")], "pull_request", required_approving_review_count=2)
+        for identifier in (11, 12):
+            set_rule(responses[("GET", f"{R}/rulesets/{identifier}")], "pull_request",
+                     required_approving_review_count=2, require_last_push_approval=True)
         item = check(responses, "ruleset ci-kit/flow/dev")
         self.assertEqual(item.status, "warn")
         self.assertIn("2 approvals", item.detail)
@@ -221,7 +222,7 @@ class ReleaseDoctorTest(unittest.TestCase):
 
     def test_review_flags_must_match_the_branch_model(self):
         for key, identifier in (("dev", 11), ("main", 12)):
-            for flag, value in branch_model.PULL_REQUEST_FLAGS.items():
+            for flag, value in branch_model.pull_request_flags(branch_model.FLEET_APPROVALS).items():
                 with self.subTest(profile=key, flag=flag):
                     responses = healthy()
                     set_rule(responses[("GET", f"{R}/rulesets/{identifier}")], "pull_request", **{flag: not value})
@@ -229,6 +230,40 @@ class ReleaseDoctorTest(unittest.TestCase):
                     self.assertEqual(item.status, "fail")
                     self.assertIn(f"{flag} is {'on' if not value else 'off'}, expected {'on' if value else 'off'}",
                                   item.detail)
+
+    def test_rulesets_written_with_one_approval_pass_their_review_flags(self):
+        responses = healthy()
+        for key in ("dev", "main"):
+            responses[("GET", f"{R}/rulesets/{RULESET_IDS[key]}")] = {
+                "id": RULESET_IDS[key], "source_type": "Repository",
+                **reconcile.build_profile_desired(key, CHECKS[key], "active", approvals=1)}
+        dev = check(responses, "ruleset ci-kit/flow/dev")
+        self.assertEqual(dev.status, "warn")
+        self.assertIn("1 approvals", dev.detail)
+        main_check = check(responses, "ruleset ci-kit/flow/main")
+        self.assertEqual(main_check.status, "ok", main_check.detail)
+        self.assertIn("1 approvals", main_check.detail)
+
+    def test_last_push_approval_must_follow_the_approvals_count(self):
+        for approvals, last_push, expected in ((0, True, "require_last_push_approval is on, expected off"),
+                                               (1, False, "require_last_push_approval is off, expected on")):
+            with self.subTest(approvals=approvals):
+                responses = healthy()
+                set_rule(responses[("GET", f"{R}/rulesets/12")], "pull_request",
+                         required_approving_review_count=approvals, require_last_push_approval=last_push)
+                item = check(responses, "ruleset ci-kit/flow/main")
+                self.assertEqual(item.status, "fail")
+                self.assertIn(expected, item.detail)
+
+    def test_approvals_count_that_is_not_a_count_fails(self):
+        for value in (-1, "1", None, True):
+            with self.subTest(value=value):
+                responses = healthy()
+                set_rule(responses[("GET", f"{R}/rulesets/11")], "pull_request", required_approving_review_count=value)
+                item = check(responses, "ruleset ci-kit/flow/dev")
+                self.assertEqual(item.status, "fail")
+                self.assertIn("required_approving_review_count is", item.detail)
+                self.assertIn("expected a non-negative integer", item.detail)
 
     def test_tags_update_rule_allowing_fetch_and_merge_fails(self):
         responses = healthy()

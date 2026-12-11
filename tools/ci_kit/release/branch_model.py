@@ -1,8 +1,8 @@
 """Branch model of the release flow: ``dev`` -> ``release/X.Y.Z`` -> ``main``.
 
-Frozen data only: the branch names, the guard check, the paths that show the
-flow is installed, the four repository rulesets and the repository merge
-settings the flow relies on.
+Frozen data, and no I/O: the branch names, the guard check, the paths that show
+the flow is installed, the review flags of a pull_request rule, the four
+repository rulesets and the repository merge settings the flow relies on.
 """
 from __future__ import annotations
 
@@ -21,15 +21,20 @@ RELEASE_PLEASE_DIR = ".github/release-please"
 FLEET_APPROVALS = 0
 # GitHub's default when a ruleset's pull_request rule omits allowed_merge_methods.
 MERGE_METHODS = ("merge", "squash", "rebase")
-# The review flags of a flow profile's pull_request rule, as written at FLEET_APPROVALS.
-# require_last_push_approval follows the approvals count: with zero approvals it would
-# still demand a second person, so the reconciler writes it only when approvals > 0.
-PULL_REQUEST_FLAGS: dict[str, bool] = {
-    "dismiss_stale_reviews_on_push": True,
-    "require_code_owner_review": False,
-    "require_last_push_approval": False,
-    "required_review_thread_resolution": False,
-}
+
+
+def pull_request_flags(approvals: int) -> dict[str, bool]:
+    """The review flags the reconciler writes in a pull_request rule with ``approvals`` required reviews.
+
+    With zero approvals a last-push approval would still demand a second person,
+    so it is on only when approvals > 0.
+    """
+    return {
+        "dismiss_stale_reviews_on_push": True,
+        "require_code_owner_review": False,
+        "require_last_push_approval": approvals > 0,
+        "required_review_thread_resolution": False,
+    }
 
 
 @dataclass(frozen=True)

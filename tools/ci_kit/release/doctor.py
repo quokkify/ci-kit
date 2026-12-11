@@ -208,10 +208,15 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
         if extra - accepted:
             problems.append(f"unexpected rules {', '.join(sorted(extra - accepted))}")
         pull_request = _rule(detail, "pull_request")
+        approvals = pull_request.get("required_approving_review_count")
+        counted = isinstance(approvals, int) and not isinstance(approvals, bool) and approvals >= 0
         if profile.merge_methods is not None and "pull_request" in types:
-            for flag, want in branch_model.PULL_REQUEST_FLAGS.items():
-                if bool(pull_request.get(flag)) != want:
-                    problems.append(f"{flag} is {_on_off(pull_request.get(flag))}, expected {_on_off(want)}")
+            if not counted:
+                problems.append(f"required_approving_review_count is {approvals!r}, expected a non-negative integer")
+            else:
+                for flag, want in branch_model.pull_request_flags(approvals).items():
+                    if bool(pull_request.get(flag)) != want:
+                        problems.append(f"{flag} is {_on_off(pull_request.get(flag))}, expected {_on_off(want)}")
             methods = sorted(pull_request.get("allowed_merge_methods") or branch_model.MERGE_METHODS)
             if methods != sorted(profile.merge_methods):
                 problems.append(f"merge methods are {', '.join(methods)}, expected {', '.join(sorted(profile.merge_methods))}")
@@ -226,10 +231,10 @@ def _ruleset_check(profile: branch_model.RulesetProfile) -> Callable[[_Reader], 
         if detail.get("bypass_actors"):
             problems.append(f"{len(detail['bypass_actors'])} bypass actors, expected none")
         notes = []
-        approvals = pull_request.get("required_approving_review_count", 0)
         if "pull_request" in types:
             notes.append(f"{approvals} approvals")
-        waits = profile.key == branch_model.DEV and "pull_request" in types and approvals != branch_model.FLEET_APPROVALS
+        waits = (profile.key == branch_model.DEV and "pull_request" in types and counted
+                 and approvals != branch_model.FLEET_APPROVALS)
         if waits:
             notes.append(f"expected {branch_model.FLEET_APPROVALS}: the automatic back-merge would wait for a person")
         if accepted:
