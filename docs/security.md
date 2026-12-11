@@ -100,8 +100,11 @@ ruleset. `--revision` is needed only when a required check must be preflighted.
 
 `scripts/migrate_release_flow.py --repo OWNER/REPOSITORY` moves a repository to
 the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
-every change back, and `--rollback` reverses it; keep the `--report` file of the
-forward run, because it is the input of `--settings-from` on rollback. The
+every change back, and `--rollback` reverses it. Keep the `--report` file of the
+forward run: it records the merge settings found before the migration changed
+them, re-runs with the same `--report` path keep those recorded values, and it is
+the input of `--settings-from` on rollback (refused for another repository's
+report). The
 migration refuses rather than weaken protection: it stops while the old ruleset
 requires approvals, code-owner review, review thread resolution, checks bound to an
 App, or rule types the flow rulesets lack. It closes an open Release Please pull

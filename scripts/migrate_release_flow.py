@@ -205,6 +205,7 @@ class Step:
 @dataclass
 class Report:
     steps: list[Step] = field(default_factory=list)
+    repository: str | None = None
     settings_before: dict[str, Any] | None = None
     derived_answers: dict[str, Any] | None = None
 
@@ -282,7 +283,7 @@ class _Run:
         self.repo = repo
         self.options = options
         self.apply = apply
-        self.report = Report()
+        self.report = Report(repository=repo)
         self.checks: list[str] = []
         self.legacy: Mapping[str, Any] | None = None
         self.notices: list[str] = []
@@ -326,9 +327,7 @@ class _Run:
         return [_mapping(item, "pull request") for item in _paged(self.client, f"/repos/{self.repo}/pulls?state=open")]
 
     def ruleset_detail(self, identifier: Any) -> Mapping[str, Any]:
-        if isinstance(identifier, bool) or not isinstance(identifier, int):
-            raise ReconcileError("GitHub API returned a ruleset without a numeric id")
-        return _mapping(self.get(f"/rulesets/{identifier}"), "ruleset detail")
+        return _mapping(self.get(f"/rulesets/{_number(identifier, 'ruleset id')}"), "ruleset detail")
 
     def flow_ruleset(self, profile: str) -> Mapping[str, Any] | None:
         existing = _find_existing(list_rulesets(self.client, self.repo), branch_model.PROFILES[profile].name)
@@ -339,6 +338,57 @@ def _outcome(run: _Run, changed: bool) -> StepStatus:
     if not changed:
         return "done"
     return "changed" if run.apply else "would-change"
+
+
+def _number(value: Any, label: str) -> int:
+    """A pull request number or ruleset id from a GitHub response, checked before it goes into a path."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise Refusal(f"GitHub returned {label} {value!r}, not a positive integer")
+    return value
+
+
+def _pull_number(pull: Mapping[str, Any]) -> int:
+    return _number(pull.get("number"), "pull request number")
+
+
+def _set_enforcement(run: _Run, ruleset: Mapping[str, Any], value: str) -> Mapping[str, Any]:
+    """PUT a ruleset back with only its enforcement changed; return the read-back detail."""
+    identifier = _number(ruleset.get("id"), "ruleset id")
+    payload = {key: ruleset[key] for key in ("name", "target", "conditions", "rules", "bypass_actors") if key in ruleset}
+    run.send("PUT", f"/rulesets/{identifier}", {**payload, "enforcement": value})
+    readback = run.ruleset_detail(identifier)
+    if readback.get("enforcement") != value:
+        raise Refusal(f"ruleset {_label(ruleset)} readback is not {value}")
+    return readback
+
+
+def _switch_default(run: _Run, branch: str, precondition: Callable[[], None] | None = None) -> Step:
+    """Make ``branch`` the default branch; ``precondition`` runs only when a switch is needed."""
+    if _mapping(run.get(""), "repository").get("default_branch") == branch:
+        return Step("default-branch", "done", f"default branch is {branch}")
+    if precondition is not None:
+        precondition()
+    if run.apply:
+        run.send("PATCH", "", {"default_branch": branch})
+        if _mapping(run.get(""), "repository").get("default_branch") != branch:
+            raise Refusal(f"default branch readback is not {branch}")
+    return Step("default-branch", _outcome(run, True), f"switch the default branch to {branch}")
+
+
+def _retarget_to(run: _Run, numbers: list[int], base: str) -> None:
+    for number in numbers:
+        run.send("PATCH", f"/pulls/{number}", {"base": base})
+        readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
+        if _mapping(readback.get("base"), "pull request base").get("ref") != base:
+            raise Refusal(f"pull request #{number} readback does not target {base}")
+
+
+def _patch_settings(run: _Run, desired: Mapping[str, Any]) -> None:
+    run.send("PATCH", "", dict(desired))
+    readback = _mapping(run.get(""), "repository")
+    wrong = sorted(key for key, value in desired.items() if readback.get(key) != value)
+    if wrong:
+        raise Refusal(f"repository settings readback differs for {', '.join(wrong)}")
 
 
 def _branch_filters(run: _Run) -> Step:
@@ -384,7 +434,8 @@ def _release_please(run: _Run) -> Step:
     pulls = [pull for pull in run.open_pulls()
              if _is_release_please_head(str(_mapping(pull.get("head"), "pull request head").get("ref", "")))]
     refs = _release_please_refs(run)
-    numbers = ", ".join(f"#{pull.get('number')}" for pull in pulls)
+    pull_numbers = [_pull_number(pull) for pull in pulls]
+    numbers = ", ".join(f"#{number}" for number in pull_numbers)
     if pulls and not run.options.close_release_please:
         raise Refusal(f"Release Please PR {numbers} is open: merge it and let its publish finish, "
                       "or pass --close-release-please")
@@ -393,8 +444,7 @@ def _release_please(run: _Run) -> Step:
         return Step("release-please", "done", detail)
     detail = f"close {numbers or 'no PR'}; delete {', '.join(refs) or 'no branch'}"
     if run.apply:
-        for pull in pulls:
-            number = pull.get("number")
+        for number in pull_numbers:
             run.send("PATCH", f"/pulls/{number}", {"state": "closed"})
             if _mapping(run.get(f"/pulls/{number}"), "pull request").get("state") != "closed":
                 raise Refusal(f"pull request #{number} is still open after closing it")
@@ -424,10 +474,25 @@ def _label(ruleset: Mapping[str, Any]) -> str:
     return f"{ruleset.get('id')} ({ruleset.get('name')})"
 
 
-def _includes(ruleset: Mapping[str, Any]) -> list[Any]:
+def _ref_patterns(ruleset: Mapping[str, Any], key: str) -> list[Any]:
     ref_name = _mapping(_mapping(ruleset.get("conditions"), "ruleset conditions").get("ref_name"), "ref_name")
-    include = ref_name.get("include") or []
-    return include if isinstance(include, list) else []
+    patterns = ref_name.get(key) or []
+    return patterns if isinstance(patterns, list) else []
+
+
+def _includes(ruleset: Mapping[str, Any]) -> list[Any]:
+    return _ref_patterns(ruleset, "include")
+
+
+def _covers_main(ruleset: Mapping[str, Any]) -> bool:
+    """A repository branch ruleset outside ci-kit/flow/ that names main or the default branch."""
+    if (ruleset.get("target") != "branch" or ruleset.get("source_type", "Repository") != "Repository"
+            or str(ruleset.get("name", "")).startswith(_FLOW_PREFIX)):
+        return False
+    main_patterns = {f"refs/heads/{branch_model.MAIN}", "~DEFAULT_BRANCH"}
+    if main_patterns & set(_ref_patterns(ruleset, "exclude")):
+        return False
+    return bool(main_patterns & set(_includes(ruleset)))
 
 
 def _legacy_candidates(run: _Run) -> tuple[list[Mapping[str, Any]], list[str]]:
@@ -440,16 +505,17 @@ def _legacy_candidates(run: _Run) -> tuple[list[Mapping[str, Any]], list[str]]:
         if detail is None:
             raise Refusal(f"ruleset {run.options.legacy_ruleset} does not exist")
         detail = _mapping(detail, "ruleset detail")
-        if detail.get("source_type", "Repository") != "Repository" or str(detail.get("name", "")).startswith(_FLOW_PREFIX):
-            raise Refusal(f"ruleset {_label(detail)} is not a repository ruleset outside ci-kit/flow/")
+        if not _covers_main(detail):
+            raise Refusal(f"ruleset {_label(detail)} does not cover {branch_model.MAIN}: it is a "
+                          f"{detail.get('source_type', 'Repository')} {detail.get('target')} ruleset including "
+                          f"{', '.join(map(str, _includes(detail))) or 'nothing'}")
         return [detail], notices
     candidates = []
     for item in own:
         if str(item.get("name", "")).startswith(_FLOW_PREFIX) or item.get("target") != "branch":
             continue
         detail = run.ruleset_detail(item.get("id"))
-        include = _includes(detail)
-        if "~DEFAULT_BRANCH" in include or f"refs/heads/{branch_model.MAIN}" in include:
+        if _covers_main(detail):
             candidates.append(detail)
     return candidates, notices
 
@@ -564,27 +630,19 @@ def _settings(run: _Run) -> Step:
         return Step("settings", "done", "merge settings match")
     if run.apply:
         run.report.settings_before = {key: current.get(key) for key in _SETTINGS_KEYS}
-        run.send("PATCH", "", desired)
-        readback = _mapping(run.get(""), "repository")
-        wrong = sorted(key for key, value in desired.items() if readback.get(key) != value)
-        if wrong:
-            raise Refusal(f"repository settings readback differs for {', '.join(wrong)}")
+        _patch_settings(run, desired)
     return Step("settings", _outcome(run, True), f"set {', '.join(differ)}")
 
 
-def _default_branch(run: _Run) -> Step:
-    dev = branch_model.DEV
-    if _mapping(run.get(""), "repository").get("default_branch") == dev:
-        return Step("default-branch", "done", f"default branch is {dev}")
+def _main_protection_ready(run: _Run) -> None:
     if run.status("ruleset-main") != "would-change":
         main_ruleset = run.flow_ruleset("main")
         if main_ruleset is None or main_ruleset.get("enforcement") != "active":
             raise Refusal(f"{branch_model.PROFILES['main'].name} is not active: protect main first")
-    if run.apply:
-        run.send("PATCH", "", {"default_branch": dev})
-        if _mapping(run.get(""), "repository").get("default_branch") != dev:
-            raise Refusal(f"default branch readback is not {dev}")
-    return Step("default-branch", _outcome(run, True), f"switch the default branch to {dev}")
+
+
+def _default_branch(run: _Run) -> Step:
+    return _switch_default(run, branch_model.DEV, lambda: _main_protection_ready(run))
 
 
 def _legacy_ruleset(run: _Run) -> Step:
@@ -595,10 +653,7 @@ def _legacy_ruleset(run: _Run) -> Step:
     if legacy.get("enforcement") == "disabled":
         return Step("legacy-ruleset", "done", f"ruleset {label} is disabled")
     if run.apply:
-        payload = {key: legacy[key] for key in ("name", "target", "conditions", "rules", "bypass_actors") if key in legacy}
-        run.send("PUT", f"/rulesets/{legacy['id']}", {**payload, "enforcement": "disabled"})
-        if run.ruleset_detail(legacy["id"]).get("enforcement") != "disabled":
-            raise Refusal(f"ruleset {label} readback is not disabled")
+        _set_enforcement(run, legacy, "disabled")
     return Step("legacy-ruleset", _outcome(run, True), f"disable ruleset {label}")
 
 
@@ -608,15 +663,11 @@ def _retarget(run: _Run) -> Step:
         head = str(_mapping(pull.get("head"), "pull request head").get("ref", ""))
         base = _mapping(pull.get("base"), "pull request base").get("ref")
         if base == branch_model.MAIN and not head.startswith((branch_model.RELEASE_PREFIX, "release-please--")):
-            numbers.append(pull.get("number"))
+            numbers.append(_pull_number(pull))
     if not numbers:
         return Step("retarget", "done", f"no open pull request to retarget into {branch_model.DEV}")
     if run.apply:
-        for number in numbers:
-            run.send("PATCH", f"/pulls/{number}", {"base": branch_model.DEV})
-            readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
-            if _mapping(readback.get("base"), "pull request base").get("ref") != branch_model.DEV:
-                raise Refusal(f"pull request #{number} readback does not target {branch_model.DEV}")
+        _retarget_to(run, numbers, branch_model.DEV)
     return Step("retarget", _outcome(run, True), f"retarget {', '.join(f'#{n}' for n in numbers)} to {branch_model.DEV}")
 
 
@@ -738,14 +789,16 @@ _MANUAL_ROLLBACK = ("revert the flow PR; if releases were cut under the new flow
                     ".github/release-please/manifest.json to the latest tag's version before re-enabling Release Please")
 
 
-def _read_settings_file(path: str) -> dict[str, Any]:
-    """Read ``settings_before`` from a forward report; only the recorded keys with their types pass."""
+def _read_settings_file(path: str, repo: str) -> dict[str, Any]:
+    """Read ``settings_before`` from a forward report of ``repo``; only the recorded keys with their types pass."""
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
         raise Refusal(f"--settings-from {path}: cannot read it: {exc}") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise Refusal(f"--settings-from {path} is not JSON: {exc}") from exc
+    if isinstance(document, dict) and "repository" in document and document["repository"] != repo:
+        raise Refusal(f"--settings-from {path} is the report of {document['repository']!r}, not {repo!r}")
     settings = document.get("settings_before") if isinstance(document, dict) else None
     if not isinstance(settings, dict):
         raise Refusal(f"--settings-from {path} has no settings_before object")
@@ -763,7 +816,7 @@ def _read_settings_file(path: str) -> dict[str, Any]:
 
 def _rollback_settings_file(run: _Run) -> None:
     if run.options.settings_from is not None:
-        run.restore_settings = _read_settings_file(run.options.settings_from)
+        run.restore_settings = _read_settings_file(run.options.settings_from, run.repo)
 
 
 def _rollback_legacy(run: _Run) -> Step:
@@ -780,30 +833,22 @@ def _rollback_legacy(run: _Run) -> Step:
         return Step("legacy-ruleset", "done", f"ruleset {', '.join(_label(item) for item in active)} is active")
     legacy = run.legacy = disabled[0]
     if run.apply:
-        payload = {key: legacy[key] for key in ("name", "target", "conditions", "rules", "bypass_actors") if key in legacy}
-        run.send("PUT", f"/rulesets/{legacy['id']}", {**payload, "enforcement": "active"})
-        run.legacy = run.ruleset_detail(legacy["id"])
-        if run.legacy.get("enforcement") != "active":
-            raise Refusal(f"ruleset {_label(legacy)} readback is not active")
+        run.legacy = _set_enforcement(run, legacy, "active")
     return Step("legacy-ruleset", _outcome(run, True), f"re-enable ruleset {_label(legacy)}")
 
 
 def _rollback_default_branch(run: _Run) -> Step:
-    main = branch_model.MAIN
-    if _mapping(run.get(""), "repository").get("default_branch") == main:
-        return Step("default-branch", "done", f"default branch is {main}")
-    if run.apply:
-        run.send("PATCH", "", {"default_branch": main})
-        if _mapping(run.get(""), "repository").get("default_branch") != main:
-            raise Refusal(f"default branch readback is not {main}")
-    return Step("default-branch", _outcome(run, True), f"switch the default branch to {main}")
+    return _switch_default(run, branch_model.MAIN)
 
 
 def _main_kept_protected(run: _Run) -> None:
-    """Refuse to disable ci-kit/flow/main unless the re-enabled legacy ruleset covers main."""
+    """Refuse to disable ci-kit/flow/main unless the re-enabled legacy ruleset covers main right now."""
     if run.legacy is None:
         raise Refusal(f"no legacy ruleset covers {branch_model.MAIN}")
     legacy = run.ruleset_detail(run.legacy.get("id"))
+    if not _covers_main(legacy):
+        raise Refusal(f"ruleset {_label(legacy)} does not cover {branch_model.MAIN}; "
+                      f"{branch_model.MAIN} would be left unprotected")
     if legacy.get("enforcement") != "active":
         raise Refusal(f"ruleset {_label(legacy)} is not active; {branch_model.MAIN} would be left unprotected")
     if f"refs/heads/{branch_model.MAIN}" in _includes(legacy):
@@ -822,11 +867,7 @@ def _rollback_flow_rulesets(run: _Run) -> Step:
     if run.apply:
         _main_kept_protected(run)
         for _, ruleset in active:
-            payload = {key: ruleset[key] for key in ("name", "target", "conditions", "rules", "bypass_actors")
-                       if key in ruleset}
-            run.send("PUT", f"/rulesets/{ruleset['id']}", {**payload, "enforcement": "disabled"})
-            if run.ruleset_detail(ruleset["id"]).get("enforcement") != "disabled":
-                raise Refusal(f"ruleset {_label(ruleset)} readback is not disabled")
+            _set_enforcement(run, ruleset, "disabled")
     return Step("flow-rulesets", _outcome(run, True), f"disable {names}; ci-kit/flow/tags stays active")
 
 
@@ -837,18 +878,14 @@ def _rollback_retarget(run: _Run) -> Step:
         if _mapping(pull.get("base"), "pull request base").get("ref") != branch_model.DEV:
             continue
         if head.startswith(branch_model.BACK_MERGE_PREFIX):
-            kept.append(f"#{pull.get('number')} ({head})")
+            kept.append(f"#{_pull_number(pull)} ({head})")
         else:
-            numbers.append(pull.get("number"))
+            numbers.append(_pull_number(pull))
     left = f"; left on {branch_model.DEV}: {', '.join(kept)}" if kept else ""
     if not numbers:
         return Step("retarget", "done", f"no open pull request to retarget into {branch_model.MAIN}{left}")
     if run.apply:
-        for number in numbers:
-            run.send("PATCH", f"/pulls/{number}", {"base": branch_model.MAIN})
-            readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
-            if _mapping(readback.get("base"), "pull request base").get("ref") != branch_model.MAIN:
-                raise Refusal(f"pull request #{number} readback does not target {branch_model.MAIN}")
+        _retarget_to(run, numbers, branch_model.MAIN)
     return Step("retarget", _outcome(run, True),
                 f"retarget {', '.join(f'#{n}' for n in numbers)} to {branch_model.MAIN}{left}")
 
@@ -864,12 +901,12 @@ def _merge_dev(run: _Run) -> Step:
                 if _mapping(pull.get("head"), "pull request head").get("ref") == dev
                 and _mapping(pull.get("base"), "pull request base").get("ref") == main]
     if existing:
-        return Step("merge-dev", "pending", f"merge #{existing[0].get('number')} ({dev} into {main})")
+        return Step("merge-dev", "pending", f"merge #{_pull_number(existing[0])} ({dev} into {main})")
     if not run.apply:
         return Step("merge-dev", "would-change", f"open a pull request {dev} into {main}, then merge it")
     created = _mapping(run.send("POST", "/pulls", {"head": dev, "base": main, "title": _MERGE_DEV_TITLE}),
                        "pull request")
-    number = created.get("number")
+    number = _pull_number(created)
     readback = _mapping(run.get(f"/pulls/{number}"), "pull request")
     if _mapping(readback.get("base"), "pull request base").get("ref") != main or readback.get("state") != "open":
         raise Refusal(f"pull request #{number} readback is not an open pull request into {main}")
@@ -885,18 +922,25 @@ def _rollback_settings(run: _Run) -> Step:
     if not differ:
         return Step("settings", "done", "merge settings match the forward report")
     if run.apply:
-        run.send("PATCH", "", run.restore_settings)
-        readback = _mapping(run.get(""), "repository")
-        wrong = sorted(key for key, value in run.restore_settings.items() if readback.get(key) != value)
-        if wrong:
-            raise Refusal(f"repository settings readback differs for {', '.join(wrong)}")
+        _patch_settings(run, run.restore_settings)
     return Step("settings", _outcome(run, True), f"restore {', '.join(differ)}")
 
 
 def _manual(run: _Run) -> Step:
-    if run.status("merge-dev") == "done":
-        return Step("manual", "done", f"{branch_model.DEV} is merged into {branch_model.MAIN}")
-    return Step("manual", "pending", _MANUAL_ROLLBACK)
+    """Done only when dev is merged and main's release answers no longer say release_flow: branch."""
+    if run.status("merge-dev") != "done":
+        return Step("manual", "pending", _MANUAL_ROLLBACK)
+    text = run.file(_RELEASE_ANSWERS, branch_model.MAIN)
+    try:
+        answers = yaml.safe_load(text) if text is not None else None
+    except yaml.YAMLError:
+        return Step("manual", "pending", f"{_RELEASE_ANSWERS} on {branch_model.MAIN} is not valid YAML; "
+                                         f"{_MANUAL_ROLLBACK}")
+    if isinstance(answers, Mapping) and answers.get("release_flow") == "branch":
+        return Step("manual", "pending", _MANUAL_ROLLBACK)
+    return Step("manual", "done", f"{branch_model.MAIN} no longer runs release_flow: branch; if releases were cut "
+                                  "under the new flow, check that .github/release-please/manifest.json holds the "
+                                  "latest tag's version before re-enabling Release Please")
 
 
 def rollback(client: GitHubClient, repo: str, options: Options, *, apply: bool) -> Report:
@@ -964,6 +1008,11 @@ def main(argv: list[str] | None = None) -> int:
         settings_from=args.settings_from, report=args.report,
     )
     report = (rollback if args.rollback else migrate)(GitHubClient(token), args.repo, options, apply=args.apply)
+    if not args.rollback and report.settings_before is None and args.report and Path(args.report).is_file():
+        try:
+            report.settings_before = _read_settings_file(args.report, args.repo)
+        except Refusal:
+            pass  # not a forward report of this repository: it is overwritten below
     text = json.dumps(asdict(report), indent=2, sort_keys=True)
     print(text)
     if args.report:
