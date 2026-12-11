@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
-import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .annotations import annotations, escape_data, escape_property
 from .gate import evaluate, render_summary
 from .inputs import WORKFLOWS
 from .plan import Finding, build_plan, discover
@@ -19,21 +20,9 @@ def _compact(value: object) -> str:
     return json.dumps(value, separators=(",", ":"))
 
 
-def _escape_data(value: str) -> str:
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-def _escape_property(value: str) -> str:
-    return _escape_data(value).replace(":", "%3A").replace(",", "%2C")
-
-
-def _annotations() -> bool:
-    return os.environ.get("GITHUB_ACTIONS") == "true"
-
-
 def format_finding(finding: Finding) -> str:
-    if _annotations():
-        return f"::error title={_escape_property(finding.code)}::{_escape_data(f'{finding.module}: {finding.message}')}"
+    if annotations():
+        return f"::error title={escape_property(finding.code)}::{escape_data(f'{finding.module}: {finding.message}')}"
     return f"{finding.code} {finding.module} {finding.path or '-'}: {finding.message} (docs/errors/{finding.code}.md)"
 
 
@@ -70,7 +59,7 @@ def _plan(args: argparse.Namespace) -> int:
         for key, value in outputs.items():
             print(f"{key}={value}")
     for finding in plan.findings:
-        print(format_finding(finding), file=None if _annotations() else sys.stderr)
+        print(format_finding(finding), file=None if annotations() else sys.stderr)
     return 1 if plan.findings else 0
 
 
@@ -189,9 +178,9 @@ def _gate(args: argparse.Namespace) -> int:
                 parts.append(f"step {row.failing_step!r}")
             if parts:
                 detail += f" ({', '.join(parts)})"
-            if _annotations():
-                title = f" title={_escape_property(row.code)}" if row.code else ""
-                print(f"::error{title}::{_escape_data(detail)}")
+            if annotations():
+                title = f" title={escape_property(row.code)}" if row.code else ""
+                print(f"::error{title}::{escape_data(detail)}")
             else:
                 print(f"{row.code or 'gate'} {detail}", file=sys.stderr)
     return 0 if ok else 1
@@ -219,14 +208,13 @@ def _release_run(args: argparse.Namespace):
     return run, 0
 
 
-def _release_command(name: str, options):
+def _release_command(module: str, name: str, options):
     def handler(args: argparse.Namespace) -> int:
-        from .release import flow
-
+        command = getattr(importlib.import_module(f".release.{module}", __package__), name)
         run, code = _release_run(args)
         if run is None:
             return code
-        return getattr(flow, name)(run, **options(args))
+        return command(run, **options(args))
 
     return handler
 
@@ -247,13 +235,13 @@ def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParser
     release = sub.add_parser("release", help="cut, guard, tag and back-merge dev/main releases")
     commands = release.add_subparsers(dest="release_command", required=True)
 
-    def command(cli_name: str, name: str, help_text: str, options) -> argparse.ArgumentParser:
+    def command(cli_name: str, name: str, help_text: str, options, module: str = "flow") -> argparse.ArgumentParser:
         parser = commands.add_parser(cli_name, help=help_text)
         parser.add_argument("--repo", required=True)
         parser.add_argument("--repository", required=True)
         parser.add_argument("--github-output")
         parser.add_argument("--summary")
-        parser.set_defaults(func=_release_command(name, options))
+        parser.set_defaults(func=_release_command(module, name, options))
         return parser
 
     cut = command("cut", "cut", "cut a release branch from dev", lambda a: {
@@ -272,7 +260,7 @@ def add_release_commands(sub: argparse._SubParsersAction) -> argparse._SubParser
     tag.add_argument("--sha", required=True)
     back_merge = command("back-merge", "back_merge", "back-merge a release into dev", lambda a: {
         "tag": a.tag, "sha": a.sha, "timeout_minutes": a.timeout_minutes,
-    })
+    }, module="back_merge")
     back_merge.add_argument("--tag", required=True)
     back_merge.add_argument("--sha", required=True)
     back_merge.add_argument("--timeout-minutes", type=int, default=45)

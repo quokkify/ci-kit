@@ -45,10 +45,11 @@ _MESSAGE_BOUNDARY = re.compile(
 _RELEASE_PLEASE_COMMIT = re.compile(
     r"^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$"
 )
-_VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+VERSION_PATTERN = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 # The subjects the release commands write, and the titles a merged release or back-merge pull request is named by.
 _FLOW_COMMIT = re.compile(
-    rf"^(?:chore\(release\): (?:refresh )?{_VERSION}|(?:Release|Back-merge release) {_VERSION} \(#\d+\))$", re.ASCII
+    rf"^(?:chore\(release\): (?:refresh )?{VERSION_PATTERN}|(?:Release|Back-merge release) {VERSION_PATTERN} \(#\d+\))$",
+    re.ASCII,
 )
 
 

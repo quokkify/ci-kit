@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import test_release_flow_cut_refresh as base
 from ci_kit.release.errors import ReleaseError
-from ci_kit.release.flow import CONFLICT_MARKER, MAX_TIMEOUT_MINUTES, Run, back_merge
+from ci_kit.release.back_merge import CONFLICT_MARKER, MAX_TIMEOUT_MINUTES, back_merge
+from ci_kit.release.flow import Run
 
 R = base.R
 BRANCH = "back-merge/v1.3.0"
