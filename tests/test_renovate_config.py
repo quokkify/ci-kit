@@ -55,9 +55,10 @@ class RenovateConfigTests(unittest.TestCase):
         self.assertTrue(rule["automerge"])
         ci_kit = next(i for i, r in enumerate(rules) if r.get("matchPackageNames") == ["/^quokkify\\/ci-kit$/"])
         self.assertLess(index, ci_kit, "the ci-kit docs rule must come later so it keeps the docs type")
-        self.assertTrue(
-            any(entry.endswith("#v0.4.0") for entry in config["extends"] if "renovate-presets" in entry)
-        )
+        presets = [entry for entry in config["extends"] if "renovate-presets" in entry]
+        self.assertTrue(presets)
+        for entry in presets:
+            self.assertRegex(entry, r"#v\d+\.\d+\.\d+$", "a shared preset must be pinned to a release tag")
 
     def test_ci_kit_documentation_updates_are_docs_and_automerge_immediately(self) -> None:
         config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
