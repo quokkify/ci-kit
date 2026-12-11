@@ -1,1 +1,9 @@
 schema_version: 1
+{%- if release_flow == 'branch' %}
+flow: branch
+bump_minor_pre_major: {{ release_bump_minor_pre_major | to_json }}
+release_types: {{ release_types | to_json }}
+version_files: {{ release_version_files | to_json }}
+publish_workflow: {{ (release_publish_workflow or none) | to_json }}
+publish_permissions: {{ (release_publish_permissions if release_publish_workflow else {'contents': 'read'}) | to_json }}
+{%- endif %}

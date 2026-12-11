@@ -16,9 +16,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from module_test_support import ROOT, make_template_repo, mkdtemp, render_tree, shared_template_repo
+from module_test_support import ROOT, make_template_repo, mkdtemp, render, render_tree, shared_template_repo
 from ci_kit.plan import build_plan
 from ci_kit.inputs import load_inputs, module_fields
+from ci_kit.release.config import VersionFile, load_config
 
 MODULE_FILES = {
     "release": (
@@ -29,6 +30,28 @@ MODULE_FILES = {
     "renovate": (".github/renovate.json",),
 }
 DEFAULT_COMPONENT = {"id": "app-java", "name": "Application Java", "path": ".", "java_version": "21"}
+RELEASE_GOLDEN = ROOT / "tests/fixtures/release-module/release-please-release.yml"
+STUB_PUBLISH = """name: Publish
+on:
+  workflow_call:
+    inputs:
+      version: {type: string, required: true}
+      tag: {type: string, required: true}
+      sha: {type: string, required: true}
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: echo "$VERSION"
+"""
+
+
+def files_of(dest: Path) -> set[str]:
+    return {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
 
 
 class ModuleRenderTests(unittest.TestCase):
@@ -126,6 +149,162 @@ class ModuleRenderTests(unittest.TestCase):
         workflow = (dest / ".github/workflows/release.yml").read_text()
         self.assertIn("mode: manifest", workflow)
         self.assertIn("release-please.yml@v99.0.0", workflow)
+
+    def render_branch(self, **answers: object) -> Path:
+        data_file = mkdtemp("release-branch-") / "data.yml"
+        data_file.write_text(yaml.safe_dump({"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch", **answers}))
+        return render(self.repo, data_file)
+
+    def branch_jobs(self, **answers: object) -> dict:
+        return yaml.safe_load((self.render_branch(**answers) / ".github/workflows/release.yml").read_text())["jobs"]
+
+    def test_release_please_flow_renders_todays_workflow(self) -> None:
+        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})
+        self.assertEqual(tree[".github/workflows/release.yml"], RELEASE_GOLDEN.read_bytes())
+        self.assertEqual(tree[".ci/modules/release.yml"], b"schema_version: 1\n")
+
+    def test_existing_answers_without_release_flow_do_not_drift(self) -> None:
+        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0"}})
+        answers_path = dest / ".copier-answers.release.yml"
+        answers = yaml.safe_load(answers_path.read_text())
+        self.assertEqual(answers.pop("release_flow"), "release-please")
+        answers_path.write_text(yaml.safe_dump(answers, sort_keys=False))
+        self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
+
+    def test_branch_flow_renders_exact_file_set(self) -> None:
+        self.assertEqual(files_of(self.render("release", "release_flow=branch")), {
+            ".copier-answers.release.yml", ".ci/modules/release.yml",
+            ".github/workflows/release.yml", ".github/scripts/enrich_release_notes.py",
+        })
+
+    def test_branch_flow_workflow_shape(self) -> None:
+        workflow = yaml.safe_load((self.render_branch() / ".github/workflows/release.yml").read_text())
+        self.assertEqual(workflow["name"], "Release")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(set(workflow[True]), {"workflow_dispatch", "push", "pull_request"})
+        self.assertEqual(workflow[True]["push"], {"branches": ["main", "release/**"]})
+        self.assertEqual(workflow[True]["pull_request"], {"branches": ["main"]})
+        jobs = workflow["jobs"]
+        self.assertEqual(set(jobs), {"create-release-branch", "refresh-release-branch", "release-guard", "tag-release", "back-merge"})
+        self.assertEqual(jobs["release-guard"]["name"], "Release guard")
+        self.assertEqual(jobs["release-guard"]["permissions"], {"contents": "read", "pull-requests": "read"})
+        cut_if = jobs["create-release-branch"]["if"]
+        refresh_if = jobs["refresh-release-branch"]["if"]
+        self.assertEqual(cut_if, "github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')")
+        self.assertEqual(refresh_if, "startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || "
+                                     "(github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) "
+                                     "&& !inputs.dry-run")
+        self.assertTrue(refresh_if.endswith(" && !inputs.dry-run"), "a dry run on a release branch writes nothing")
+        self.assertIn("!startsWith(github.ref, 'refs/heads/release/')", cut_if, "a run on a release branch must not cut")
+        self.assertTrue(refresh_if.startswith("startsWith(github.ref, 'refs/heads/release/') && "),
+                        "refresh runs only on release branches")
+        self.assertIn("github.event_name == 'workflow_dispatch' ||", refresh_if, "a manual run on a release branch refreshes")
+        self.assertIn("github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):')",
+                      refresh_if, "a generated chore(release) push must not refresh again")
+        self.assertEqual(jobs["create-release-branch"]["with"]["mode"], "cut")
+        self.assertEqual(jobs["refresh-release-branch"]["with"]["mode"], "refresh")
+        self.assertEqual(jobs["back-merge"]["needs"], "tag-release")
+        self.assertEqual(jobs["back-merge"]["if"], "needs.tag-release.outputs.released == 'true'")
+        self.assertEqual(jobs["back-merge"]["with"], {
+            "tag": "${{ needs.tag-release.outputs.tag }}", "sha": "${{ needs.tag-release.outputs.sha }}",
+            "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
+        })
+        self.assertEqual(jobs["create-release-branch"]["uses"], "quokkify/ci-kit/.github/workflows/release-branch.yml@v99.0.0")
+        for name in ("create-release-branch", "refresh-release-branch", "tag-release", "back-merge"):
+            with self.subTest(job=name):
+                self.assertEqual(jobs[name]["secrets"], {"RELEASE_APP_PRIVATE_KEY": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"})
+                self.assertEqual(jobs[name]["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", jobs["release-guard"])
+
+    def test_branch_flow_with_publish_workflow(self) -> None:
+        dest = self.render_branch(
+            release_publish_workflow=".github/workflows/publish.yml",
+            release_publish_permissions={"contents": "read", "packages": "write"},
+        )
+        jobs = yaml.safe_load((dest / ".github/workflows/release.yml").read_text())["jobs"]
+        self.assertEqual(jobs["publish"]["uses"], "./.github/workflows/publish.yml")
+        self.assertEqual(jobs["publish"]["needs"], "tag-release")
+        self.assertEqual(jobs["publish"]["permissions"], {"contents": "read", "packages": "write"})
+        self.assertEqual(jobs["publish"]["secrets"], "inherit")
+        self.assertEqual(jobs["publish"]["with"], {
+            "version": "${{ needs.tag-release.outputs.version }}", "tag": "${{ needs.tag-release.outputs.tag }}",
+            "sha": "${{ needs.tag-release.outputs.sha }}",
+        })
+        self.assertEqual(jobs["back-merge"]["needs"], ["tag-release", "publish"])
+        self.assertEqual(
+            jobs["back-merge"]["if"],
+            "always() && needs.tag-release.outputs.released == 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')",
+        )
+        self.assertEqual([name for name, job in jobs.items() if job.get("secrets") == "inherit"], ["publish"])
+        (dest / ".github/workflows/publish.yml").write_text(STUB_PUBLISH)
+        result = subprocess.run(
+            ["actionlint", ".github/workflows/release.yml", ".github/workflows/publish.yml"],
+            cwd=dest, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_branch_flow_declaration_loads_as_release_config(self) -> None:
+        dest = self.render_branch(
+            release_version_files=[{"path": "version.txt", "kind": "plain"}],
+            release_types=["feat", "fix", "docs"],
+            release_bump_minor_pre_major=False,
+        )
+        config = load_config(dest)
+        self.assertEqual((config.flow, config.bump_minor_pre_major, config.release_types), ("branch", False, ("feat", "fix", "docs")))
+        self.assertEqual(config.version_files, (VersionFile("version.txt", "plain"),))
+        self.assertIsNone(config.publish_workflow)
+        self.assertEqual(dict(config.publish_permissions), {"contents": "read"})
+        jsonschema.validate(yaml.safe_load((dest / ".ci/modules/release.yml").read_text()), self.load_schema("release", 1))
+
+    def test_branch_flow_declaration_defaults(self) -> None:
+        self.assertEqual((self.render_branch() / ".ci/modules/release.yml").read_text(), (
+            "schema_version: 1\n"
+            "flow: branch\n"
+            "bump_minor_pre_major: true\n"
+            'release_types: ["feat", "fix", "deps", "perf", "refactor", "revert", "chore"]\n'
+            "version_files: []\n"
+            "publish_workflow: null\n"
+            'publish_permissions: {"contents": "read"}\n'
+        ))
+
+    def test_branch_flow_declaration_does_not_drift(self) -> None:
+        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0", "release_flow": "branch"}})
+        self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
+
+    def test_branch_flow_answers_drop_release_mode(self) -> None:
+        answers = yaml.safe_load((self.render("release", "release_flow=branch") / ".copier-answers.release.yml").read_text())
+        self.assertEqual(answers["release_flow"], "branch")
+        self.assertNotIn("release_mode", answers)
+
+    def test_branch_caller_passes_only_declared_inputs(self) -> None:
+        table = load_inputs()
+        jobs = self.branch_jobs(release_publish_workflow=".github/workflows/publish.yml")
+        called = []
+        for job in jobs.values():
+            if str(job.get("uses", "")).startswith("quokkify/ci-kit/.github/workflows/"):
+                name = job["uses"].rsplit("/", 1)[1].split(".yml@")[0]
+                called.append(name)
+                with self.subTest(workflow=name):
+                    self.assertLessEqual(set(job.get("with", {})), set(table[name]))
+        self.assertEqual(sorted(called), sorted(["release-branch", "release-branch", "release-guard", "release-tag", "release-back-merge"]))
+
+    def test_branch_caller_passes_every_required_input_and_secret(self) -> None:
+        jobs = self.branch_jobs(release_publish_workflow=".github/workflows/publish.yml")
+        checked: list[tuple[str, str]] = []
+        for job_id, job in jobs.items():
+            if not str(job.get("uses", "")).startswith("quokkify/ci-kit/.github/workflows/"):
+                continue
+            name = job["uses"].rsplit("/", 1)[1].split(".yml@")[0]
+            called = yaml.safe_load((ROOT / ".github/workflows" / f"{name}.yml").read_text(encoding="utf-8"))
+            call = called[True]["workflow_call"] or {}
+            for kind, passed in (("inputs", job.get("with") or {}), ("secrets", job.get("secrets") or {})):
+                required = {key for key, spec in (call.get(kind) or {}).items() if (spec or {}).get("required") is True}
+                checked.extend((job_id, key) for key in required)
+                with self.subTest(job=job_id, kind=kind):
+                    self.assertLessEqual(required, set(passed))
+        self.assertIn(("create-release-branch", "mode"), checked)
+        self.assertIn(("tag-release", "client-id"), checked)
+        self.assertIn(("back-merge", "RELEASE_APP_PRIVATE_KEY"), checked)
 
     def test_allure_and_renovate_modules_render_area_files(self) -> None:
         for module in ("allure", "renovate"):
@@ -355,6 +534,16 @@ def render_failure(data: dict) -> str:
 
 
 class ModuleOptionsTests(unittest.TestCase):
+    def test_core_guide_has_releasing_chapter(self) -> None:
+        guide = render_tree(shared_template_repo(), None, {"module": "core", "toolkit_version": PIN})["docs/ci-kit.md"].decode()
+        for heading in ("## Releasing", "### Normal release", "### Fix before release", "### Cancel", "### Hotfix",
+                        "### Roll forward", "### When a job fails"):
+            self.assertIn(f"\n{heading}\n", guide)
+        for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY",
+                     f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
+            self.assertIn(text, guide)
+        self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
+
     def test_gitleaks_options_render(self) -> None:
         template = shared_template_repo()
         default = yaml.safe_load(render_tree(template, None, {"module": "security", "toolkit_version": PIN})[".github/workflows/gitleaks.yml"])
@@ -414,6 +603,34 @@ class ModuleOptionsTests(unittest.TestCase):
             ({**allure, "allure_group_by": []}, "allure_group_by"),
             *(({**security, "gitleaks_job_name": name}, "gitleaks_job_name")
               for name in ("true", "No", "OFF", "null", "y", "123", "1.5", "1e3", "0x1F", "0o17", "2024-01-01")),
+        )
+        for data, message in cases:
+            with self.subTest(data=data):
+                self.assertIn(message, render_failure(data))
+
+    def test_release_option_validators(self) -> None:
+        branch = {"module": "release", "release_flow": "branch"}
+        workflow = {**branch, "release_publish_workflow": ".github/workflows/p.yml"}
+        cases = (
+            ({"module": "release", "release_flow": "trunk"}, "trunk"),
+            ({**branch, "release_types": []}, "release_types"),
+            ({**branch, "release_types": ["feat", "feat"]}, "release_types"),
+            ({**branch, "release_types": ["Feat"]}, "release_types"),
+            ({**branch, "release_types": "feat"}, "release_types"),
+            ({**branch, "release_version_files": [{"path": "../v.txt", "kind": "plain"}]}, "release_version_files"),
+            ({**branch, "release_version_files": [{"path": "/v.txt", "kind": "plain"}]}, "release_version_files"),
+            ({**branch, "release_version_files": [{"path": "", "kind": "plain"}]}, "release_version_files"),
+            ({**branch, "release_version_files": [{"path": "v.txt", "kind": "json"}]}, "release_version_files"),
+            ({**branch, "release_version_files": [{"path": "v.txt"}]}, "release_version_files"),
+            ({**branch, "release_version_files": [{"path": "v.txt", "kind": "plain", "extra": 1}]}, "release_version_files"),
+            ({**branch, "release_version_files": {"path": "v.txt", "kind": "plain"}}, "release_version_files"),
+            ({**branch, "release_publish_workflow": "publish.yml"}, "release_publish_workflow"),
+            ({**branch, "release_publish_workflow": ".github/workflows/../p.yml"}, "release_publish_workflow"),
+            ({**branch, "release_publish_workflow": ".github/workflows/release.yml"}, "release_publish_workflow"),
+            ({**workflow, "release_publish_permissions": {"packages": "write"}}, "release_publish_permissions"),
+            ({**workflow, "release_publish_permissions": {"contents": "admin"}}, "release_publish_permissions"),
+            ({**workflow, "release_publish_permissions": {"contents": "read", "secrets": "read"}}, "release_publish_permissions"),
+            ({**workflow, "release_publish_permissions": ["contents"]}, "release_publish_permissions"),
         )
         for data, message in cases:
             with self.subTest(data=data):

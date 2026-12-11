@@ -11,3 +11,7 @@ class ReleaseError(Exception):
 
 class NothingToRelease(ReleaseError):
     exit_code = 3
+
+
+class VersionFileError(ReleaseError):
+    """A declared version file whose content or kind on the branch cannot hold a version."""

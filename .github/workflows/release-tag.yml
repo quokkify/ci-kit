@@ -1,0 +1,78 @@
+name: Release tag
+
+on:
+  workflow_call:
+    inputs:
+      client-id: {type: string, required: true}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {required: true}
+    outputs:
+      released: {value: "${{ jobs.tag.outputs.released }}"}
+      version: {value: "${{ jobs.tag.outputs.version }}"}
+      tag: {value: "${{ jobs.tag.outputs.tag }}"}
+      sha: {value: "${{ jobs.tag.outputs.sha }}"}
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .toolkit
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      # From here on Python runs isolated (-I) and outside the checkout, so
+      # modules in the caller repository (a root pip/, json.py, yaml.py) are
+      # never imported in place of the interpreter's or the toolkit's own.
+      # The token minted next can write tags and releases, so everything
+      # installed is hash-locked (the fleet locks, kept current by Renovate)
+      # and the toolkit itself brings no unpinned dependency.
+      - name: Install ci-kit
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"
+          python -I -m pip install --require-hashes --no-deps --no-build-isolation -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"
+          python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"
+      - name: Mint release token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Run release command
+        id: release
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          CI_KIT_RENDERER: ${{ github.workspace }}/.toolkit/scripts/enrich_release_notes.py
+        run: |
+          ci-kit release tag --repo "$GITHUB_WORKSPACE" --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"

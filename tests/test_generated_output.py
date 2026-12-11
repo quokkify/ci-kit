@@ -11,7 +11,7 @@ from unittest import TestCase, main
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIOS = ("core-features", "core-polyglot", "core-node-docker")
+SCENARIOS = ("core-features", "core-polyglot", "core-node-docker", "core-release-branch")
 
 
 class GeneratedOutputHygieneTests(TestCase):

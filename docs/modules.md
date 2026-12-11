@@ -12,7 +12,7 @@ ci-kit is a set of Copier modules. Each module is a Copier template under `modul
 | `node` | `.ci/modules/node.yml` | `node_components` |
 | `docker` | `.ci/modules/docker.yml` | `docker_images` |
 | `security` | `.ci/modules/security.yml` | `codeql`, `gitleaks`, `codeql_languages`, `codeql_aggregate`, `gitleaks_job_name`, `gitleaks_scan`, `gitleaks_aggregate` |
-| `release` | `.ci/modules/release.yml` | `release_mode` |
+| `release` | `.ci/modules/release.yml` | `release_flow`, `release_mode` (Release Please flow), `release_bump_minor_pre_major`, `release_types`, `release_version_files`, `release_publish_workflow`, `release_publish_permissions` (branch flow) |
 | `allure` | `.ci/modules/allure.yml` | `allure_*` |
 | `renovate` | `.ci/modules/renovate.yml` | `renovate_config_repository`, `renovate_presets` |
 | `labels` | `.ci/modules/labels.yml` | `toolkit_version` |

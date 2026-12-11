@@ -1,3 +1,104 @@
+{% if release_flow == 'branch' -%}
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      version:
+        type: string
+        default: ""
+        description: Exact X.Y.Z; overrides bump
+      dry-run:
+        type: boolean
+        default: false
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-{% raw %}${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}{% endraw %}
+  cancel-in-progress: false
+
+jobs:
+  create-release-branch:
+    if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')
+    permissions:
+      contents: read
+    uses: quokkify/ci-kit/.github/workflows/release-branch.yml@{{ toolkit_version }}
+    with:
+      mode: cut
+      bump: {% raw %}${{ inputs.bump }}{% endraw %}
+      version: {% raw %}${{ inputs.version }}{% endraw %}
+      dry-run: {% raw %}${{ inputs.dry-run }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
+  refresh-release-branch:
+    if: startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) && !inputs.dry-run
+    permissions:
+      contents: read
+    uses: quokkify/ci-kit/.github/workflows/release-branch.yml@{{ toolkit_version }}
+    with:
+      mode: refresh
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
+  release-guard:
+    name: Release guard
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: quokkify/ci-kit/.github/workflows/release-guard.yml@{{ toolkit_version }}
+  tag-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: quokkify/ci-kit/.github/workflows/release-tag.yml@{{ toolkit_version }}
+    with:
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
+{%- if release_publish_workflow %}
+  publish:
+    needs: tag-release
+    if: needs.tag-release.outputs.released == 'true'
+    permissions:
+{%- for scope, level in release_publish_permissions.items() %}
+      {{ scope }}: {{ level }}
+{%- endfor %}
+    uses: ./{{ release_publish_workflow }}
+    with:
+      version: {% raw %}${{ needs.tag-release.outputs.version }}{% endraw %}
+      tag: {% raw %}${{ needs.tag-release.outputs.tag }}{% endraw %}
+      sha: {% raw %}${{ needs.tag-release.outputs.sha }}{% endraw %}
+    secrets: inherit
+  back-merge:
+    needs: [tag-release, publish]
+    if: always() && needs.tag-release.outputs.released == 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+{%- else %}
+  back-merge:
+    needs: tag-release
+    if: needs.tag-release.outputs.released == 'true'
+{%- endif %}
+    permissions:
+      contents: read
+    uses: quokkify/ci-kit/.github/workflows/release-back-merge.yml@{{ toolkit_version }}
+    with:
+      tag: {% raw %}${{ needs.tag-release.outputs.tag }}{% endraw %}
+      sha: {% raw %}${{ needs.tag-release.outputs.sha }}{% endraw %}
+      client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
+{% else -%}
 name: Release Please
 
 on:
@@ -27,3 +128,4 @@ jobs:
 {%- endif %}
       enrich-release-notes: true
       enrichment-script: .github/scripts/enrich_release_notes.py
+{% endif -%}

@@ -1,0 +1,106 @@
+name: Release branch
+
+on:
+  workflow_call:
+    inputs:
+      mode: {type: string, required: true, description: "cut or refresh"}
+      bump: {type: string, default: auto}
+      version: {type: string, default: ""}
+      dry-run: {type: boolean, default: false}
+      client-id: {type: string, required: true}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: {required: true}
+    outputs:
+      version: {value: "${{ jobs.run.outputs.version }}"}
+      branch: {value: "${{ jobs.run.outputs.branch }}"}
+      pull-request: {value: "${{ jobs.run.outputs.pull-request }}"}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      branch: ${{ steps.release.outputs.branch }}
+      pull-request: ${{ steps.release.outputs.pull-request }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out toolkit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .toolkit
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      # From here on Python runs isolated (-I) and outside the checkout, so
+      # modules in the caller repository (a root pip/, json.py, yaml.py) are
+      # never imported in place of the interpreter's or the toolkit's own.
+      # The token minted next can write tags and releases, so everything
+      # installed is hash-locked (the fleet locks, kept current by Renovate)
+      # and the toolkit itself brings no unpinned dependency.
+      - name: Install ci-kit
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"
+          python -I -m pip install --require-hashes --no-deps --no-build-isolation -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"
+          python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"
+      - name: Mint release token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Resolve release identity
+        id: identity
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          id="$(gh api "users/${APP_SLUG}[bot]" --jq .id)"
+          echo "name=${APP_SLUG}[bot]" >> "$GITHUB_OUTPUT"
+          echo "email=${id}+${APP_SLUG}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+      - name: Run release command
+        id: release
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          CI_KIT_RENDERER: ${{ github.workspace }}/.toolkit/scripts/enrich_release_notes.py
+          GIT_AUTHOR_NAME: ${{ steps.identity.outputs.name }}
+          GIT_AUTHOR_EMAIL: ${{ steps.identity.outputs.email }}
+          GIT_COMMITTER_NAME: ${{ steps.identity.outputs.name }}
+          GIT_COMMITTER_EMAIL: ${{ steps.identity.outputs.email }}
+          MODE: ${{ inputs.mode }}
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          echo ${{ inputs.version }}
+          case "$MODE" in
+            cut)
+              args=(--bump "$BUMP" --version "$VERSION")
+              if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi ;;
+            refresh) args=() ;;
+            *) echo "::error::mode must be cut or refresh" >&2; exit 2 ;;
+          esac
+          ci-kit release "$MODE" --repo "$GITHUB_WORKSPACE" --repository "$GITHUB_REPOSITORY" \
+            --ref "$GITHUB_REF" --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY" "${args[@]}"

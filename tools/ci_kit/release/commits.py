@@ -45,6 +45,11 @@ _MESSAGE_BOUNDARY = re.compile(
 _RELEASE_PLEASE_COMMIT = re.compile(
     r"^chore(?:\([^)]*\))?: release(?: \S+)? v?\d+\.\d+\.\d+(?: \(#\d+\))?$"
 )
+_VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+# The subjects the release commands write, and the titles a merged release or back-merge pull request is named by.
+_FLOW_COMMIT = re.compile(
+    rf"^(?:chore\(release\): (?:refresh )?{_VERSION}|(?:Release|Back-merge release) {_VERSION} \(#\d+\))$", re.ASCII
+)
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,7 @@ class Commit:
     breaking_notes: tuple[str, ...]
     pr: int | None
     release_as: str | None
+    override_pr: int | None = None
 
 
 def _breaking_notes(body: str) -> tuple[str, ...]:
@@ -146,7 +152,7 @@ def pull_request_override(pull: Any, number: int, shas: set[str]) -> str | None:
 
 
 def is_generated(subject: str) -> bool:
-    return subject.startswith(GENERATED_SUBJECT_PREFIX) or bool(_RELEASE_PLEASE_COMMIT.match(subject))
+    return bool(_FLOW_COMMIT.match(subject) or _RELEASE_PLEASE_COMMIT.match(subject))
 
 
 def to_render_json(commits: Sequence[Commit]) -> list[dict[str, Any]]:
@@ -254,7 +260,7 @@ def _with_override(commit: Commit, shas: set[str], gh: Gh, pulls_by_number: dict
         return [commit]
     sys.stderr.write(f"::notice::commit {commit.sha[:12]} is released as the commit override in the body of pull "
                      f"request #{commit.pr}\n")
-    return apply_override(commit, override)
+    return [replace(entry, override_pr=commit.pr) for entry in apply_override(commit, override)]
 
 
 def resolve_commit(sha: str, parents: Sequence[str], subject: str, body: str, gh: Gh,

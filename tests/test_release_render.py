@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -174,6 +176,22 @@ class RenderReleaseTests(unittest.TestCase):
         result = notes.write_release_section(notes.write_release_section(OLD, H, N), later, N)
         self.assertEqual(result, f"# Changelog\n\n{later}\n\n{N}\n\n" + OLDER)
 
+    def test_same_version_below_the_top_moves_to_the_top(self):
+        hotfix = "## [1.4.1](https://github.com/acme/widget/compare/v1.4.0...v1.4.1) (2026-12-05)\n\nhotfix\n"
+        resolved = "# Changelog\n\n" + hotfix + f"\n{H}\n\nstale\n\n" + OLDER
+        moved = notes.write_release_section(resolved, H, N)
+        self.assertEqual(moved, f"# Changelog\n\n{H}\n\n{N}\n\n" + hotfix + "\n" + OLDER)
+        self.assertEqual(notes.write_release_section(moved, H, N), moved)
+
+    def test_same_version_as_the_last_section_moves_to_the_top(self):
+        resolved = OLD + f"\n{H}\n\nstale\n"
+        self.assertEqual(notes.write_release_section(resolved, H, N), f"# Changelog\n\n{H}\n\n{N}\n\n" + OLDER)
+
+    def test_every_section_of_the_version_is_replaced_by_one(self):
+        resolved = f"# Changelog\n\n{H}\n\nfirst\n\n" + OLDER + f"\n{H}\n\nsecond\n"
+        written = notes.write_release_section(resolved, H, N)
+        self.assertEqual(written, f"# Changelog\n\n{H}\n\n{N}\n\n" + OLDER)
+
     def test_fenced_heading_in_the_preamble_is_not_a_version(self):
         preamble = "# Changelog\n\n```\n## 9.9.9\n```\n\n"
         self.assertEqual(notes.write_release_section(preamble + OLDER, H, N), preamble + f"{H}\n\n{N}\n\n" + OLDER)
@@ -261,6 +279,46 @@ class RenderReleaseCliTests(unittest.TestCase):
         heading, rendered = render(self.commit_rows, {12: self.source_12})
         self.assertEqual(self.notes_out.read_text(encoding="utf-8"), f"{heading}\n\n{rendered}\n")
         self.assertEqual(first.decode(), f"# Changelog\n\n{heading}\n\n{rendered}\n\n" + OLDER)
+
+    def run_cli_answering(self, answer: Any) -> None:
+        def fake_gh(arguments: list[str]) -> Any:
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(sys, "argv", self._argv(("--previous-tag", "v1.4.0", "--source-sha", SHA))), \
+                mock.patch.object(notes, "_gh_json", side_effect=fake_gh):
+            notes.cli()
+
+    def test_cli_fails_on_a_transient_pull_request_lookup(self):
+        for detail in ("gh: Server Error (HTTP 502)", "gh: API rate limit exceeded (HTTP 403)",
+                       "error connecting to api.github.com"):
+            failure = notes.EnrichmentError(f"gh api repos/acme/widget/pulls/12 failed: {detail}")
+            with self.subTest(detail=detail), redirect_stdout(io.StringIO()), \
+                    self.assertRaisesRegex(SystemExit, "^enrich_release_notes: #12 is not a readable pull request"):
+                self.run_cli_answering(failure)
+            self.assertEqual(self.changelog.read_text(encoding="utf-8"), OLD)
+            self.assertFalse(self.notes_out.exists())
+
+    def test_cli_falls_back_to_the_subject_on_a_deterministic_answer(self):
+        unmerged = {**self.pull_12, "merged_at": None, "state": "open"}
+        foreign = {**self.pull_12, "base": {"repo": {"full_name": "other/repo"}}}
+        missing = notes.EnrichmentError("gh api repos/acme/widget/pulls/12 failed: gh: Not Found (HTTP 404)")
+        for answer, warning in ((missing, "is not a readable pull request"), (unmerged, "is not merged"),
+                                (foreign, "repository validation failed")):
+            with self.subTest(warning=warning), redirect_stdout(io.StringIO()) as out:
+                self.run_cli_answering(answer)
+            self.assertIn(f"{warning}", out.getvalue())
+            self.assertIn("listing #12 from its commit subject", out.getvalue())
+            self.assertIn("add search", self.notes_out.read_text(encoding="utf-8"))
+
+    def test_lookups_outside_render_release_still_degrade_on_a_transient_failure(self):
+        failure = notes.EnrichmentError("gh api repos/acme/widget/pulls/12 failed: gh: Server Error (HTTP 502)")
+        for strict in (True, False):
+            with self.subTest(strict=strict), redirect_stdout(io.StringIO()) as out, \
+                    mock.patch.object(notes, "_gh_json", side_effect=failure):
+                self.assertEqual(notes._source_prs(REPO, [12], strict=strict), {})
+            self.assertIn("listing #12 from its commit subject", out.getvalue())
 
     def test_cli_first_release_omits_the_previous_tag(self):
         self.run_cli("--source-sha", SHA)

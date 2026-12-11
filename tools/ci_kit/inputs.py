@@ -10,6 +10,7 @@ import yaml
 from .test_modules import encode_test_modules
 
 WORKFLOWS: dict[str, str] = {"java": "java-ci", "python": "python-ci", "node": "node-ci", "docker": "docker-build"}
+RELEASE_WORKFLOWS: tuple[str, ...] = ("release-branch", "release-guard", "release-tag", "release-back-merge")
 
 _EMPTY_DEFAULTS = {"string": "", "boolean": False}
 

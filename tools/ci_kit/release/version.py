@@ -24,6 +24,18 @@ def _parts(version: str) -> tuple[int, int, int]:
     return major, minor, patch
 
 
+def is_after(version: str, last: str | None) -> bool:
+    """Whether `version` (X.Y.Z) is greater than `last` (a vX.Y.Z tag or X.Y.Z); every version is after no release."""
+    if not _SEMVER.fullmatch(version):
+        raise ReleaseError(f"{version} is not X.Y.Z")
+    if last is None:
+        return True
+    match = _TAG.fullmatch(last)
+    if not match:
+        raise ReleaseError(f"{last} is not a release tag (expected vX.Y.Z)")
+    return _parts(version) > _parts(match.group(1))
+
+
 def _checked_override(value: str, label: str, last: tuple[int, int, int] | None) -> str:
     if not _SEMVER.fullmatch(value):
         raise ReleaseError(f"{label} must be X.Y.Z")

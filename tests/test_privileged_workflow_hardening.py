@@ -11,11 +11,16 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import sys
 import tomllib
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from module_test_support import render_tree, shared_template_repo
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -188,6 +193,48 @@ class FleetLockedInstallTests(unittest.TestCase):
             self.assertNotIn("minimumReleaseAge", later)
 
 
+
+RELEASE_TOKEN_WORKFLOWS = ("release-branch.yml", "release-tag.yml", "release-back-merge.yml")
+RELEASE_LOCKED_INSTALL_COMMANDS = [
+    'python -I -m pip install --require-hashes --no-deps --only-binary=:all: '
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"',
+    'python -I -m pip install --require-hashes --no-deps --no-build-isolation '
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"',
+    'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"',
+]
+
+
+class ReleaseFlowLockedInstallTests(unittest.TestCase):
+    """Regression guard: the jobs that mint the release App token import only hash-locked code.
+
+    They reuse the fleet locks, which pin exactly the ci_kit runtime dependencies (see
+    test_fleet_inputs_match_the_ci_kit_runtime_dependencies) and which Renovate keeps current."""
+
+    def test_token_jobs_install_only_from_the_hash_locks_then_the_toolkit_without_dependencies(self) -> None:
+        for name in RELEASE_TOKEN_WORKFLOWS:
+            with self.subTest(workflow=name):
+                (job,) = load(WORKFLOWS / name)["jobs"].values()
+                install = step_named(job, "Install ci-kit")
+                self.assertEqual(install["working-directory"], "${{ runner.temp }}")
+                commands = [line.strip() for line in install["run"].splitlines() if line.strip().startswith("python ")]
+                self.assertEqual(commands, RELEASE_LOCKED_INSTALL_COMMANDS)
+                self.assertTrue(install["run"].startswith("set -euo pipefail\n"))
+                self.assertNotRegex(install["run"], r"[A-Za-z0-9_.-]+==")
+                steps = job["steps"]
+                self.assertLess(steps.index(install), steps.index(step_named(job, "Mint release token")))
+
+    def test_the_locks_the_token_jobs_install_are_the_fleet_locks(self) -> None:
+        installed = {
+            re.search(r'requirements/[\w.-]+\.lock', command).group(0)
+            for command in RELEASE_LOCKED_INSTALL_COMMANDS if " -r " in command
+        }
+        self.assertEqual(installed, set(FLEET_LOCKS))
+
+    def test_the_guard_holds_no_token_and_keeps_the_plain_install(self) -> None:
+        (job,) = load(WORKFLOWS / "release-guard.yml")["jobs"].values()
+        self.assertEqual(step_named(job, "Install ci-kit")["run"], 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"')
+
+
 class ReleaseFleetSecretTests(unittest.TestCase):
     """Regression guard: the release driver hands the fleet updater only FLEET_UPDATE_TOKEN."""
 
@@ -240,8 +287,8 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
                 self.assertEqual(jobs[name].get("permissions"), permissions)
 
     def test_callers_grant_everything_the_jobs_request(self) -> None:
-        template = (ROOT / "modules/release/template/.github/workflows/release.yml.jinja").read_text(encoding="utf-8")
-        caller = yaml.safe_load(re.sub(r"\{\{.*?\}\}", "x", re.sub(r"\{%-?.*?%\}", "", template)))
+        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})
+        caller = yaml.safe_load(tree[".github/workflows/release.yml"])
         granted = caller["permissions"]
         ranks = {"none": 0, "read": 1, "write": 2}
         for name, permissions in self.EXPECTED.items():
@@ -251,6 +298,25 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
         self.assertLessEqual(
             {"contents", "pull-requests"}, set(load(RELEASE_WORKFLOW)["permissions"])
         )
+
+    def test_branch_callers_grant_what_each_called_job_requests(self) -> None:
+        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"})
+        caller = yaml.safe_load(tree[".github/workflows/release.yml"])
+        self.assertEqual(caller["permissions"], {"contents": "read"})
+        ranks = {"none": 0, "read": 1, "write": 2}
+        called = 0
+        for name, job in caller["jobs"].items():
+            uses = str(job.get("uses", ""))
+            if not uses.startswith("quokkify/ci-kit/.github/workflows/"):
+                continue
+            called += 1
+            workflow = load(WORKFLOWS / uses.rsplit("/", 1)[1].split("@")[0])
+            granted = job.get("permissions", {})
+            for inner_name, inner in workflow["jobs"].items():
+                for scope, level in (inner.get("permissions") or workflow.get("permissions") or {}).items():
+                    with self.subTest(job=name, called_job=inner_name, scope=scope):
+                        self.assertLessEqual(ranks[level], ranks[granted.get(scope, "none")])
+        self.assertEqual(called, 5)
 
     def test_no_checkout_persists_the_job_token(self) -> None:
         for name, job in self.workflow["jobs"].items():
@@ -269,6 +335,107 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
             pushes, ["git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD"]
         )
         self.assertEqual(update["env"]["GH_TOKEN"], "${{ github.token }}")
+
+
+class ReleaseFlowAppTokenTests(unittest.TestCase):
+    """Regression guard: the App token exists only after the toolkit is installed and reaches only the ci-kit command."""
+
+    TOKEN_WORKFLOWS = {"release-branch": "run", "release-tag": "tag", "release-back-merge": "back-merge"}
+    JOB_PERMISSIONS = {
+        "release-branch": {"run": {"contents": "read"}},
+        "release-guard": {"verify": {"contents": "read", "pull-requests": "read"}},
+        "release-tag": {"tag": {"contents": "read"}},
+        "release-back-merge": {"back-merge": {"contents": "read"}},
+    }
+
+    def job(self, contract: str) -> dict:
+        return load(WORKFLOWS / f"{contract}.yml")["jobs"][self.TOKEN_WORKFLOWS[contract]]
+
+    def test_token_is_minted_after_install(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                names = [step.get("name") for step in self.job(contract)["steps"]]
+                self.assertGreater(names.index("Mint release token"), names.index("Install ci-kit"))
+                self.assertGreater(names.index("Install ci-kit"), names.index("Check out toolkit"))
+
+    def test_steps_are_exactly_the_trusted_sequence(self) -> None:
+        trusted = ["Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit"]
+        expected = {
+            "release-branch": [*trusted, "Mint release token", "Resolve release identity", "Run release command"],
+            "release-guard": [*trusted, "Run release command"],
+            "release-tag": [*trusted, "Mint release token", "Run release command"],
+            "release-back-merge": [*trusted, "Mint release token", "Run release command"],
+        }
+        for contract, permissions in self.JOB_PERMISSIONS.items():
+            (job_id,) = permissions
+            with self.subTest(contract=contract):
+                steps = load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]["steps"]
+                self.assertEqual([step.get("name") for step in steps], expected[contract])
+                for step in steps:
+                    if "uses" in step:
+                        self.assertRegex(step["uses"], r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$")
+
+    def test_toolkit_is_installed_isolated_from_the_caller_checkout(self) -> None:
+        for contract, permissions in self.JOB_PERMISSIONS.items():
+            (job_id,) = permissions
+            with self.subTest(contract=contract):
+                job = load(WORKFLOWS / f"{contract}.yml")["jobs"][job_id]
+                install = step_named(job, "Install ci-kit")
+                self.assertEqual(set(install), {"name", "working-directory", "run"})
+                self.assertEqual(install["working-directory"], "${{ runner.temp }}")
+                commands = [line.strip() for line in install["run"].splitlines() if line.strip() != "set -euo pipefail"]
+                self.assertTrue(commands)
+                for command in commands:
+                    self.assertTrue(command.startswith("python -I -m pip install "), command)
+                    self.assertIn('"$GITHUB_WORKSPACE/.toolkit', command)
+
+    def test_token_steps_run_outside_the_caller_checkout(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            for step in self.job(contract)["steps"]:
+                if "steps.token.outputs.token" in yaml.safe_dump(step):
+                    with self.subTest(contract=contract, step=step["name"]):
+                        self.assertEqual(step.get("working-directory"), "${{ runner.temp }}")
+
+    def test_token_reaches_only_identity_and_command_steps(self) -> None:
+        expected = {"release-branch": ["Resolve release identity", "Run release command"]}
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                job = self.job(contract)
+                job_level = {key: value for key, value in job.items() if key != "steps"}
+                self.assertNotIn("steps.token.outputs.token", yaml.safe_dump(job_level))
+                holders = [step["name"] for step in job["steps"] if "steps.token.outputs.token" in yaml.safe_dump(step)]
+                self.assertEqual(holders, expected.get(contract, ["Run release command"]))
+
+    def test_token_is_scoped_to_this_repository(self) -> None:
+        for contract in self.TOKEN_WORKFLOWS:
+            with self.subTest(contract=contract):
+                token = step_named(self.job(contract), "Mint release token")["with"]
+                self.assertEqual(token["owner"], "${{ github.repository_owner }}")
+                self.assertEqual(token["repositories"], "${{ github.event.repository.name }}")
+
+    def test_no_checkout_persists_credentials(self) -> None:
+        for contract in self.JOB_PERMISSIONS:
+            for name, job in load(WORKFLOWS / f"{contract}.yml")["jobs"].items():
+                for step in job["steps"]:
+                    if str(step.get("uses", "")).startswith(CHECKOUT):
+                        with self.subTest(contract=contract, job=name, step=step.get("name")):
+                            self.assertIs(step.get("with", {}).get("persist-credentials"), False)
+
+    def test_guard_holds_no_app_secret(self) -> None:
+        text = (WORKFLOWS / "release-guard.yml").read_text(encoding="utf-8")
+        self.assertNotIn("RELEASE_APP_PRIVATE_KEY", text)
+        self.assertNotIn("create-github-app-token", text)
+        self.assertNotIn("secrets", triggers(load(WORKFLOWS / "release-guard.yml"))["workflow_call"] or {})
+
+    def test_called_workflow_never_exceeds_job_permissions(self) -> None:
+        ranks = {"none": 0, "read": 1, "write": 2}
+        for contract, expected in self.JOB_PERMISSIONS.items():
+            workflow = load(WORKFLOWS / f"{contract}.yml")
+            self.assertEqual(set(workflow["jobs"]), set(expected))
+            for name, job in workflow["jobs"].items():
+                for scope, level in job["permissions"].items():
+                    with self.subTest(contract=contract, job=name, scope=scope):
+                        self.assertLessEqual(ranks[level], ranks[expected[name].get(scope, "none")])
 
 
 if __name__ == "__main__":

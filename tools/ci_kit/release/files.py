@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ci_kit.release.config import ReleaseConfig, VersionFile
-from ci_kit.release.errors import ReleaseError
+from ci_kit.release.errors import ReleaseError, VersionFileError
 
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # Port of release-please's generic updater (build/src/updaters/generic.js) for the `version` scope.
@@ -80,9 +80,9 @@ def check_version_files(repo: Path, config: ReleaseConfig, version: str) -> list
 def _read(repo: Path, relative: str) -> bytes:
     target = repo / relative
     if target.is_symlink():
-        raise ReleaseError(f"version file {relative} is a symbolic link")
+        raise VersionFileError(f"version file {relative} is a symbolic link")
     if not target.is_file():
-        raise ReleaseError(f"version file {relative} is tracked but is not a regular file in the working tree")
+        raise VersionFileError(f"version file {relative} is tracked but is not a regular file in the working tree")
     try:
         return target.read_bytes()
     except OSError as error:
@@ -98,13 +98,13 @@ def _decode(relative: str, data: bytes) -> str:
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise ReleaseError(f"{relative}: not valid UTF-8: {error}") from error
+        raise VersionFileError(f"{relative}: not valid UTF-8: {error}") from error
 
 
 def _plain_version(relative: str, text: str) -> str:
     match = _PLAIN.fullmatch(text)
     if match is None:
-        raise ReleaseError(f"{relative}: a plain version file must hold a single X.Y.Z line")
+        raise VersionFileError(f"{relative}: a plain version file must hold a single X.Y.Z line")
     return match.group(1)
 
 
@@ -132,7 +132,7 @@ def _annotated(relative: str, text: str, version: str) -> tuple[str, list[tuple[
             if match is not None:
                 marked = True
                 if match.group(1) != "version":
-                    raise ReleaseError(f"{relative}:{number}: unsupported marker x-release-please-{match.group(1)}")
+                    raise VersionFileError(f"{relative}:{number}: unsupported marker x-release-please-{match.group(1)}")
         if start:
             in_block = True
             out.append(line)
@@ -152,11 +152,11 @@ def _matches(repo: Path, entry: VersionFile, tracked: list[str], read: Callable[
     pattern = _glob(entry.path)
     matched = sorted(path for path in tracked if pattern.fullmatch(path))
     if not matched:
-        raise ReleaseError(f"version file pattern {entry.path} matched no tracked file")
+        raise VersionFileError(f"version file pattern {entry.path} matched no tracked file")
     contents = {path: read(path) for path in matched}
     if entry.kind == "annotated":
         if not any(_annotated(path, _decode(path, data), "0.0.0")[2] for path, data in contents.items()):
-            raise ReleaseError(f"version file pattern {entry.path} has no x-release-please marker")
+            raise VersionFileError(f"version file pattern {entry.path} has no x-release-please marker")
     return matched
 
 

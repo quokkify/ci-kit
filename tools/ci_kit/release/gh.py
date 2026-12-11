@@ -47,7 +47,7 @@ class Gh:
         except OSError as error:
             raise ReleaseError(f"{label} failed: cannot run gh: {error}") from error
         if result.returncode != 0:
-            raise _failure(label, result.stderr)
+            raise _failure(label, result.stderr, result.stdout)
         if not result.stdout.strip():
             return None
         try:
@@ -67,14 +67,35 @@ class Gh:
         return {**os.environ, DEFAULT_TOKEN_ENV: token}
 
 
-def _failure(label: str, stderr: str) -> ReleaseError:
+def _failure(label: str, stderr: str, stdout: str = "") -> ReleaseError:
     match = HTTP_STATUS.search(stderr)
     if match:
         status = int(match.group(1))
-        return ReleaseError(f"{label} failed: HTTP {status}", status=status)
+        detail = _http_detail(stderr, stdout)
+        return ReleaseError(f"{label} failed: HTTP {status}{f': {detail}' if detail else ''}", status=status)
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     detail = lines[-1] if lines else "no error output"
     return ReleaseError(f"{label} failed: {detail[:MAX_MESSAGE]}")
+
+
+def _http_detail(stderr: str, stdout: str) -> str:
+    """gh's error lines and the API's `message` and `errors`, deduplicated, on one bounded line."""
+    parts: list[str] = [HTTP_STATUS.sub("", line).strip().removeprefix("gh:").strip() for line in stderr.splitlines()]
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict):
+        parts.append(str(answer.get("message") or ""))
+        errors = answer.get("errors")
+        for item in errors if isinstance(errors, list) else ():
+            if isinstance(item, dict):
+                parts.append(str(item.get("message") or " ".join(str(item[key]) for key in ("resource", "field", "code")
+                                                                 if item.get(key))))
+            else:
+                parts.append(str(item))
+    unique = dict.fromkeys(" ".join(part.split()) for part in parts)
+    return "; ".join(part for part in unique if part)[:MAX_MESSAGE]
 
 
 def _first_graphql_error(errors: Any) -> str:

@@ -1,0 +1,9 @@
+core:
+  project_name: fixture-release
+  toolkit_version: v1.0.0
+release:
+  toolkit_version: v1.0.0
+  release_flow: branch
+  release_version_files:
+    - path: version.txt
+      kind: plain

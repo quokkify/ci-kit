@@ -1186,6 +1186,184 @@ def codeql_runner_workflow_errors(path: Path) -> list[str]:
     return errors
 
 
+RELEASE_FLOW_JOB_PERMISSIONS = {
+    "release-branch": {"run": {"contents": "read"}},
+    "release-guard": {"verify": {"contents": "read", "pull-requests": "read"}},
+    "release-tag": {"tag": {"contents": "read"}},
+    "release-back-merge": {"back-merge": {"contents": "read"}},
+}
+# The App token's scopes; the guard holds no App token and runs on github.token.
+RELEASE_FLOW_TOKEN_PERMISSIONS = {
+    "release-branch": {"contents": "write", "pull-requests": "write", "workflows": "write"},
+    "release-tag": {"contents": "write", "pull-requests": "read"},
+    "release-back-merge": {"contents": "write", "pull-requests": "write", "workflows": "write"},
+}
+
+# Each step by name: the action it must use (None: a run step) and exactly the keys it may set.
+RELEASE_FLOW_STEP_SHAPES = {
+    "Check out repository": ("actions/checkout", {"name", "uses", "with"}),
+    "Check out toolkit": ("actions/checkout", {"name", "uses", "with"}),
+    "Set up Python": ("actions/setup-python", {"name", "uses", "with"}),
+    "Install ci-kit": (None, {"name", "working-directory", "run"}),
+    "Mint release token": ("actions/create-github-app-token", {"name", "id", "uses", "with"}),
+    "Resolve release identity": (None, {"name", "id", "working-directory", "env", "run"}),
+    "Run release command": (None, {"name", "id", "working-directory", "env", "run"}),
+}
+RELEASE_FLOW_TOKEN_STEP = "Mint release token"
+RELEASE_FLOW_TOKEN_ACTION = "actions/create-github-app-token"
+# Job-level settings that reach every step, including the ones that hold the App token.
+RELEASE_FLOW_FORBIDDEN_JOB_KEYS = ("env", "defaults", "container", "services")
+RELEASE_FLOW_ROOT_KEYS = ("name", "on", "permissions", "jobs")
+RELEASE_FLOW_RUNNER = "ubuntu-latest"
+RELEASE_FLOW_PLAIN_INSTALL_RUN = 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"'
+# The jobs that mint the App token import only hash-locked code: the fleet locks, then the toolkit without dependencies.
+RELEASE_FLOW_LOCKED_INSTALL_RUN = (
+    "set -euo pipefail\n"
+    "python -I -m pip install --require-hashes --no-deps --only-binary=:all: "
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"\n'
+    "python -I -m pip install --require-hashes --no-deps --no-build-isolation "
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"\n'
+    'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"\n'
+)
+
+
+def release_flow_workflow_errors(path: Path, contract: str) -> list[str]:
+    """Validate a reusable release-flow workflow's trust boundaries."""
+    rel = path.relative_to(ROOT)
+    try:
+        text = path.read_text()
+        workflow = yaml.safe_load(text)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return [f"{rel}: YAML parse failed: {exc}"]
+    if not isinstance(workflow, dict):
+        return [f"{rel}: workflow root must be a mapping"]
+    jobs = workflow.get("jobs")
+    if not isinstance(jobs, dict) or not all(isinstance(job, dict) for job in jobs.values()):
+        return [f"{rel}: jobs must be a mapping of job mappings"]
+    errors: list[str] = []
+    for field in workflow:
+        if ("on" if field is True else field) not in RELEASE_FLOW_ROOT_KEYS:
+            errors.append(f"{rel}: workflow root key {field} is forbidden; only {', '.join(RELEASE_FLOW_ROOT_KEYS)} are allowed")
+    if workflow.get("permissions") != {"contents": "read"}:
+        errors.append(f"{rel}: top-level permissions must be exactly contents: read")
+    triggers = workflow.get("on", workflow.get(True))
+    if not isinstance(triggers, dict) or set(triggers) != {"workflow_call"}:
+        others = sorted(str(name) for name in triggers if name != "workflow_call") if isinstance(triggers, dict) else []
+        errors.append(f"{rel}: workflow_call must be the only trigger, not also {others}")
+    if "pull_request_target" in text:
+        errors.append(f"{rel}: pull_request_target is forbidden")
+    steps = [
+        (name, step)
+        for name, job in jobs.items()
+        for step in (job.get("steps") if isinstance(job.get("steps"), list) else [])
+        if isinstance(step, dict)
+    ]
+    for _, step in steps:
+        uses = str(step.get("uses", ""))
+        settings = step.get("with") if isinstance(step.get("with"), dict) else {}
+        if uses.startswith("actions/checkout@") and settings.get("persist-credentials") is not False:
+            errors.append(f"{rel}: step {step.get('name')!r} must set persist-credentials: false")
+        if "uses" in step and not re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}", uses):
+            errors.append(f"{rel}: step {step.get('name')!r} must use a SHA-pinned action, not {uses}")
+        if uses.startswith("."):
+            errors.append(f"{rel}: step {step.get('name')!r} must not use a local action ({uses}): the caller's tree "
+                          "would run in the job")
+            continue
+        shape = RELEASE_FLOW_STEP_SHAPES.get(step.get("name"))
+        if shape is None:
+            errors.append(f"{rel}: step {step.get('name')!r} is not a step of the release workflows")
+            continue
+        action, allowed = shape
+        if action is not None and not re.fullmatch(rf"{re.escape(action)}@[0-9a-f]{{40}}", uses):
+            errors.append(f"{rel}: step {step.get('name')!r} must use {action}@<sha>, not {uses or 'a run script'}")
+        if action is None and "uses" in step:
+            errors.append(f"{rel}: step {step.get('name')!r} must be a run step, not {uses}")
+        if set(step) != allowed:
+            errors.append(f"{rel}: step {step.get('name')!r} keys must be exactly {sorted(allowed)}, not {sorted(step)}")
+        if "${{" in str(step.get("run", "")):
+            errors.append(
+                f"{rel}: run script of step {step.get('name')!r} must not interpolate ${{{{ }}}}; pass values through env"
+            )
+    # Any other step, or another order, lets the caller's tree reach the runner before the App token exists.
+    expected_steps = [
+        "Check out repository", "Check out toolkit", "Set up Python", "Install ci-kit",
+        *(["Mint release token"] if contract in RELEASE_FLOW_TOKEN_PERMISSIONS else []),
+        *(["Resolve release identity"] if contract == "release-branch" else []),
+        "Run release command",
+    ]
+    for name, job in jobs.items():
+        job_steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+        names = [step.get("name") for step in job_steps]
+        if names != expected_steps:
+            errors.append(f"{rel}: job {name} steps must be exactly {expected_steps}, not {names}")
+        toolkit = [step for step in job_steps if step.get("name") == "Check out toolkit"]
+        if (
+            len(toolkit) != 1
+            or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", str(toolkit[0].get("uses")))
+            or toolkit[0].get("with") != {
+                "repository": "${{ job.workflow_repository }}", "ref": "${{ job.workflow_sha }}",
+                "path": ".toolkit", "persist-credentials": False,
+            }
+        ):
+            errors.append(
+                f"{rel}: job {name} must check out the toolkit from job.workflow_repository at job.workflow_sha into .toolkit"
+            )
+        install = [
+            {field: value for field, value in step.items() if field != "name"}
+            for step in job_steps if step.get("name") == "Install ci-kit"
+        ]
+        locked = contract in RELEASE_FLOW_TOKEN_PERMISSIONS
+        expected_run = RELEASE_FLOW_LOCKED_INSTALL_RUN if locked else RELEASE_FLOW_PLAIN_INSTALL_RUN
+        if install != [{"working-directory": "${{ runner.temp }}", "run": expected_run}]:
+            errors.append(
+                f"{rel}: job {name}: Install ci-kit must pip-install .toolkit isolated from runner.temp"
+                + (", the hash-locked fleet requirements first and the toolkit with --no-deps" if locked else "")
+            )
+        if job.get("runs-on") != RELEASE_FLOW_RUNNER:
+            errors.append(f"{rel}: job {name} must run on {RELEASE_FLOW_RUNNER}, not {job.get('runs-on')!r}")
+        if job.get("secrets") == "inherit":
+            errors.append(f"{rel}: job {name} must not use secrets: inherit")
+        for field in RELEASE_FLOW_FORBIDDEN_JOB_KEYS:
+            if field in job:
+                errors.append(f"{rel}: job {name}: job-level {field} is forbidden; it would reach every step")
+    if {name: job.get("permissions") for name, job in jobs.items()} != RELEASE_FLOW_JOB_PERMISSIONS[contract]:
+        errors.append(f"{rel}: jobs and their permissions must be {RELEASE_FLOW_JOB_PERMISSIONS[contract]}")
+    reserved = "RELEASE_APP_PRIVATE_KEY"
+    mint_steps = [
+        (name, step) for name, step in steps
+        if str(step.get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@") or step.get("name") == RELEASE_FLOW_TOKEN_STEP
+    ]
+    expected_scopes = RELEASE_FLOW_TOKEN_PERMISSIONS.get(contract)
+    if expected_scopes is None:
+        if reserved in text or mint_steps:
+            errors.append(f"{rel}: must not hold {reserved} or mint an App token")
+        return errors
+    call = triggers.get("workflow_call") if isinstance(triggers, dict) else None
+    declared = call.get("secrets") if isinstance(call, dict) else None
+    if (
+        not isinstance(declared, dict)
+        or not isinstance(declared.get(reserved), dict)
+        or declared[reserved].get("required") is not True
+    ):
+        errors.append(f"{rel}: {reserved} must be declared required: true under workflow_call.secrets")
+    if len(mint_steps) != 1 or not str(mint_steps[0][1].get("uses", "")).startswith(f"{RELEASE_FLOW_TOKEN_ACTION}@"):
+        errors.append(
+            f"{rel}: must mint exactly one App token, in the step {RELEASE_FLOW_TOKEN_STEP!r} with {RELEASE_FLOW_TOKEN_ACTION}"
+        )
+        return errors
+    job_name, mint = mint_steps[0]
+    settings = mint.get("with") if isinstance(mint.get("with"), dict) else {}
+    # Declared once, used once: as the private key of the one token step.
+    if settings.get("private-key") != f"${{{{ secrets.{reserved} }}}}" or text.count(reserved) != 2:
+        errors.append(f"{rel}: {reserved} must be used only as private-key of the App token step")
+    scopes = {
+        field.removeprefix("permission-"): value for field, value in settings.items() if field.startswith("permission-")
+    }
+    if scopes != expected_scopes:
+        errors.append(f"{rel}: App token permissions must be exactly {expected_scopes}")
+    return errors
+
+
 RENOVATE_SCHEMA = "https://docs.renovatebot.com/renovate-schema.json"
 # Module templates ship the toolkit-owned workflows.
 TEMPLATE_WORKFLOW_SOURCES = tuple(sorted(ROOT.glob("modules/*/template/.github/workflows")))
@@ -1646,6 +1824,18 @@ for fixture in sorted((ROOT / "tests/fixtures/release-workflows").glob("invalid-
         bool(release_workflow_errors(fixture)),
         f"{fixture.relative_to(ROOT)} must fail release driver validation",
     )
+for contract in RELEASE_FLOW_JOB_PERMISSIONS:
+    ERRORS.extend(release_flow_workflow_errors(ROOT / f".github/workflows/{contract}.yml", contract))
+    for fixture in sorted((ROOT / "tests/fixtures/release-flow-workflows" / contract).glob("invalid-*.yml")):
+        check(
+            bool(release_flow_workflow_errors(fixture, contract)),
+            f"{fixture.relative_to(ROOT)} must fail release flow validation",
+        )
+for path in sorted([*(ROOT / ".github/workflows").glob("*.yml"), *(ROOT / ".github/workflows").glob("*.yaml")]):
+    if path.stem not in RELEASE_FLOW_TOKEN_PERMISSIONS and "RELEASE_APP_PRIVATE_KEY" in path.read_text():
+        ERRORS.append(
+            f"{path.relative_to(ROOT)}: only the App-token release-flow workflows may reference RELEASE_APP_PRIVATE_KEY"
+        )
 
 RESOLVE_SCRIPT_ACTION = "actions/github-script"
 GENERATE_REPORT_ACTION = "quokkify/allure-report-action"
@@ -2162,6 +2352,8 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
     ):
         invalid_cases.append(("security", f"codeql_languages {invalid_label}", {"codeql": True, "codeql_languages": invalid_value}))
     invalid_cases.append(("release", "release_mode components", {"release_mode": "components"}))
+    invalid_cases.append(("release", "release_flow trunk", {"release_flow": "trunk"}))
+    invalid_cases.append(("release", "release_types empty", {"release_flow": "branch", "release_types": []}))
     for invalid_label, invalid_url in (
         ("http", "http://owner.github.io/repository"),
         ("trailing-slash", "https://owner.github.io/repository/"),
