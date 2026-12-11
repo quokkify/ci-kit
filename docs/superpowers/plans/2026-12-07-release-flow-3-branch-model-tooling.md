@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-dev-main-release-flow-design.md`
 
+> **Executed on 2026-12-11.** Where a task's step text differs from the code on the branch or from the design's section "Amendments after implementing Plan 3 (2026-12-11)", the code and that section are authoritative. Two tasks were added during execution: Task 9 (the release guard without a token; the guide's prerequisites) and Task 10 (the back-merge moved out of `flow.py`).
+
 ## Deviations from the contract
 
 - **Design 5.7 says `git switch main` → `dev` in the core docs template.** The template is also rendered for repositories that stay on `main` only, so the line switches to the repository's default branch instead (Task 1).
@@ -418,3 +420,19 @@ Checks, in this order (all `GET`; a `ReleaseError` with `.status` 403/404 inside
 - Execution order: Plan 1 first. Plans 2 and 3 can follow in either order; whichever lands second adds its subcommands to the existing `ci-kit release` group.
 - Multi-package Release Please configs (marketdesk) are not derived; their answers are written by hand in that repository's own plan. The baseline tag is generic (`--baseline-tag`/`--baseline-from`); marketdesk's invocation is `--baseline-tag v0.21.1 --baseline-from assets-v0.21.1`.
 - Rollback needs the forward run's `--report` for the original merge settings; without it that step stays `pending`.
+
+---
+
+## Tasks added during execution
+
+### Task 9: The release guard without a token; the guide's prerequisites
+
+- `.github/workflows/release-guard.yml`: the `verify` job has `contents: read` only and the `ci-kit release guard` step has no `GH_TOKEN`; the branch-flow caller in `modules/release/template/.github/workflows/release.yml.jinja` grants `contents: read` only. `scripts/validate.py` pins those permissions and rejects any token, `github.token` or `secrets.*` in the guard (new fixture `tests/fixtures/release-flow-workflows/release-guard/invalid-github-token.yml`); a test runs the guard through the CLI with no token in the environment.
+- `modules/core/template/docs/ci-kit.md.jinja`, chapter Releasing: what a repository needs before it answers `release_flow: branch` (branches, merge settings, the four rulesets with `Release guard / verify` on `main`, `.github/release-please/` removed), that `scripts/migrate_release_flow.py` prepares it and `ci-kit release doctor` reports what is missing, and a hotfix sentence true for the strict `main` ruleset.
+- Commits: `fix(release): run the release guard without a token`, `docs(core): list what a repository needs before the release-branch flow`.
+
+### Task 10: The back-merge moved out of `flow.py`
+
+- A behaviour-preserving refactor: the back-merge and everything only it uses move verbatim to `tools/ci_kit/release/back_merge.py`; the workflow-command escaping moves from `tools/ci_kit/cli.py` to `tools/ci_kit/annotations.py`, so the release modules no longer import the CLI; `flow.py` builds its release patterns from `commits.VERSION_PATTERN`.
+- Tests change only in import paths and patch targets, plus one new test that importing `ci_kit.release.flow` and `ci_kit.release.back_merge` leaves `ci_kit.cli` unloaded.
+- Commit: `refactor(release): move the back-merge out of flow.py`.
