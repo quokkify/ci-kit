@@ -45,6 +45,26 @@ ci-kit release doctor --repository quokkify/ci-kit-sandbox-release
 
 The dry run refuses until the named check is published for the given commit; right after a merge that takes a few minutes. With #635 the apply ends with every step `done` or `changed`. The doctor then reports `ok` for the default branch, the settings, the four rulesets, the required checks, the release answers and the ancestry, and `fail` for the release App, which does not exist yet.
 
+## Rollback and second forward run
+
+A fleet repository has a hand-made ruleset on its default branch; the sandbox had none, so the rollback refused: "no ruleset to re-enable: main would be left with no pull-request rule". A disabled copy of a fleet ruleset (target `~DEFAULT_BRANCH`, required check `ci / gate`) stood in for it.
+
+```bash
+python scripts/migrate_release_flow.py --repo quokkify/ci-kit-sandbox-release --rollback \
+  --legacy-ruleset <id> --settings-from sandbox.json            # plan, then the same with --apply
+```
+
+| Step | Outcome |
+|---|---|
+| `legacy-ruleset` | re-enabled before anything else |
+| `default-branch` | back to `main` |
+| `flow-rulesets` | `dev`, `main` and `release` disabled through an enforcement-only update; `tags` stays active |
+| `merge-dev` | opened the `dev → main` pull request and stayed `pending` until it was merged with a merge commit; the next run read `done` |
+| `settings` | restored from the report, squash title and message together |
+| `manual` | stays `pending` by design (exit status 3) |
+
+The second forward run needs no `--check`: it reads the required checks from the hand-made ruleset and disables that ruleset in its `legacy-ruleset` step. It refuses while a `dev` branch left over from the rollback lacks commits of `main`; deleting that branch lets the run create it again. The doctor's result is the same as after the first run.
+
 ## Assumptions settled
 
 | Assumption | Outcome |
@@ -60,8 +80,9 @@ The dry run refuses until the named check is published for the given commit; rig
 | # | Scenario | Status | Evidence |
 |---|---|---|---|
 | 2 | Guard required before any commit published it | Passed | A ruleset requiring a context that was never published is created without an error; `ci-kit/flow/main` requires `Release guard / verify` and `ci / gate`. |
-| 7 | Feature PR aimed at `main` | Passed | The guard fails with `CIK-REL-006`; with the rulesets active the pull request is blocked. |
+| 7 | Feature PR aimed at `main` | Passed | The guard fails with `CIK-REL-006`; with the rulesets active GitHub refuses the merge, as a merge commit and as a squash. |
+| — | Feature PR into `dev` | Passed | Squash merge works once `ci / gate` is green; a rebase merge is refused ("Rebase merges are not allowed on this repository"). |
 | 13 | `evaluate` enforcement on a flow ruleset | Differs from the expectation | GitHub accepted `evaluate` on this public repository of a free organization. The profiles do not use it; nothing in the tooling depends on a refusal. |
 | 14 | Merge and squash commit titles through the API | Passed | Both read back as `PR_TITLE`. |
 
-Scenarios 1, 3–6 and 9–12 need the release App: every job of the flow that writes mints its token first. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
+Scenarios 1, 3–6, 8 and 9–12 need the release App: every job of the flow that writes mints its token first, a cut with `dry-run: true` included. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
