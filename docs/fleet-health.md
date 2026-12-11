@@ -80,13 +80,13 @@ matches a successful pilot gate shows `CI ✅ · pilot gate`; this is render-onl
 the JSON keeps the raw PR evidence and the gate result in `rollout.pilots`.
 
 `Needs your attention` has one row per repository, ordered conflict, failure,
-PR with failed CI, auto-merge failed, failing CI on `main`, configuration gap,
+PR with failed CI, auto-merge failed, failing CI on the default branch, configuration gap,
 drift, unrecognized status; any status the report does not know is shown with
 its raw value. Re-run commands (for failed repositories and, in dry runs, the
 write-mode command for drift, repeating an explicit template ref) and raw errors follow in a collapsed block. `not-managed`,
 `not-applicable` and `foreign-template` repositories appear only in the fleet
 table and do not count as managed. The collapsed fleet table lists Template,
-CI on `main` (passed/required checks, with `?` for checks without exact-revision
+CI on default branch (passed/required checks, with `?` for checks without exact-revision
 evidence) and the last automation PR; inventory columns stay in the JSON report.
 Untrusted text is neutralized with HTML entities in prose and table cells and
 with `<pre>` blocks for raw errors, so no backslash escapes show.

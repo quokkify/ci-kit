@@ -653,6 +653,25 @@ class TemplateInventoryTests(TestCase):
         self.assertEqual(report["repositories"][0]["template"]["allure_report"], "enabled")
         self.assertEqual(report["repositories"][0]["template"]["target_commit"], "v2.9.0")
 
+    def test_console_and_summary_label_the_release_feature(self) -> None:
+        inventory = fleet.TemplateInventory(
+            commit="v2.8.2",
+            target_commit=None,
+            components=("python:.",),
+            baseline="2/2",
+            missing_baseline=(),
+            docker="disabled",
+            codeql="enabled",
+            allure_report="enabled",
+            release_please="enabled",
+            renovate="enabled",
+        )
+        result = fleet.Result("quokkify/example", "up-to-date", inventory=inventory)
+        console = "\n".join(fleet.console_lines(result))
+        self.assertIn("release=on", console)
+        self.assertNotIn("release-please=", console)
+        self.assertIn("release=1/1", fleet.feature_summary([result])[0])
+
     def test_report_renderers_escape_control_characters_and_backslash_pipes(self) -> None:
         inventory = fleet.TemplateInventory(
             commit="v2.8.2\r\x1b\u0085\u009b|row",
@@ -1294,7 +1313,7 @@ PULL_REQUEST_BODY = (
     "Automated `copier update` from the shared "
     "[`quokkify/ci-kit`](https://github.com/quokkify/ci-kit) template.\n\n"
     "This keeps the organization baseline (validation, CodeQL, Gitleaks, "
-    "Release Please, and Renovate) synchronized while leaving merge approval to maintainers.\n\n"
+    "release automation, and Renovate) synchronized while leaving merge approval to maintainers.\n\n"
     "## Generated changes\n\n"
     "- `a.yml`\n"
     "- `b.yml`"
@@ -1450,7 +1469,7 @@ class AddModuleTests(TestCase):
         body = command[command.index("--body") + 1]
         self.assertIn("labels", body)
         self.assertIn("v3.9.0", body)
-        self.assertIn("workflow on `main`", body)
+        self.assertIn("workflow on the default branch", body)
         self.assertNotIn("d" * 40, body)
 
     def test_existing_pr_is_reused(self) -> None:
@@ -1638,7 +1657,7 @@ class FleetReportTests(TestCase):
         self.assertEqual(markdown.count("## Copier fleet:"), 1)
         self.assertIn("All 2 managed repositories are on **v3.2.3**.", markdown)
         self.assertNotIn("Needs your attention", markdown)
-        self.assertIn("| Repository | Template | CI on `main` | Last automation PR |\n| --- | --- | --- | --- |", markdown)
+        self.assertIn("| Repository | Template | CI on default branch | Last automation PR |\n| --- | --- | --- | --- |", markdown)
         self.assertIn("| [a](https://github.com/quokkify/a) | v3.2.3 | ? | ? |", markdown)
         self.assertIn("| quokkify/ci-kit | `--exclude` |", markdown)
 
@@ -1815,9 +1834,9 @@ class FleetReportTests(TestCase):
         results = [fleet.Result("quokkify/a", "up-to-date", inventory=self.inventory(), health=health)]
         markdown = fleet.markdown_report(results)
         rows = self.attention_rows(markdown)
-        self.assertTrue(markdown.startswith("## Copier fleet: ❌ action required — 1 failing CI on main\n"))
+        self.assertTrue(markdown.startswith("## Copier fleet: ❌ action required — 1 failing CI on the default branch\n"))
         self.assertEqual(len(rows), 1)
-        self.assertIn("CI on `main` failing: Tests. Health exception expired on 2026-09-01: waiting on vendor.", rows[0])
+        self.assertIn("CI on the default branch failing: Tests. Health exception expired on 2026-09-01: waiting on vendor.", rows[0])
         self.assertIn("**Fix** the failing checks on the default branch. **Review** the exception: renew or remove it.", rows[0])
         self.assertIn("| ❌ | [a](https://github.com/quokkify/a) | v3.2.3 | 1/2 ✅ · ❌ Tests | ? |", markdown)
         expired_only = {"exception": health["exception"]}
