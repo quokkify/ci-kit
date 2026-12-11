@@ -323,6 +323,8 @@ class FakeGitHub:
         self.compare_status: str | None = None
         self.readback_enforcement: dict[str, str] = {}
         self.fail_once: set[tuple[str, str]] = set()
+        self.compare: dict[str, str] = {}
+        self.on_mutation: Any = None
         self.calls: list[tuple[str, str, Any]] = []
 
     def add_pull(self, number: int, head: str, base: str = "main") -> None:
@@ -344,6 +346,12 @@ class FakeGitHub:
         return items[(page - 1) * size:page * size]
 
     def request(self, method: str, path: str, payload: Any = None) -> Any:
+        result = self._request(method, path, payload)
+        if method != "GET" and self.on_mutation is not None:
+            self.on_mutation(method, path)
+        return result
+
+    def _request(self, method: str, path: str, payload: Any = None) -> Any:
         self.calls.append((method, path, copy.deepcopy(payload)))
         if (method, path) in self.fail_once:
             self.fail_once.discard((method, path))
@@ -364,6 +372,11 @@ class FakeGitHub:
         elif rest == ["pulls"] and method == "GET" and query.get("state") == "open":
             items = [copy.deepcopy(pr) for _, pr in sorted(self.pulls.items()) if pr["state"] == "open"]
             return self._page(items, query)
+        elif rest == ["pulls"] and method == "POST":
+            number = max(self.pulls, default=0) + 1
+            self.add_pull(number, payload["head"], payload["base"])
+            self.pulls[number]["title"] = payload["title"]
+            return copy.deepcopy(self.pulls[number])
         elif rest[:1] == ["pulls"] and len(rest) == 2:
             pull = self.pulls[int(rest[1])]
             if method == "PATCH":
@@ -407,11 +420,15 @@ class FakeGitHub:
             return {"total_count": len(self.check_runs.get(rest[1], [])), "check_runs": [{"name": n} for n in names]}
         elif route[:2] == ("GET", "commits") and rest[2:] == ["statuses"]:
             return []
-        elif route == ("GET", "compare", "dev...main"):
-            if self.compare_status is not None:
+        elif route[:2] == ("GET", "compare") and len(rest) == 2:
+            base, _, head = rest[1].partition("...")
+            if rest[1] in self.compare:
+                return {"status": self.compare[rest[1]]}
+            if rest[1] == "dev...main" and self.compare_status is not None:
                 return {"status": self.compare_status}
-            same = self.refs["heads/dev"]["sha"] == self.refs["heads/main"]["sha"]
-            return {"status": "identical" if same else "behind"}
+            if self.refs[f"heads/{base}"]["sha"] == self.refs[f"heads/{head}"]["sha"]:
+                return {"status": "identical"}
+            return {"status": "behind" if base == "dev" else "ahead"}
         elif rest == ["rulesets"] and method == "GET":
             items = [{key: item[key] for key in ("id", "name", "target", "enforcement", "source_type", "source")}
                      for _, item in sorted(self.rulesets.items())]
@@ -824,6 +841,179 @@ class MigrateCliTest(TestCase):
         self.assertEqual((last["name"], last["status"]), ("ruleset-main", "refused"))
         self.assertIn("boom", last["detail"])
         self.assertIn("ERROR: ruleset-main", err)
+
+
+def converged() -> tuple[FakeGitHub, Any]:
+    """A repository after a forward --apply, with dev ahead of main."""
+    fake = ready_repo()
+    report = migrate(fake, apply=True)
+    assert module.exit_code(report) == 0, report
+    fake.refs["heads/dev"] = {"sha": "9" * 40, "type": "commit"}
+    fake.add_pull(50, "feat/after", base="dev")
+    fake.add_pull(51, "back-merge/v1.2.0", base="dev")
+    fake.calls.clear()
+    return fake, report
+
+
+def rollback(fake: FakeGitHub, *, apply: bool, **options: Any) -> Any:
+    return module.rollback(fake, REPO, module.Options(rollback=True, **options), apply=apply)
+
+
+def main_is_protected(fake: FakeGitHub) -> bool:
+    for ruleset in fake.rulesets.values():
+        include = ruleset["conditions"]["ref_name"]["include"]
+        if ruleset["enforcement"] == "active" and ruleset["target"] == "branch" and (
+                "refs/heads/main" in include or ("~DEFAULT_BRANCH" in include and fake.repo["default_branch"] == "main")):
+            return True
+    return False
+
+
+class RollbackTest(TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def settings_file(self, report: Any) -> str:
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps(module.asdict(report)))
+        return str(path)
+
+    def flow_enforcement(self, fake: FakeGitHub) -> dict[str, str]:
+        return {profile.key: fake.ruleset_named(profile.name)[0]["enforcement"]
+                for profile in module.branch_model.PROFILES.values()}
+
+    def test_rollback_dry_run_sends_only_get(self) -> None:
+        fake, forward = converged()
+        report = rollback(fake, apply=False, settings_from=self.settings_file(forward))
+        self.assertEqual(fake.mutations(), [])
+        result = statuses(report)
+        for name in ("legacy-ruleset", "default-branch", "flow-rulesets", "retarget", "merge-dev", "settings"):
+            self.assertEqual(result[name], "would-change", name)
+
+    def test_rollback_restores_trunk(self) -> None:
+        fake, forward = converged()
+        report = rollback(fake, apply=True, settings_from=self.settings_file(forward))
+        self.assertEqual(module.exit_code(report), 3)
+        self.assertEqual(fake.repo["default_branch"], "main")
+        self.assertEqual(fake.rulesets[7]["enforcement"], "active")
+        self.assertEqual(self.flow_enforcement(fake),
+                         {"dev": "disabled", "main": "disabled", "release": "disabled", "tags": "active"})
+        for key, value in forward.settings_before.items():
+            self.assertEqual(fake.repo[key], value, key)
+        merges = [pull for pull in fake.pulls.values() if pull["head"]["ref"] == "dev" and pull["base"]["ref"] == "main"]
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(merges[0]["title"], "chore(ci): merge dev back into main")
+        self.assertEqual(fake.pulls[50]["base"]["ref"], "main")
+        self.assertEqual(fake.pulls[51]["base"]["ref"], "dev")
+        self.assertIn("back-merge/v1.2.0", next(s for s in report.steps if s.name == "retarget").detail)
+        self.assertEqual(statuses(report)["manual"], "pending")
+        self.assertIn("manifest.json", report.steps[-1].detail)
+
+    def test_rollback_reenables_legacy_before_switching(self) -> None:
+        fake, forward = converged()
+        rollback(fake, apply=True, settings_from=self.settings_file(forward))
+        flow_ids = {f"{PREFIX}/rulesets/{fake.ruleset_named(p.name)[0]['id']}"
+                    for p in module.branch_model.PROFILES.values()}
+        legacy_put = next(i for i, c in enumerate(fake.calls) if c[:2] == ("PUT", f"{PREFIX}/rulesets/7"))
+        switch = next(i for i, c in enumerate(fake.calls) if c[0] == "PATCH" and "default_branch" in (c[2] or {}))
+        flow_put = next(i for i, c in enumerate(fake.calls) if c[0] == "PUT" and c[1] in flow_ids)
+        self.assertLess(legacy_put, switch)
+        self.assertLess(switch, flow_put)
+
+    def test_rollback_keeps_main_protected_at_every_step(self) -> None:
+        fake, forward = converged()
+        checked: list[str] = []
+
+        def check(method: str, path: str) -> None:
+            checked.append(f"{method} {path}")
+            self.assertTrue(main_is_protected(fake), f"main unprotected after {method} {path}")
+
+        fake.on_mutation = check
+        rollback(fake, apply=True, settings_from=self.settings_file(forward))
+        self.assertGreaterEqual(len(checked), 6)
+
+    def test_rollback_is_idempotent(self) -> None:
+        fake, forward = converged()
+        settings = self.settings_file(forward)
+        rollback(fake, apply=True, settings_from=settings)
+        fake.calls.clear()
+        report = rollback(fake, apply=True, settings_from=settings)
+        self.assertEqual(fake.mutations(), [])
+        self.assertLessEqual(set(statuses(report).values()), {"done", "pending"})
+
+    def test_rollback_without_settings_file_is_pending(self) -> None:
+        fake, _ = converged()
+        report = rollback(fake, apply=True)
+        step = next(s for s in report.steps if s.name == "settings")
+        self.assertEqual(step.status, "pending")
+        self.assertIn("allow_rebase_merge=False", step.detail)
+        self.assertFalse([c for c in fake.calls if c[:2] == ("PATCH", PREFIX) and "allow_rebase_merge" in (c[2] or {})])
+
+    def test_rollback_with_active_legacy_ruleset_is_done(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[7]["enforcement"] = "active"
+        report = rollback(fake, apply=False)
+        self.assertEqual(statuses(report)["legacy-ruleset"], "done")
+
+    def test_rollback_without_a_legacy_ruleset_refuses(self) -> None:
+        fake, _ = converged()
+        del fake.rulesets[7]
+        report = rollback(fake, apply=True)
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("legacy-ruleset", "refused")])
+        self.assertIn("no ruleset to re-enable", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
+        self.assertEqual(fake.repo["default_branch"], "dev")
+
+    def test_rollback_ambiguous_disabled_rulesets_refuse(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[8] = {**legacy_ruleset(8, "protect main"), "enforcement": "disabled"}
+        report = rollback(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "refused"))
+        self.assertIn("8 (protect main)", report.steps[-1].detail)
+        self.assertEqual(fake.mutations(), [])
+        report = rollback(fake, apply=True, legacy_ruleset=8)
+        self.assertEqual(fake.rulesets[8]["enforcement"], "active")
+        self.assertEqual(fake.rulesets[7]["enforcement"], "disabled")
+
+    def test_settings_file_with_an_extra_key_refuses(self) -> None:
+        fake, forward = converged()
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps({**module.asdict(forward),
+                                    "settings_before": {**forward.settings_before, "visibility": "public"}}))
+        report = rollback(fake, apply=True, settings_from=str(path))
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("settings", "refused")])
+        self.assertIn("visibility", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_settings_file_with_a_wrong_type_refuses(self) -> None:
+        fake, forward = converged()
+        path = self.directory / "forward.json"
+        path.write_text(json.dumps({"settings_before": {**forward.settings_before, "allow_rebase_merge": "yes"}}))
+        report = rollback(fake, apply=True, settings_from=str(path))
+        self.assertEqual((report.steps[-1].status, fake.mutations()), ("refused", []))
+        self.assertIn("allow_rebase_merge", report.steps[-1].detail)
+
+    def test_settings_file_that_is_not_json_refuses(self) -> None:
+        fake, _ = converged()
+        path = self.directory / "forward.json"
+        path.write_text("settings_before: yes\n")
+        report = rollback(fake, apply=True, settings_from=str(path))
+        self.assertEqual([(s.name, s.status) for s in report.steps], [("settings", "refused")])
+        self.assertIn("not JSON", report.steps[0].detail)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_main_dispatches_rollback(self) -> None:
+        fake, forward = converged()
+        settings = self.settings_file(forward)
+        with patch.object(module, "GitHubClient", lambda token: fake), \
+                patch.dict(os.environ, {"GH_TOKEN": "secret-token"}, clear=True), \
+                patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(module.main(["--repo", REPO, "--rollback", "--settings-from", settings]), 3)
+            self.assertEqual(fake.mutations(), [])
+            self.assertEqual(module.main(["--repo", REPO, "--rollback", "--apply", "--settings-from", settings]), 3)
+        self.assertEqual(fake.repo["default_branch"], "main")
+        self.assertIn("merge-dev", out.getvalue())
 
 
 if __name__ == "__main__":

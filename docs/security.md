@@ -98,6 +98,15 @@ enforcement is an Enterprise feature, so profiles skip it: a profile requires
 `--dry-run` or `--active`, refuses `--branch`, and a dry run previews the active
 ruleset. `--revision` is needed only when a required check must be preflighted.
 
+`scripts/migrate_release_flow.py --repo OWNER/REPOSITORY` moves a repository to
+the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
+every change back, and `--rollback` reverses it; keep the `--report` file of the
+forward run, because it is the input of `--settings-from` on rollback. The
+migration refuses rather than weaken protection: it stops while the old ruleset
+requires approvals, code-owner review, review thread resolution, checks bound to an
+App, or rule types the flow rulesets lack. It closes an open Release Please pull
+request only when `--close-release-please` is passed.
+
 ## Private workflow repositories
 
 A private reusable workflow works only when the owner/organization grants the caller repository Actions access. The caller receives a scoped token to download workflow code, and outside collaborators may indirectly view logs containing workflow output. Cross-owner and organization policy restrictions apply; public toolkit workflows avoid most access-policy friction but remain supply-chain code and must be pinned.
