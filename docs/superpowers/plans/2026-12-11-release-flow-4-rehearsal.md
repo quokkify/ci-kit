@@ -84,6 +84,25 @@ Three things worth knowing came out of it:
 - **A release note runs to the next level-2 heading.** A pull request whose `## Release note` is its last section publishes everything below it, a signature included. Put a reviewer section between the note and anything that must stay out of the release.
 - **The GitHub Release reports the default branch as its target.** The release is created for an existing tag without a target, so `target_commitish` reads `dev`. The tag itself points at the merge commit on `main`; nothing reads the field.
 
+## Prepared ahead of the phases
+
+The roadmap lets two things run beside the phases; both are done.
+
+**Runbook step 1, the project's own branch filters.** A dry run of the migration refused five repositories at `branch-filters` because workflows they own ran for pull requests into `main` only. Nine repositories got one `ci(workflows)` pull request each, merged after its checks: skills #196, q4j #960, compose-health-check-action #149, car-service-platform #307, marketdesk #546, allure-report-action #210, renovate-presets #88, java-test-automation-template #82, path-of-exile-starter #1206. Verification workflows now also run on pushes to `dev`. The four title checks (`pr-title.yml` in skills, q4j, car-service-platform and marketdesk) skip pull requests whose head is `release/*` or `back-merge/*` in the same repository, since the automation titles those `Release X.Y.Z` and `Back-merge release X.Y.Z`. After the merges the dry run reads `branch-filters: done` in all eleven repositories; what it still refuses is the required check that a fresh commit on `main` has not published yet (`--checks-revision` with the head of a recent pull request).
+
+Left for each repository's own flow pull request, as the roadmap lists them:
+
+| Repository | Workflow | Why it waits |
+|---|---|---|
+| gh-pages-subdir-action | `ci.yml` | Its lint job validates the Release Please configuration against the target branch; those steps go with `.github/release-please/`. |
+| allure-report-action | `publish.yml` | Looks up pull requests by the default branch as base, rejects any other base and checks out the default branch as trusted code. |
+| car-service-platform | `test-pyramid-snapshot.yml` | Checks out `main` and opens its pull request against `main`. `main.yml` publishes nothing: it builds and verifies, and now runs on `dev` too. |
+| path-of-exile-starter | `images.yml` | `workflow_run` on `main`; becomes the publish contract. |
+| marketdesk | `container-images.yml` (push side), `changelog.yml` | Tags and promotion per component; one version comes with the flow pull request. |
+| q4j | `publish-maven-central.yml` | Rewritten to the publish contract. |
+
+**ci-kit's own Renovate pins.** #638 moves the three shared presets to v0.7.0. Renovate does not track these pins in this repository, so the update had to be made by hand.
+
 ## Assumptions settled
 
 | Assumption | Outcome |
