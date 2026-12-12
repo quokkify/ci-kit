@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.5.2](https://github.com/quokkify/ci-kit/compare/v4.5.1...v4.5.2) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **migration:** stop the settings step from refusing applied settings ([#635](https://github.com/quokkify/ci-kit/issues/635)) ([f3f214a](https://github.com/quokkify/ci-kit/commit/f3f214a749e5aac9749c842aaf0984092154f827))
+
+
+### 📦 Dependencies
+
+* **renovate:** update renovate to v45.28.5 ([#631](https://github.com/quokkify/ci-kit/issues/631)) ([86b6611](https://github.com/quokkify/ci-kit/commit/86b6611ef19c1942ee57a8ad2b48e0bec6036bfb))
+* **renovate:** update the shared presets to v0.7.0 ([#638](https://github.com/quokkify/ci-kit/issues/638)) ([bad0562](https://github.com/quokkify/ci-kit/commit/bad05623d06d3ebeaafdd1db96ee0491969e3e30))
+* **uv:** update uv to v0.13.13 ([#628](https://github.com/quokkify/ci-kit/issues/628)) ([9dd922d](https://github.com/quokkify/ci-kit/commit/9dd922d7f48fdd91dda450c48799aacd97c5737c))
+
 ## [4.5.1](https://github.com/quokkify/ci-kit/compare/v4.5.0...v4.5.1) (2026-12-11)
 
 <!-- project-toolkit:release-notes v2 -->
