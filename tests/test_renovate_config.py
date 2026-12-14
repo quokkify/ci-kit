@@ -77,7 +77,8 @@ class RenovateConfigTests(unittest.TestCase):
         # Regression guard: the privileged Pages job installs tools/allure-gh-pages from its lock.
         config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
         self.assertIn("npm", config["enabledManagers"])
-        self.assertEqual(config["npm"]["managerFilePatterns"], ["/^tools/allure-gh-pages/package\\.json$/"])
+        # Renovate merges managerFilePatterns with the manager default, so a custom npm pattern would not scope anything.
+        self.assertNotIn("npm", config)
         rule = next(rule for rule in config["packageRules"] if rule.get("matchFileNames") == ["tools/allure-gh-pages/**"])
         self.assertEqual(rule["matchManagers"], ["npm"])
         self.assertIs(rule["automerge"], False)

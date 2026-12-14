@@ -12,10 +12,6 @@
   "github-actions": {
     "managerFilePatterns": ["/^examples/[^/]+\\.ya?ml$/"]
   },
-  "npm": {
-    "description": "Only the pinned Allure Pages publisher is an npm project here; test fixtures stay unmanaged.",
-    "managerFilePatterns": ["/^tools/allure-gh-pages/package\\.json$/"]
-  },
   "pip-compile": {
     "description": "Regenerate the hash-locked fleet requirements from the uv command in each lock header; the manager's default weekly lock file maintenance refreshes transitive pins.",
     "managerFilePatterns": ["/^requirements/fleet(?:-build)?\\.lock$/"]
@@ -59,7 +55,7 @@
       "groupName": "ci-kit runtime dependencies"
     },
     {
-      "description": "The pinned Pages publisher is installed by the job that holds contents: write: never automerge its updates, and wait a week after each release.",
+      "description": "The npm manager reads tools/allure-gh-pages/package.json through its default package.json pattern (fixtures under tests/ are skipped by the shared preset). That pin is installed by the job that holds contents: write: never automerge its updates, and wait a week after each release.",
       "matchManagers": ["npm"],
       "matchFileNames": ["tools/allure-gh-pages/**"],
       "automerge": false,

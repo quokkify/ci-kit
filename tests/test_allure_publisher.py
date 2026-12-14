@@ -212,7 +212,7 @@ class AllurePublicationRuntimeTests(TestCase):
         result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
         self.assertEqual(result['phases'][0]['fresh'], 'true')
         self.assertEqual(result['phases'][1]['fresh'], 'false')
-        for name in ('Publish Allure HTML to GitHub Pages', *PLUGIN_STEPS):
+        for name in PUBLISH_STEPS:
             self.assertIn("steps.publication.outputs.fresh == 'true'", PAGES_STEPS[name]['if'])
 
     def test_comment_forwards_builder_body_and_upserts_only_trusted_author_after_freshness(self) -> None:
@@ -691,8 +691,8 @@ class AllureCallerContracts(TestCase):
 
 PAGES_STEPS = {step.get('name'): step for step in PAGES['jobs']['pages']['steps']}
 FRESH = "steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true'"
-PLUGIN_STEPS = ('Set up Node.js for the Pages publisher', 'Install pinned Pages publisher',
-                'Publish Allure HTML with the plugin command')
+PREPARE_STEPS = ('Set up Node.js for the Pages publisher', 'Install pinned Pages publisher')
+PUBLISH_STEPS = ('Publish Allure HTML to GitHub Pages', 'Publish Allure HTML with the plugin command')
 PUBLISHER_LOCK = ROOT / 'tools/allure-gh-pages/package-lock.json'
 PUBLISHER_PACKAGE = '@quokkify/allure-plugin-gh-pages'
 
@@ -712,17 +712,27 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertNotIn('with', install)
         publish = PAGES_STEPS['Publish Allure HTML with the plugin command']
         self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR'})
-        self.assertEqual(publish['env']['GITHUB_TOKEN'], '${{ secrets.github-token || github.token }}')
+        self.assertEqual(publish['env'], {
+            'GITHUB_TOKEN': '${{ secrets.github-token || github.token }}',
+            'PUBLISH_DIR': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
+            'DESTINATION_DIR': '${{ inputs.pages-destination-directory }}'})
         self.assertNotIn('${{', publish['run'])
         setup = PAGES_STEPS['Set up Node.js for the Pages publisher']
         self.assertRegex(setup['uses'], r'^actions/setup-node@[0-9a-f]{40}$')
-        self.assertEqual(setup['with']['node-version'], '22')
+        self.assertEqual(setup['with'], {'node-version': '22.18', 'package-manager-cache': False})
+        self.assertNotIn('env', setup)
 
     def test_each_publisher_runs_only_its_own_steps_and_only_when_fresh(self) -> None:
         self.assertEqual(PAGES_STEPS['Publish Allure HTML to GitHub Pages']['if'],
                          "${{ " + FRESH + " && inputs.publisher == 'action' }}")
-        for name in PLUGIN_STEPS:
-            self.assertEqual(PAGES_STEPS[name]['if'], "${{ " + FRESH + " && inputs.publisher == 'plugin' }}")
+        self.assertEqual(PAGES_STEPS['Publish Allure HTML with the plugin command']['if'],
+                         "${{ " + FRESH + " && inputs.publisher == 'plugin' }}")
+        for name in PREPARE_STEPS:
+            self.assertEqual(PAGES_STEPS[name]['if'], "${{ steps.freshness.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}")
+        names = [step.get('name') for step in PAGES['jobs']['pages']['steps']]
+        recheck = names.index('Revalidate source immediately before publication')
+        self.assertEqual(names[recheck - 2:recheck], list(PREPARE_STEPS))
+        self.assertEqual(names[recheck + 1:], list(PUBLISH_STEPS))
 
     def test_action_publisher_step_is_otherwise_unchanged(self) -> None:
         step = PAGES_STEPS['Publish Allure HTML to GitHub Pages']
@@ -732,11 +742,13 @@ class AllurePagesPublisherInputTests(TestCase):
             'publish-dir': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
             'destination-dir': '${{ inputs.pages-destination-directory }}'})
 
-    def test_plugin_steps_run_after_the_freshness_recheck(self) -> None:
+    def test_only_the_publish_steps_sit_between_the_final_recheck_and_the_push(self) -> None:
         names = [step.get('name') for step in PAGES['jobs']['pages']['steps']]
         recheck = names.index('Revalidate source immediately before publication')
-        for name in ('Publish Allure HTML to GitHub Pages', *PLUGIN_STEPS):
-            self.assertGreater(names.index(name), recheck)
+        self.assertEqual(names[recheck + 1:], list(PUBLISH_STEPS))
+        for name in PREPARE_STEPS:
+            self.assertLess(names.index(name), recheck)
+            self.assertGreater(names.index(name), names.index('Safely download generated report'))
 
     def test_unknown_publisher_fails_before_any_download(self) -> None:
         first = PAGES['jobs']['pages']['steps'][0]

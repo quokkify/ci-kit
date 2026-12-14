@@ -2164,11 +2164,15 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
     steps = pages.get("steps", [])
     fresh = "steps.freshness.outputs.fresh == 'true'"
     published = f"{fresh} && steps.publication.outputs.fresh == 'true'"
-    plugin_steps = ("Set up Node.js for the Pages publisher", "Install pinned Pages publisher",
-                    "Publish Allure HTML with the plugin command")
+    setup_name = "Set up Node.js for the Pages publisher"
+    install_name = "Install pinned Pages publisher"
+    action_name = "Publish Allure HTML to GitHub Pages"
+    plugin_name = "Publish Allure HTML with the plugin command"
     publisher_if = {
-        "Publish Allure HTML to GitHub Pages": "${{ " + published + " && inputs.publisher == 'action' }}",
-        **{name: "${{ " + published + " && inputs.publisher == 'plugin' }}" for name in plugin_steps},
+        action_name: "${{ " + published + " && inputs.publisher == 'action' }}",
+        plugin_name: "${{ " + published + " && inputs.publisher == 'plugin' }}",
+        setup_name: "${{ " + fresh + " && inputs.publisher == 'plugin' }}",
+        install_name: "${{ " + fresh + " && inputs.publisher == 'plugin' }}",
     }
     for step in steps[1:]:
         expected_if = publisher_if.get(step.get("name"))
@@ -2188,21 +2192,32 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
             or "${{" in str(gate.get("run", ""))
             or not all(token in str(gate.get("run", "")) for token in ("action|plugin) ;;", "exit 1"))):
         errors.append("Allure Pages must validate the publisher input in an unconditional first step")
+    names = [step.get("name") for step in steps]
+    recheck = names.index("Revalidate source immediately before publication") if "Revalidate source immediately before publication" in names else -1
+    if recheck < 2 or names[recheck - 2:recheck] != [setup_name, install_name] or "Safely download generated report" not in names[:recheck - 2]:
+        errors.append("Allure Pages plugin setup and install must sit between the downloaded report and the final freshness recheck")
+    if recheck >= 0 and names[recheck + 1:] != [action_name, plugin_name]:
+        errors.append("Allure Pages must end with only the action and plugin publish steps after the final freshness recheck")
     by_name = {step.get("name"): step for step in steps}
-    action_step = by_name.get("Publish Allure HTML to GitHub Pages", {})
+    action_step = by_name.get(action_name, {})
     if str(action_step.get("uses", "")) != "quokkify/gh-pages-subdir-action@8b3b829924b615e6f7f600925173dea2b8e2c9ad":
         errors.append("Allure Pages action publisher must keep its pinned action")
-    setup_step = by_name.get("Set up Node.js for the Pages publisher", {})
-    if not re.fullmatch(r"actions/setup-node@[0-9a-f]{40}", str(setup_step.get("uses", ""))):
-        errors.append("Allure Pages plugin publisher must pin actions/setup-node to a full commit SHA")
-    install_step = by_name.get("Install pinned Pages publisher", {})
+    setup_step = by_name.get(setup_name, {})
+    if (not re.fullmatch(r"actions/setup-node@[0-9a-f]{40}", str(setup_step.get("uses", "")))
+            or setup_step.get("with") != {"node-version": "22.18", "package-manager-cache": False}
+            or "env" in setup_step or "run" in setup_step):
+        errors.append("Allure Pages plugin setup-node must be pinned to a full commit SHA with only node-version and package-manager-cache false")
+    install_step = by_name.get(install_name, {})
     if (install_step.get("run") != "npm ci --ignore-scripts"
             or install_step.get("working-directory") != ".toolkit/tools/allure-gh-pages"
             or "env" in install_step or "with" in install_step):
         errors.append("Allure Pages plugin install must be npm ci --ignore-scripts from the toolkit lock without env")
-    publish_step = by_name.get("Publish Allure HTML with the plugin command", {})
-    if set(publish_step.get("env", {}) or {}) != {"GITHUB_TOKEN", "PUBLISH_DIR", "DESTINATION_DIR"}:
-        errors.append("Allure Pages plugin publication must receive exactly GITHUB_TOKEN, PUBLISH_DIR and DESTINATION_DIR")
+    publish_step = by_name.get(plugin_name, {})
+    if publish_step.get("env") != {
+            "GITHUB_TOKEN": "${{ secrets.github-token || github.token }}",
+            "PUBLISH_DIR": "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
+            "DESTINATION_DIR": "${{ inputs.pages-destination-directory }}"}:
+        errors.append("Allure Pages plugin publication must receive exactly GITHUB_TOKEN, PUBLISH_DIR and DESTINATION_DIR with the pinned values")
     if (publish_step.get("run") != '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"'
             or "${{" in str(publish_step.get("run", ""))):
         errors.append("Allure Pages plugin publication must run the pinned binary with expressions passed through env")
@@ -2274,7 +2289,7 @@ def allure_pages_negative_probes(path: Path) -> list[str]:
         "plugin step runs for action": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'action' }}"),
                                         "run only for its own publisher"),
         "setup-node by tag": (lambda w: step(w, "Set up Node.js for the Pages publisher").__setitem__("uses", "actions/setup-node@v7"),
-                              "pin actions/setup-node"),
+                              "setup-node must be pinned"),
         "install runs lifecycle scripts": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("run", "npm ci"),
                                            "npm ci --ignore-scripts"),
         "install elsewhere": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("working-directory", "tools/allure-gh-pages"),
@@ -2287,6 +2302,24 @@ def allure_pages_negative_probes(path: Path) -> list[str]:
                                         "exactly GITHUB_TOKEN"),
         "publication interpolates": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("run", '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "${{ inputs.pages-destination-directory }}" --dir "$DESTINATION_DIR"'),
                                      "expressions passed through env"),
+        "publication destination from the event": (lambda w: step(w, "Publish Allure HTML with the plugin command")["env"].__setitem__("DESTINATION_DIR", "${{ github.event.workflow_run.head_branch }}"),
+                                                   "exactly GITHUB_TOKEN"),
+        "publication token from another secret": (lambda w: step(w, "Publish Allure HTML with the plugin command")["env"].__setitem__("GITHUB_TOKEN", "${{ secrets.OTHER }}"),
+                                                  "exactly GITHUB_TOKEN"),
+        "setup-node receives a token": (lambda w: step(w, "Set up Node.js for the Pages publisher").__setitem__("env", {"NODE_AUTH_TOKEN": "${{ github.token }}"}),
+                                        "setup-node must be pinned"),
+        "setup-node writes an npmrc": (lambda w: step(w, "Set up Node.js for the Pages publisher")["with"].__setitem__("registry-url", "https://registry.example.invalid"),
+                                       "setup-node must be pinned"),
+        "setup-node caches": (lambda w: step(w, "Set up Node.js for the Pages publisher")["with"].__setitem__("package-manager-cache", True),
+                              "setup-node must be pinned"),
+        "setup-node moved after the recheck": (lambda w: w["jobs"]["pages"]["steps"].append(w["jobs"]["pages"]["steps"].pop(w["jobs"]["pages"]["steps"].index(step(w, "Set up Node.js for the Pages publisher")))),
+                                               "between the downloaded report and the final freshness recheck"),
+        "install moved after the recheck": (lambda w: w["jobs"]["pages"]["steps"].insert(-1, w["jobs"]["pages"]["steps"].pop(w["jobs"]["pages"]["steps"].index(step(w, "Install pinned Pages publisher")))),
+                                            "between the downloaded report and the final freshness recheck"),
+        "install waits for the recheck": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}"),
+                                          "run only for its own publisher"),
+        "extra step after the recheck": (lambda w: w["jobs"]["pages"]["steps"].append({"name": "Extra", "if": "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' }}", "run": "true"}),
+                                         "only the action and plugin publish steps"),
         "publication uses another binary": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("run", 'npx allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"'),
                                             "pinned binary"),
     }

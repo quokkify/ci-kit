@@ -147,6 +147,16 @@ jobs:
         MATERIALIZE_ROOT: ${{ github.workspace }}/allure-report
         MATERIALIZE_CONTENT: report
       run: python .toolkit/modules/allure/template/.github/allure/safe_extract.py.jinja
+    - name: Set up Node.js for the Pages publisher
+      if: ${{ steps.freshness.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "22.18"
+        package-manager-cache: false
+    - name: Install pinned Pages publisher
+      if: ${{ steps.freshness.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
+      working-directory: .toolkit/tools/allure-gh-pages
+      run: npm ci --ignore-scripts
     - name: Revalidate source immediately before publication
       id: publication
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -225,15 +235,6 @@ jobs:
         token: ${{ secrets.github-token || github.token }}
         publish-dir: ${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}
         destination-dir: ${{ inputs.pages-destination-directory }}
-    - name: Set up Node.js for the Pages publisher
-      if: ${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-      with:
-        node-version: "22"
-    - name: Install pinned Pages publisher
-      if: ${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
-      working-directory: .toolkit/tools/allure-gh-pages
-      run: npm ci --ignore-scripts
     - name: Publish Allure HTML with the plugin command
       if: ${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
       env:
