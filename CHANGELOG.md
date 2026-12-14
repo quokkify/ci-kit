@@ -1,5 +1,33 @@
 # Changelog
 
+## [4.5.2](https://github.com/quokkify/ci-kit/compare/v4.5.1...v4.5.2) (2026-12-14)
+
+<!-- project-toolkit:release-notes v2 -->
+**At a glance:** 3 fixed · 6 internal
+
+### 🐛 Fixed
+
+- **doctor:** pass when the release App is on selected repositories — `ci-kit release doctor` exited 1 for every repository when the release App is installed on selected repositories: GitHub refuses the installation's repository list to a personal login. The `release app` check now accepts a pull request opened by the App, and warns until the first one exists. ([#645](https://github.com/quokkify/ci-kit/pull/645))
+- **migration:** stop the settings step from refusing applied settings — `scripts/migrate_release_flow.py --apply` stopped at the `settings` step with "readback differs" although GitHub had applied the settings, and `--rollback` could not restore GitHub's default squash title. The script now waits out the read lag and restores the squash title with its message. ([#635](https://github.com/quokkify/ci-kit/pull/635))
+- **release:** make a back-merge wait for its own checks — A back-merge pull request could merge seconds after it opened, before its own checks ran: its head was the release commit, which `main` had already checked. The branch now starts with a commit of its own, so a failing check keeps the pull request open instead of turning `dev` red. ([#644](https://github.com/quokkify/ci-kit/pull/644))
+
+<details><summary>Internal changes (6 PRs)</summary>
+
+**Dependencies**
+
+- actions/setup-node v7.1.0 → v7.2.0 ([#642](https://github.com/quokkify/ci-kit/pull/642))
+- corepack 0.36.0 → 0.37.0 ([#640](https://github.com/quokkify/ci-kit/pull/640))
+- node 24.22.3 → 24.23.0 ([#642](https://github.com/quokkify/ci-kit/pull/642))
+- renovate 45.17.1 → 45.28.5 ([#631](https://github.com/quokkify/ci-kit/pull/631))
+- uv 0.13.10 → 0.13.13 ([#628](https://github.com/quokkify/ci-kit/pull/628))
+
+**Maintenance**
+
+- **renovate:** update the shared presets to v0.7.0 ([#638](https://github.com/quokkify/ci-kit/pull/638))
+- update quokkify/ci-kit to v4.5.1 ([#639](https://github.com/quokkify/ci-kit/pull/639))
+
+</details>
+
 ## [4.5.1](https://github.com/quokkify/ci-kit/compare/v4.5.0...v4.5.1) (2026-12-11)
 
 <!-- project-toolkit:release-notes v2 -->
