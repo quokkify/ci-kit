@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.5.3](https://github.com/quokkify/ci-kit/compare/v4.5.2...v4.5.3) (2026-12-14)
+
+
+### 📦 Dependencies
+
+* **renovate:** update renovate to v45.32.2 ([#641](https://github.com/quokkify/ci-kit/issues/641)) ([2ad2fa4](https://github.com/quokkify/ci-kit/commit/2ad2fa4183da9af4aecf3f54941f78da3dbbbc2e))
+
 ## [4.5.2](https://github.com/quokkify/ci-kit/compare/v4.5.1...v4.5.2) (2026-12-14)
 
 <!-- project-toolkit:release-notes v2 -->
