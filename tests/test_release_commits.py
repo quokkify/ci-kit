@@ -90,10 +90,11 @@ class ParseCommitTest(unittest.TestCase):
 
 class IsGeneratedTest(unittest.TestCase):
     def test_generated_subjects(self):
-        for subject in ("chore(release): 1.4.0", "chore(release): refresh 1.4.0", "chore(main): release 4.4.0 (#619)",
+        for subject in ("chore(release): 1.4.0", "chore(release): refresh 1.4.0",
+                        "chore(release): back-merge 1.2.3", "chore(main): release 4.4.0 (#619)",
                         "chore: release 0.2.0", "chore(main): release ci-kit 4.4.0"):
             self.assertTrue(is_generated(subject), subject)
-        for subject in ("chore(deps): release-please action", "feat: release notes v2 (#1)",
+        for subject in ("chore(release): back-merge 1.2", "chore(release): back-merge", "chore(deps): release-please action", "feat: release notes v2 (#1)",
                         "chore(main): release notes"):
             self.assertFalse(is_generated(subject), subject)
 

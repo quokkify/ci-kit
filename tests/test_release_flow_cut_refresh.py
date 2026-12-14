@@ -156,8 +156,8 @@ class CutTests(FlowFixture):
         self.origin.commit("fix: hotfix", files={"hot.txt": "h\n"}, branch="main")
         self.assertEqual(self.cut(), 1)
         self.assertIn("CIK-REL-003 back-merge pending: main is not an ancestor of dev; re-run the back-merge job of the "
-                      "last Release run, or create back-merge/v1.2.0 at origin/main, open its pull request into dev "
-                      "and merge it with a merge commit", self.stderr)
+                      "last Release run, or create back-merge/v1.2.0 at origin/main with an empty commit on top, open "
+                      "its pull request into dev and merge it with a merge commit", self.stderr)
         self.assertNotIn("from main into dev", self.stderr)
 
     def test_cut_back_merge_link_ignores_a_pull_request_from_another_repository(self):

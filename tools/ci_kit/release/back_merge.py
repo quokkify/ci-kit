@@ -101,17 +101,44 @@ def _in_dev(run: Run, sha: str) -> bool:
 
 
 def _ensure_back_merge_branch(run: Run, branch: str, sha: str) -> None:
-    """Create the branch at `sha`; keep an existing one only when it contains `sha` (it may carry a resolution)."""
+    """Give the branch a head of its own on top of `sha`: required checks are bound to the head commit, and `main`
+    already ran them on `sha`. An existing branch that carries more than `sha` (a resolution) stays as it is."""
     try:
-        _api(run, "GET", f"git/ref/heads/{branch}")
+        existing = _api(run, "GET", f"git/ref/heads/{branch}")
     except ReleaseError as error:
         if error.status != 404:
             raise
-        _api(run, "POST", "git/refs", {"ref": f"{HEADS}{branch}", "sha": sha})
+        _api(run, "POST", "git/refs", {"ref": f"{HEADS}{branch}", "sha": _marker_commit(run, branch, sha)})
         return
     _git(run.repo, "fetch", "--quiet", "origin", f"+{HEADS}{branch}:refs/remotes/origin/{branch}", remote=True)
     if not _is_ancestor(run, sha, f"refs/remotes/origin/{branch}"):
         raise ReleaseError(f"CIK-REL-012 {branch} exists but does not contain {sha}")
+    if _ref_sha(existing, branch) == sha:
+        _api(run, "PATCH", f"git/refs/heads/{branch}", {"sha": _marker_commit(run, branch, sha), "force": False})
+
+
+def _marker_commit(run: Run, branch: str, sha: str) -> str:
+    """An empty commit on top of `sha`, made through the API so that GitHub signs it for the App."""
+    release = _api(run, "GET", f"git/commits/{sha}")
+    tree = release.get("tree") if isinstance(release, dict) else None
+    tree_sha = tree.get("sha") if isinstance(tree, dict) else None
+    if not isinstance(tree_sha, str) or _SHA.fullmatch(tree_sha) is None:
+        raise ReleaseError(f"git/commits/{sha}: expected a commit object with a tree sha from the API")
+    version = branch.removeprefix(BACK_MERGE_PREFIX).removeprefix("v")
+    made = _api(run, "POST", "git/commits",
+                {"message": f"chore(release): back-merge {version}", "tree": tree_sha, "parents": [sha]})
+    created = made.get("sha") if isinstance(made, dict) else None
+    if not isinstance(created, str) or _SHA.fullmatch(created) is None:
+        raise ReleaseError("git/commits: expected a commit object with a sha from the API")
+    return created
+
+
+def _ref_sha(ref: Any, branch: str) -> str:
+    target = ref.get("object") if isinstance(ref, dict) else None
+    sha = target.get("sha") if isinstance(target, dict) else None
+    if not isinstance(sha, str):
+        raise ReleaseError(f"git/ref/heads/{branch}: expected a ref object with a sha from the API")
+    return sha
 
 
 def _ensure_back_merge_pull(run: Run, branch: str, tag: str, sha: str) -> dict[str, Any]:
