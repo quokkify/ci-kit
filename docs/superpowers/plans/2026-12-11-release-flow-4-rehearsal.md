@@ -17,6 +17,7 @@ Phase 4 of the [rollout roadmap](2026-12-07-release-flow-4-rollout-roadmap.md): 
 |---|---|---|
 | 4.5.0 | plans 1–3 | Published. The fleet update stopped at its third pilot: `Lint (Prettier)` failed on `docs/ci-kit.md`. |
 | 4.5.1 | #633 | Published. The three pilots and the other eight repositories merged their template update; `main` of the pilots stayed green. The updater could not push to one repository outside the release fleet (no write access for its token); that repository is not part of this migration. |
+| 4.5.2 | #635, #644, #645 | Published. The three pilots merged their template update first and their `main` stayed green; the other eight followed. The updater again could not push to the one repository outside the release fleet, so its own merge step was skipped and the pull requests were merged by hand. |
 
 A release pull request opened by the bot has its required checks waiting for approval. Closing and reopening it from a maintainer's account starts them.
 
@@ -131,7 +132,7 @@ Left for each repository's own flow pull request, as the roadmap lists them:
 | 3 | Fix before release | Passed | A fix merged into `dev` and cherry-picked with `-x` onto `release/0.2.0`: the guard fails on the pushed commit with `CIK-REL-008`, the refresh job commits `chore(release): refresh 0.2.0` and updates the notes in the pull request, the guard passes on that commit. |
 | 4 | Cancel and cut again | Passed | Pull request closed, branch deleted, next cut computes 0.2.0 again and lists the fix. |
 | 5 | Hotfix from `main` that touches a workflow file | Passed | `release/0.2.1` made by hand from `main` with a new workflow file: the refresh job writes the notes and opens `Release 0.2.1`; after the merge the App merges the back-merge, workflow file included (R3: with the Workflows permission the merge works; the rehearsal did not try without it). |
-| 10 | Back-merge with a red check | **Failed** | `Back-merge release 0.2.1` merged 4 seconds after it was opened; its own `ci / gate` failed 48 seconds later and `dev` was left red. See defect 6. To be repeated after the fix. |
+| 10 | Back-merge with a red check | Passed on the repeat with 4.5.2 | First run, on 4.5.1: failed. `Back-merge release 0.2.1` merged 4 seconds after it was opened; its own `ci / gate` failed 48 seconds later and `dev` was left red (defect 6). Repeat on 4.5.2 with release 0.4.1: the pull request stays open with a red `ci / gate` and auto-merge armed, `dev` stays green, and the job fails after 45 minutes with `CIK-REL-014`. A fix pushed to `back-merge/v0.4.1` turns the check green and the App merges the pull request 3 seconds later. |
 | 9 | Back-merge with a conflict | Passed | Hotfix 0.2.2 changes a line that `dev` changed too: the job fails with `CIK-REL-013`, the pull request carries the resolution steps, auto-merge stays armed. After the resolution is pushed the pull request merges itself, 2 seconds after its own `ci / gate` turned green. |
 | 6 | Hotfix while a release is open | Passed | With `Release 0.3.0` open and 0.2.2 released, a re-run of the guard fails with `CIK-REL-007`. After `main` is merged into `release/0.3.0` (the hotfix section placed on top by hand) the refresh job renders the notes against `v0.2.2` and puts the 0.3.0 section back on top. |
 
@@ -145,3 +146,16 @@ Two more observations, neither a defect:
 
 - **A hand edit of `release.yml` is refused.** A hotfix that changed the rendered workflow (to shorten the back-merge wait) failed `ci / plan` with `CIK-CORE-010`. The wait stays at the template's default in every repository.
 - **After a hotfix that conflicts with an open release, the next back-merge needs the conflict steps once.** `dev` (through the back-merge of the hotfix) and the release branch (through the merge of `main`) each resolve the same conflict, which leaves two merge bases. `git merge` joins them without a conflict, but GitHub reports the pull request as conflicting, so the job fails with `CIK-REL-013`. Running the four commands from the comment, with nothing to resolve, lets the pull request merge itself. Seen on `Back-merge release 0.3.0`.
+
+## The repeat with 4.5.2 (2026-12-14)
+
+4.5.2 carries the fixes of defects 6 and 7 (#644, #645). The sandbox took the template update by hand: its own update workflow refuses to push workflow-file changes with the Actions token (`CIK-CORE-031`), as designed. It then released 0.4.0 and 0.4.1 at `@v4.5.2`.
+
+| Observation | Evidence |
+|---|---|
+| A normal back-merge waits for its own checks | `Back-merge release 0.4.0`: the push run on `main` published `ci / gate` at 12:48:08; the pull request opened at 12:48:12 with the head `chore(release): back-merge 0.4.0`, a commit signed for the App whose only parent is the release merge; its own `ci / gate` finished at 12:49:41 and the App merged at 12:49:44. |
+| A red back-merge is held (scenario 10) | `Back-merge release 0.4.1`: opened at 12:54:09, `ci / gate` failed on its head, state blocked with auto-merge armed; the job ended at 13:39:14 with `CIK-REL-014 … was not merged within 45 minutes; auto-merge stays armed`. The fix was pushed at 13:39:57, `ci / gate` passed at 13:41:23, the App merged at 13:41:26. |
+| The marker stays out of the next release | A dry-run cut after both releases computes 0.4.2 from one commit, the pull request merged into `dev` after 0.4.0. No marker, back-merge, release or hotfix commit is listed. |
+| `doctor` is green for the operator | Exit 0, every check `ok`; `release app` reads "selected repositories, not verified: this token cannot list them; quokkify-release opened pull request #20 here". |
+
+**Phase 4 exit gate.** Scenarios 1 to 14 passed; scenario 10 on its repeat, after the fix was released as 4.5.2. Scenario 13 behaved differently from the roadmap's first expectation, with no effect on the profiles; the roadmap row is corrected. The outcomes of R1 to R5 and R8 are in section 8 of the design. The gate is met.
