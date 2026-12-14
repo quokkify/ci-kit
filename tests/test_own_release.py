@@ -127,8 +127,12 @@ class OwnReleaseWorkflowTests(unittest.TestCase):
         def pinned(value: object) -> object:
             return json.loads(re.sub(r"@(?:[0-9a-f]{40}|v99\.0\.0)\b", "@PIN", json.dumps(value)))
 
-        example = load_workflow(ROOT / "examples/release-branch.yml")
+        raw = (ROOT / "examples/release-branch.yml").read_text(encoding="utf-8")
+        example = yaml.safe_load(raw)
         self.assertEqual(pinned(example), pinned(self.template))
+        pins = re.findall(r"uses: quokkify/ci-kit/\.github/workflows/\S+@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$", raw, re.M)
+        self.assertEqual(len(pins), raw.count("uses: quokkify/ci-kit/"))
+        self.assertEqual(len(set(pins)), 1)
 
     def test_own_release_grants_what_each_local_job_requests(self) -> None:
         called = 0

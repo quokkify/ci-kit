@@ -145,10 +145,12 @@ class ReleaseGateTests(unittest.TestCase):
 
     def test_second_parent_subject_is_its_first_paragraph_joined_like_git_log(self):
         commit = {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}
-        wrapped = "chore(release):\n4.5.3\n\nbody"
-        fake = self.fake_api([], commit, {"commit": {"message": wrapped}})
-        with patch.object(gate, "api", side_effect=fake):
-            self.assertTrue(gate.is_release_merge(KIT, SHA))
+        for label, message in (("wrapped", "chore(release):\n4.5.3\n\nbody"),
+                               ("CRLF", "chore(release): 4.5.3\r\n\r\nbody"),
+                               ("CRLF wrapped", "chore(release):\r\n4.5.3\r\n\r\nbody")):
+            fake = self.fake_api([], commit, {"commit": {"message": message}})
+            with self.subTest(label), patch.object(gate, "api", side_effect=fake):
+                self.assertTrue(gate.is_release_merge(KIT, SHA))
 
     def test_human_second_parent_is_not_a_release(self):
         fake = self.fake_api([], {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}, {"commit": {"message": "fix: x"}})

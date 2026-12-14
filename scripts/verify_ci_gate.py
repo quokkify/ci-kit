@@ -180,6 +180,7 @@ def is_release_merge(repository: str, sha: str) -> bool:
 
 def _subject(message: str) -> str:
     """The commit subject as git's %s gives it: the first paragraph, its lines joined by single spaces."""
+    message = message.replace("\r\n", "\n").replace("\r", "\n")
     paragraph = re.split(r"\n[ \t]*\n", message.strip("\n"), maxsplit=1)[0]
     return " ".join(paragraph.split("\n")).strip()
 
