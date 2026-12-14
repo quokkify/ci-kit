@@ -174,9 +174,11 @@ wrong for two repositories (section 3). No tag → first release is `0.1.0`.
 
 **Commit range.** The first-parent history of `last_tag..<head>`. A merge commit M on it is
 either a back-merge or a feature PR that was merged with a merge commit instead of a squash
-(`dev` cannot forbid that, 5.4). M is a back-merge when its second parent adds no non-merge
-commit beyond its first parent and `last_tag` (`git rev-list --no-merges --max-count=1 M^2
---not M^1 last_tag` prints nothing): dropped, its content is already released. The rule reads
+(`dev` cannot forbid that, 5.4). M is a back-merge when every non-merge commit its second
+parent adds beyond its first parent and `last_tag` (`git log --no-merges --format=%s M^2
+--not M^1 last_tag`) has a generated subject, such as the marker commit of 5.5; an empty list
+counts too. Generated commits on the second-parent side are not new work. M is dropped, its
+content is already released. The rule reads
 content, not ancestry of `origin/main`: an ancestry test would also drop every merge-committed
 PR that already reached `main` (a range recomputed on `main`'s history comes out empty), while
 this one still drops a back-merge whose branch carries a conflict-resolution merge (5.5). Any
@@ -225,7 +227,8 @@ it to `prepare`, so the version and the notes come from one commit list; `refres
 the dedupe then drop.
 
 **Generated release commits.** Exactly these subjects are treated as generated and leave the
-range: the ones the commands write (`chore(release): X.Y.Z`, `chore(release): refresh X.Y.Z`),
+range: the ones the commands write (`chore(release): X.Y.Z`, `chore(release): refresh X.Y.Z`,
+`chore(release): back-merge X.Y.Z`),
 the ones a merged release or back-merge pull request takes once a merge commit is named by its
 pull request (`Release X.Y.Z (#N)`, `Back-merge release X.Y.Z (#N)`), and Release Please's own
 release commit subjects. A human commit with another `chore(release):` subject stays in the
@@ -420,8 +423,9 @@ stops shipping `.github/scripts/enrich_release_notes.py`. The core module's gene
    cut from another commit is refused with the same message, saying to delete the branch.
 4. Refuse unless `origin/main` is an ancestor of the run's commit ("back-merge pending", with
    the link of an open back-merge PR from this repository; without one: re-run the back-merge
-   job of the last Release run, or create `back-merge/vX.Y.Z` at `origin/main`, open its PR
-   into `dev` and merge it with a merge commit).
+   job of the last Release run, or create `back-merge/vX.Y.Z` at `origin/main` with an empty
+   commit `chore(release): back-merge X.Y.Z` on top, open its PR into `dev` and merge it with
+   a merge commit).
 5. Refuse if tag `vX.Y.Z` exists.
 6. `dry-run`: write version, commit list and rendered notes to the job summary; stop.
 7. Run `prepare` on the `dev` head; commit `chore(release): X.Y.Z` as the App; create
@@ -637,15 +641,23 @@ Snapshots have their own concurrency group and never create tags or GitHub Relea
 
 ### 5.5 Back-merge automation
 
-Head is a dedicated branch **`back-merge/vX.Y.Z`** created at the release SHA, not `main`
-itself: a conflict can then be resolved by pushing to that branch, and delete-on-merge
-removes it without ever touching `main`. Its merge commit makes `main` an ancestor of `dev`,
-which is the invariant `cut` and `guard` check.
+Head is a dedicated branch **`back-merge/vX.Y.Z`**, not `main` itself: a conflict can then be
+resolved by pushing to that branch, and delete-on-merge removes it without ever touching
+`main`. The branch starts with a marker commit `chore(release): back-merge X.Y.Z` on top of
+the release SHA, with the release commit's tree and no other change. Required checks are bound
+to the head commit, and the push to `main` already published them on the release commit; a
+branch at the release SHA would be green at once. In the rehearsal the pull request merged 4
+seconds after it opened, and its own run failed afterwards. Its merge commit makes `main` an
+ancestor of `dev`, which is the invariant `cut` and `guard` check.
 
 `ci-kit release back-merge` is a state machine; each run starts from the top:
 
 1. Release SHA already an ancestor of `origin/dev` → done.
-2. Ensure branch `back-merge/vX.Y.Z` at the release SHA (create ref through the API).
+2. Ensure branch `back-merge/vX.Y.Z` with its marker commit: create the commit through the
+   API (the release commit's tree, the release SHA as only parent, no author, so GitHub signs
+   it for the App) and the ref at it. A branch left exactly at the release SHA is moved to
+   a new marker commit (`PATCH` without `force`). A branch that holds the release SHA and more
+   (a conflict resolution) is kept. A branch without the release SHA is `CIK-REL-012`.
 3. Ensure an open PR `Back-merge release X.Y.Z` → `dev` (reuse an existing one whose head
    repository is this repository). Its body says that the release automation merges it with
    a merge commit and that it must not be squashed or rebased.
@@ -690,7 +702,7 @@ The App performs the merge, so the push to `dev` starts workflows (including the
 | … tag created, Release failed | tag, no Release | yes (tag at same SHA is accepted) | re-run |
 | `publish` | tag + Release, artifact missing; back-merge not started | consumer-defined; must be re-runnable | re-run the job (back-merge follows); later `workflow_dispatch` with the tag; if it can never succeed, release the next patch through a hotfix, whose back-merge carries both. Never move or reuse a tag |
 | `fleet-update` (ci-kit) | released, consumers not updated | yes | re-run; the weekly write run is the net |
-| `back-merge` | released; `dev` lacks the release commit | yes | re-run; or create `back-merge/vX.Y.Z` at `origin/main` and open its PR into `dev` by hand (merge commit) |
+| `back-merge` | released; `dev` lacks the release commit | yes | re-run; or create `back-merge/vX.Y.Z` at `origin/main`, add an empty commit `chore(release): back-merge X.Y.Z`, push, and open its PR into `dev` by hand (merge commit); a branch at the release commit would merge before its own checks ran |
 
 Reference semantics, mapped: *cancel* = close the PR, delete `release/X.Y.Z`; the next cut
 computes the same version. *Fix before release* = fix PR into `dev`, `git cherry-pick -x`
@@ -1195,3 +1207,10 @@ Follow-ups left out of Plan 3:
 | Plan 3 gained Task 9 (guard without a token, the guide's prerequisites) and Task 10 (the back-merge out of `flow.py`) | Plan 3 | items the Plan 2 reviews deferred to Plan 3 |
 | Remaining Plan 2 review items stay out of Plan 3 | — | each waits for the rehearsal, the renderer cleanup or a first consumer |
 | Rehearsal list gains four migration and `doctor` assumptions; follow-ups listed | 5.9 item 6; 8 | each decides whether a run can finish or `doctor` can be green |
+
+## Amendments after the rehearsal (2026-12-14)
+
+| What changed | Section | Why |
+|---|---|---|
+| The back-merge branch starts with a marker commit `chore(release): back-merge X.Y.Z` on top of the release commit | 5.5 | required checks are bound to the head commit, and the push to `main` had already published them on the release commit; the pull request merged 4 seconds after it opened, and its own run failed afterwards |
+| A back-merge is recognised when every non-merge commit its branch adds has a generated subject, not when it adds none | 5.1 Commit range | the marker commit is a new non-merge commit on every back-merge branch; without the change each back-merge fell through to a pull request lookup and could leak into the range |

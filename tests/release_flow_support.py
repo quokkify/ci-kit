@@ -184,6 +184,8 @@ class StatefulGh:
         self.releases: dict[str, dict] = {}
         self.pr_script: dict[int, list[dict]] = {}
         self.fail: dict[tuple[str, str], ReleaseError] = {}
+        # An answer returned verbatim for (method, path), to simulate an API reply of an unexpected shape.
+        self.answers: dict[tuple[str, str], Any] = {}
         # Refs under these prefixes are left out of matching-refs answers, as a ref created concurrently would be.
         self.hidden_matching_refs: tuple[str, ...] = ()
         # Set to a message to make enablePullRequestAutoMerge fail the way `Gh` reports a GraphQL error.
@@ -204,6 +206,8 @@ class StatefulGh:
         self.calls.append((method, path, None if payload is None else dict(payload)))
         if (method, path) in self.fail:
             raise self.fail[(method, path)]
+        if (method, path) in self.answers:
+            return copy.deepcopy(self.answers[(method, path)])
         self._follow_heads()
         if method == "GET" and payload is not None:
             raise ReleaseError(f"gh api GET {path} cannot carry a payload")
@@ -231,6 +235,9 @@ class StatefulGh:
         return [
             (r"GET git/ref/(.+)", self._get_ref),
             (r"POST git/refs", self._create_ref),
+            (r"PATCH git/refs/(.+)", self._update_ref),
+            (r"GET git/commits/([0-9a-f]{40})", self._get_commit),
+            (r"POST git/commits", self._create_commit),
             (r"GET git/matching-refs/(.*)", self._matching_refs),
             (r"GET pulls", self._list_pulls),
             (r"POST pulls", self._create_pull),
@@ -260,6 +267,30 @@ class StatefulGh:
             raise _unprocessable(method, path)
         git(self.origin.path, "update-ref", ref, sha, "")
         return self._ref_object(ref, sha)
+
+    def _update_ref(self, method, path, query, payload, name):
+        """Without `force`, only a fast-forward, as on GitHub."""
+        ref, sha = f"refs/{name}", payload["sha"]
+        current = self.origin.rev_or_none(ref)
+        if current is None or self.origin.rev_or_none(sha) is None:
+            raise _unprocessable(method, path)
+        fast_forward = _git_raw(self.origin.path, "merge-base", "--is-ancestor", current, sha, check=False)
+        if not payload.get("force", False) and fast_forward.returncode != 0:
+            raise _unprocessable(method, path)
+        git(self.origin.path, "update-ref", ref, sha, current)
+        return self._ref_object(ref, sha)
+
+    def _get_commit(self, method, path, query, payload, sha):
+        if self.origin.rev_or_none(sha) is None:
+            raise _not_found(method, path)
+        return {"sha": sha, "tree": {"sha": git(self.origin.path, "rev-parse", f"{sha}^{{tree}}")}}
+
+    def _create_commit(self, method, path, query, payload):
+        if set(payload) != {"message", "tree", "parents"}:
+            raise AssertionError(f"a commit made for the App carries no author or committer: {sorted(payload)}")
+        parents = [part for parent in payload["parents"] for part in ("-p", parent)]
+        made = _git_raw(self.origin.path, "commit-tree", payload["tree"], *parents, "-m", payload["message"])
+        return {"sha": made.stdout.strip(), "tree": {"sha": payload["tree"]}}
 
     def _matching_refs(self, method, path, query, payload, prefix):
         out = git(self.origin.path, "for-each-ref", "--format=%(refname) %(objectname)", "refs/")
