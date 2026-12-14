@@ -353,11 +353,24 @@ def _published_contexts(reader: _Reader) -> list[Check]:
     return [Check(name, "ok", f"{dev_detail}; {branch_model.GUARD_CONTEXT} on #{release.get('number')}")]
 
 
+def _app_pull_number(reader: _Reader, slug: Any) -> Any | None:
+    """The number of a recent pull request opened by the App, or None."""
+    path = f"{reader.base}/pulls?state=all&sort=updated&direction=desc&per_page={PAGE_SIZE}"
+    pulls = reader.get(path, "the recent pull requests")
+    if not isinstance(pulls, list):
+        raise ReleaseError("unexpected answer reading the recent pull requests")
+    bot = f"{slug}[bot]".casefold()
+    return next((pull.get("number") for pull in pulls
+                 if isinstance(pull, dict) and isinstance(pull.get("user"), dict)
+                 and str(pull["user"].get("login")).casefold() == bot), None)
+
+
 def _release_app(reader: _Reader) -> list[Check]:
     name = "release app"
     owner = reader.repository.split("/", 1)[0]
     problems: list[str] = []
     notes: list[str] = []
+    warnings: list[str] = []
     unknown: list[Check] = []
 
     def read(callback: Callable[[], None]) -> None:
@@ -400,8 +413,20 @@ def _release_app(reader: _Reader) -> list[Check]:
             problems.append(f"installation {slug} is suspended")
             return
         if found.get("repository_selection") == "selected":
-            repositories = reader.all(f"user/installations/{found.get('id')}/repositories?per_page={PAGE_SIZE}",
-                                      f"the repositories of installation {slug}", "repositories")
+            try:
+                repositories = reader.all(f"user/installations/{found.get('id')}/repositories?per_page={PAGE_SIZE}",
+                                          f"the repositories of installation {slug}", "repositories")
+            except _Unreadable as refusal:
+                if refusal.status not in (403, 404):
+                    raise
+                number = _app_pull_number(reader, slug)
+                if number is None:
+                    warnings.append(f"installation {slug}: this token cannot list its repositories and {slug} has "
+                                    "opened no pull request here yet: expected until the first release pull request")
+                else:
+                    notes.append(f"installation {slug} (selected repositories; not listable with this token, "
+                                 f"shown by pull request #{number} that it opened)")
+                return
             if not any(isinstance(item, dict) and str(item.get("full_name")).casefold() == reader.repository.casefold()
                        for item in repositories):
                 problems.append(f"installation {slug} is not installed on {reader.repository}")
@@ -418,6 +443,8 @@ def _release_app(reader: _Reader) -> list[Check]:
         return [Check(name, "fail", "; ".join(problems + [item.detail for item in unknown]))]
     if unknown:
         return [Check(name, "unknown", "; ".join(item.detail for item in unknown))]
+    if warnings:
+        return [Check(name, "warn", "; ".join([", ".join(notes), *warnings]))]
     return [Check(name, "ok", ", ".join(notes))]
 
 

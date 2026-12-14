@@ -36,6 +36,8 @@ DECLARATION = f"{R}/contents/.ci/modules/release.yml?ref=dev"
 RELEASE_PLEASE = f"{R}/contents/.github/release-please?ref=dev"
 INSTALLATIONS = "orgs/acme/installations?per_page=100"
 COMPARE = f"{R}/compare/dev...main"
+APP_REPOSITORIES = "user/installations/55/repositories?per_page=100"
+APP_PULLS = f"{R}/pulls?state=all&sort=updated&direction=desc&per_page=100"
 OPEN_DEV_PULLS = f"{R}/pulls?state=open&base=dev&per_page=100"
 RULESET_IDS = {"dev": 11, "main": 12, "release": 13, "tags": 14}
 CHECKS = {"dev": ["Validate"], "main": ["Validate", branch_model.GUARD_CONTEXT], "release": [], "tags": []}
@@ -470,6 +472,45 @@ class ReleaseDoctorTest(unittest.TestCase):
         item = check(responses, "release app")
         self.assertEqual(item.status, "fail")
         self.assertIn("not installed on acme/widgets", item.detail)
+
+    def refused_listing(self, pulls):
+        responses = healthy()
+        responses[("GET", INSTALLATIONS)]["installations"][1]["repository_selection"] = "selected"
+        responses[("GET", APP_REPOSITORIES)] = forbidden()
+        responses[("GET", APP_PULLS)] = pulls
+        return responses
+
+    def test_refused_listing_is_proved_by_a_pull_request_of_the_app(self):
+        responses = self.refused_listing([
+            {"number": 9, "user": {"login": "someone"}},
+            {"number": 7, "user": {"login": "acme-release[bot]"}},
+        ])
+        item = check(responses, "release app")
+        self.assertEqual(item.status, "ok")
+        self.assertIn("not listable with this token", item.detail)
+        self.assertIn("pull request #7", item.detail)
+        self.assertEqual(run(responses)[0], 0)
+
+    def test_refused_listing_without_a_pull_request_of_the_app_warns(self):
+        responses = self.refused_listing([{"number": 9, "user": {"login": "other-app[bot]"}}, {"number": 3}])
+        item = check(responses, "release app")
+        self.assertEqual(item.status, "warn")
+        self.assertIn("acme-release has opened no pull request here yet", item.detail)
+        self.assertIn("expected until the first release pull request", item.detail)
+        self.assertEqual(run(responses)[0], 0)
+
+    def test_refused_listing_and_unreadable_pull_requests_is_unknown(self):
+        item = check(self.refused_listing(forbidden()), "release app")
+        self.assertEqual(item.status, "unknown")
+        self.assertIn("token cannot read", item.detail)
+        self.assertEqual(run(self.refused_listing(forbidden()))[0], 1)
+
+    def test_refused_listing_does_not_hide_a_missing_secret(self):
+        responses = self.refused_listing([])
+        responses[("GET", f"{R}/actions/organization-secrets?per_page=100")] = {"secrets": []}
+        item = check(responses, "release app")
+        self.assertEqual(item.status, "fail")
+        self.assertIn("RELEASE_APP_PRIVATE_KEY missing", item.detail)
 
     def test_other_active_ruleset_on_default_branch_warns(self):
         responses = healthy()

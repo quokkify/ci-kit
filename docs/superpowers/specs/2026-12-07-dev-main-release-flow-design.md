@@ -1111,7 +1111,7 @@ Migration and `doctor` assumptions, settled in the sandbox before the first real
 | The readback of a tag ruleset's `update` rule carries `parameters.update_allows_fetch_and_merge` | the reconciler and `doctor` read a missing flag as `false`, so they would not see a fetch-and-merge setting reported in another shape |
 | The guard's check context is exactly `Release guard / verify` | `main` requires a check that never arrives and no release PR can merge |
 | `PUT /rulesets/{id}` accepts a body with `enforcement` alone | the old ruleset cannot be disabled or re-enabled by the tool: a rejected body refuses with nothing changed; a body accepted with another result refuses after the write (the read-back enforcement is not the one sent, or the rule types changed, named before and after), and the ruleset is repaired by hand |
-| `user/installations/{id}/repositories` answers for the operator's login | `release app` is `unknown` and `doctor` exits 1 for every repository on a selected-repositories installation |
+| `user/installations/{id}/repositories` answers for the operator's login | `release app` falls back to a pull request in the repository opened by `<app_slug>[bot]`: found, the check is `ok` and names the pull request; not found, it is a `warn` (expected until the first release pull request) and `doctor` still exits 0. Measured false on 2026-12-14 for a `gh` login: GitHub answers 403. A listable installation without the repository is still a `fail` |
 
 Measured on a throwaway repository before the first real `--apply` (2026-12-11): after an
 accepted `PATCH` of the merge settings, whose answer already carries the new values, `GET
