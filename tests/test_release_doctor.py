@@ -487,6 +487,7 @@ class ReleaseDoctorTest(unittest.TestCase):
         ])
         item = check(responses, "release app")
         self.assertEqual(item.status, "ok")
+        self.assertIn("not verified", item.detail)
         self.assertIn("this token cannot list them; acme-release opened pull request #7 here", item.detail)
         self.assertEqual(run(responses)[0], 0)
 

@@ -934,7 +934,7 @@ answer a check cannot handle is `unknown` for that check only. The checks:
 - `release app`: `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` exist, an installation
   with that Client ID is present, not suspended, and includes the repository. When GitHub
   refuses the repository listing to the operator's token (403 or 404), a pull request opened by
-  `<app_slug>[bot]` stands in (`ok`, saying the listing was not possible); none among the
+  `<app_slug>[bot]` stands in (`ok`, marked as not verified); none among the
   recent ones is a `warn`.
 - `main ancestor of dev`; a failure names the open back-merge PRs.
 - `other rulesets`: a `warn` for every ruleset outside the flow whose rules apply to `main`

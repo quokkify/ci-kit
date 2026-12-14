@@ -425,7 +425,7 @@ def _release_app(reader: _Reader) -> list[Check]:
                                     f"last {PAGE_SIZE} updated pull requests here was opened by {slug} "
                                     "(expected until the first release pull request)")
                 else:
-                    notes.append(f"installation {slug} (selected repositories; this token cannot list them; "
+                    notes.append(f"installation {slug} (selected repositories, not verified: this token cannot list them; "
                                  f"{slug} opened pull request #{number} here)")
                 return
             if not any(isinstance(item, dict) and str(item.get("full_name")).casefold() == reader.repository.casefold()
