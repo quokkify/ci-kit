@@ -2186,11 +2186,16 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
     publisher_input = ((triggers or {}).get("workflow_call", {}).get("inputs", {}) or {}).get("publisher", {})
     if (publisher_input.get("type"), publisher_input.get("default"), publisher_input.get("required", False)) != ("string", "action", False):
         errors.append("Allure Pages publisher input must be an optional string defaulting to action")
+    gate_script = """case "$PUBLISHER" in
+  action|plugin) ;;
+  *) echo "::error::publisher must be 'action' or 'plugin'."; exit 1 ;;
+esac
+"""
     gate = steps[0] if steps else {}
     if (gate.get("name") != "Validate publisher input" or "if" in gate or "uses" in gate
             or gate.get("env") != {"PUBLISHER": "${{ inputs.publisher }}"}
             or "${{" in str(gate.get("run", ""))
-            or not all(token in str(gate.get("run", "")) for token in ("action|plugin) ;;", "exit 1"))):
+            or gate.get("run") != gate_script):
         errors.append("Allure Pages must validate the publisher input in an unconditional first step")
     names = [step.get("name") for step in steps]
     recheck = names.index("Revalidate source immediately before publication") if "Revalidate source immediately before publication" in names else -1
@@ -2276,6 +2281,8 @@ def allure_pages_negative_probes(path: Path) -> list[str]:
                                   "validate the publisher input"),
         "gate step accepts anything": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("run", "true"),
                                        "validate the publisher input"),
+        "gate step comments out its exit": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("run", 'case "$PUBLISHER" in\n  action|plugin) ;;\n  *) true ;;\nesac # exit 1\n'),
+                                            "validate the publisher input"),
         "gate step interpolates": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("run", step(w, "Validate publisher input")["run"] + "\necho ${{ inputs.publisher }}"),
                                    "validate the publisher input"),
         "action step loses its publisher gate": (lambda w: step(w, "Publish Allure HTML to GitHub Pages").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' }}"),
