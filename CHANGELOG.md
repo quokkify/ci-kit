@@ -2,21 +2,31 @@
 
 ## [4.5.2](https://github.com/quokkify/ci-kit/compare/v4.5.1...v4.5.2) (2026-12-14)
 
+<!-- project-toolkit:release-notes v2 -->
+**At a glance:** 3 fixed · 6 internal
 
-### 🐛 Bug Fixes
+### 🐛 Fixed
 
-* **doctor:** pass when the release App is on selected repositories ([#645](https://github.com/quokkify/ci-kit/issues/645)) ([cf37e9b](https://github.com/quokkify/ci-kit/commit/cf37e9b2d09abaee44f0aafb9cb991a21638b2ed))
-* **migration:** stop the settings step from refusing applied settings ([#635](https://github.com/quokkify/ci-kit/issues/635)) ([f3f214a](https://github.com/quokkify/ci-kit/commit/f3f214a749e5aac9749c842aaf0984092154f827))
-* **release:** make a back-merge wait for its own checks ([#644](https://github.com/quokkify/ci-kit/issues/644)) ([ad1fe73](https://github.com/quokkify/ci-kit/commit/ad1fe73172e71d506a4acd38703caec13033fe54))
+- **doctor:** pass when the release App is on selected repositories — `ci-kit release doctor` exited 1 for every repository when the release App is installed on selected repositories: GitHub refuses the installation's repository list to a personal login. The `release app` check now accepts a pull request opened by the App, and warns until the first one exists. ([#645](https://github.com/quokkify/ci-kit/pull/645))
+- **migration:** stop the settings step from refusing applied settings — `scripts/migrate_release_flow.py --apply` stopped at the `settings` step with "readback differs" although GitHub had applied the settings, and `--rollback` could not restore GitHub's default squash title. The script now waits out the read lag and restores the squash title with its message. ([#635](https://github.com/quokkify/ci-kit/pull/635))
+- **release:** make a back-merge wait for its own checks — A back-merge pull request could merge seconds after it opened, before its own checks ran: its head was the release commit, which `main` had already checked. The branch now starts with a commit of its own, so a failing check keeps the pull request open instead of turning `dev` red. ([#644](https://github.com/quokkify/ci-kit/pull/644))
 
+<details><summary>Internal changes (6 PRs)</summary>
 
-### 📦 Dependencies
+**Dependencies**
 
-* **corepack:** update corepack to v0.37.0 ([#640](https://github.com/quokkify/ci-kit/issues/640)) ([7a56573](https://github.com/quokkify/ci-kit/commit/7a565734637ec4847cbe63feb48d8a216c133fac))
-* **github-actions:** update github actions non-major updates ([#642](https://github.com/quokkify/ci-kit/issues/642)) ([688f731](https://github.com/quokkify/ci-kit/commit/688f731c1f9caf116b8c1d726de79405ccb05ec8))
-* **renovate:** update renovate to v45.28.5 ([#631](https://github.com/quokkify/ci-kit/issues/631)) ([86b6611](https://github.com/quokkify/ci-kit/commit/86b6611ef19c1942ee57a8ad2b48e0bec6036bfb))
-* **renovate:** update the shared presets to v0.7.0 ([#638](https://github.com/quokkify/ci-kit/issues/638)) ([bad0562](https://github.com/quokkify/ci-kit/commit/bad05623d06d3ebeaafdd1db96ee0491969e3e30))
-* **uv:** update uv to v0.13.13 ([#628](https://github.com/quokkify/ci-kit/issues/628)) ([9dd922d](https://github.com/quokkify/ci-kit/commit/9dd922d7f48fdd91dda450c48799aacd97c5737c))
+- actions/setup-node v7.1.0 → v7.2.0 ([#642](https://github.com/quokkify/ci-kit/pull/642))
+- corepack 0.36.0 → 0.37.0 ([#640](https://github.com/quokkify/ci-kit/pull/640))
+- node 24.22.3 → 24.23.0 ([#642](https://github.com/quokkify/ci-kit/pull/642))
+- renovate 45.17.1 → 45.28.5 ([#631](https://github.com/quokkify/ci-kit/pull/631))
+- uv 0.13.10 → 0.13.13 ([#628](https://github.com/quokkify/ci-kit/pull/628))
+
+**Maintenance**
+
+- **renovate:** update the shared presets to v0.7.0 ([#638](https://github.com/quokkify/ci-kit/pull/638))
+- update quokkify/ci-kit to v4.5.1 ([#639](https://github.com/quokkify/ci-kit/pull/639))
+
+</details>
 
 ## [4.5.1](https://github.com/quokkify/ci-kit/compare/v4.5.0...v4.5.1) (2026-12-11)
 
