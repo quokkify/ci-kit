@@ -56,7 +56,7 @@ Needed before phase 4. Only the organization owner can do them.
 | 10 | Back-merge with a red check | The job fails red at the timeout; after the fix the PR merges by itself | — |
 | 11 | Re-run of every job; double dispatch of the cut | No duplicate tag, release, PR or commit | — |
 | 12 | Organization secret and variable readable from the public sandbox; the value of `RELEASE_APP_CLIENT_ID`, the App's Client ID, passed by the workflows to the token action's `client-id` input | The App token is minted. If it is not, check that the variable holds the Client ID, not the numeric App ID, and repeat | R4 |
-| 13 | `evaluate` enforcement on a flow ruleset | Refused, as the free plan documents; the profiles go from dry run to active | — |
+| 13 | `evaluate` enforcement on a flow ruleset | Accepted on a public repository (the rehearsal measured it; this row first expected a refusal); the profiles do not use it and go from dry run to active | — |
 | 14 | `merge_commit_title` and `squash_merge_commit_title` set through the API | Read back as `PR_TITLE` | R8 |
 
 R6 (Maven Central accepts `dev-SNAPSHOT`) and R7 (hosted Renovate follows the default-branch switch and adopts retargeted PRs) cannot be shown in the sandbox. They are gates of phase 6.
