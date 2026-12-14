@@ -66,7 +66,8 @@
       "matchManagers": ["github-actions"],
       "matchFileNames": [".github/workflows/allure-pages.yml"],
       "matchDepNames": ["node"],
-      "matchDatasources": ["node-version"],
+      "matchPackageNames": ["actions/node-versions"],
+      "matchDatasources": ["github-releases"],
       "enabled": false
     },
     {
