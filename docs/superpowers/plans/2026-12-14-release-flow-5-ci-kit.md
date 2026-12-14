@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-dev-main-release-flow-design.md` (5.2 is the core; 5.1, 5.4–5.8, 5.9, 8 and both amendment tables). Roadmap: `docs/superpowers/plans/2026-12-07-release-flow-4-rollout-roadmap.md`, "Phase 5".
 
-**Entry gate:** phase 4 exit gate recorded; ci-kit 4.5.2 released through Release Please (tag `v4.5.2`, GitHub Release, its Release Please pull request merged). 4.5.2 carries the back-merge marker commit: `back-merge/vX.Y.Z` starts with `chore(release): back-merge X.Y.Z` on top of the release commit, so the back-merge pull request has a head of its own and waits for its own checks.
+**Entry gate:** phase 4 exit gate recorded; ci-kit 4.5.2 released through Release Please (tag `v4.5.2`, GitHub Release, its Release Please pull request merged). 4.5.2 carries the back-merge marker commit: `back-merge/vX.Y.Z` starts with `chore(release): back-merge X.Y.Z` on top of the release commit, so the back-merge pull request has a head of its own and waits for its own checks. 4.5.2 also lets `doctor` accept a pull request opened by the release App as proof of installation when the operator's token cannot list the installation's repositories.
 
 ## Global Constraints
 
@@ -46,6 +46,7 @@ Copied from the design where they bind this phase:
 - Trunk pull request title: `ci(release): release ci-kit through the dev to main branch flow`. `ci` is not a release type, so the trunk change alone does not cause a release; the flow pull request (`chore: …`) does.
 - `examples/release-single.yml` and `examples/release-components.yml` stay (consumers on Release Please use them until v5.0.0) and get a one-line header saying so; `examples/release-branch.yml` is added.
 - The forward migration report (it holds `settings_before`, which the rollback needs) is pasted into the phase-5 pull request as a comment.
+- The pilots' update pull requests of the first new-flow release are merged in this phase once their checks pass, as phase 4 did for 4.5.0: the update changes no behaviour (`release_flow: release-please` stays), and phase 6 then starts from the current template.
 
 ## Review Focus
 
@@ -254,7 +255,7 @@ The owner runs these steps with admin credentials: `export GH_TOKEN="$(gh auth t
    Paste `../ci-kit-migration.json` into the phase-5 pull request as a comment: its `settings_before` is the only record of the old merge settings. Read back: the default branch is `dev`; the rulesets list shows four `ci-kit/flow/*` rulesets `active` and `main` `disabled`.
 5. **Flow pull request into `dev`.** From `dev`: branch `chore/drop-own-release-please`, `git rm -r .github/release-please/`, commit and open a pull request into `dev` titled `chore: remove ci-kit's own Release Please configuration`. Its body says it is runbook step 7 of design 5.8. Squash-merge it after the required checks pass. Stop if any check fails: Task 2 promised that nothing reads these files.
 6. **Re-run the dry run.** The command of step 3 without `--close-release-please`. Expected: exit 0; every step `done`; `flow-pr` reads `dev carries .ci/modules/release.yml (no Copier answers)`; `next` done.
-7. **Doctor.** `PYTHONPATH=tools python -m ci_kit.cli release doctor --repository quokkify/ci-kit`. Expected: every check `ok`, except `release app` `unknown` under a personal `gh` login (not a failure), and `published contexts` `warn` for the guard until the first release pull request. It exits 1 because of the `unknown`. Stop on any `fail`, or on an `unknown` other than `release app`.
+7. **Doctor.** `PYTHONPATH=tools python -m ci_kit.cli release doctor --repository quokkify/ci-kit`. Expected: exit 0; every check `ok`, except two `warn` lines that last until the first release pull request: `release app` (the token cannot list the installation's repositories and the App has opened no pull request here yet) and `published contexts` (the guard). Stop on any `fail` or `unknown`.
 8. **Dry-run cut.** `gh workflow run Release --repo quokkify/ci-kit --ref dev -f dry-run=true`, then `gh run watch` on it. The job summary shows a version above 4.5.2 (patch unless a `feat` or breaking commit is listed), a commit list that starts after `v4.5.2` and includes the flow pull request, and rendered notes. Stop if the list holds a commit that 4.5.2 released or the version is not above 4.5.2.
 
 # Part C — The first new-flow release and the exit gate
@@ -263,7 +264,7 @@ The owner runs these steps with admin credentials: `export GH_TOKEN="$(gh auth t
 2. **Review and merge.** Read the notes in the pull request. Merge with a merge commit (the only method `ci-kit/flow/main` allows).
 3. **Watch the Release run on `main`.** `verify-release` logs that it waited for `validate-toolkit.yml` and `codeql.yml` push runs for the merge SHA, then succeeds; `tag-release` reports `released=true`; `fleet-update` and `back-merge` start side by side.
 4. **Back-merge.** `back-merge/vX.Y.Z` holds the release commit plus `chore(release): back-merge X.Y.Z`; pull request `Back-merge release X.Y.Z` into `dev` with auto-merge armed (method merge); it merges after its checks, without a person.
-5. **Fleet.** The fleet job opens or updates `automation/copier-template-update` pull requests in `gh-pages-subdir-action`, `skills` and `q4j`. The job may end red on the two repositories its token cannot reach; that is not this gate. Merging the pilots' pull requests is routine owner work after their checks pass, not part of the gate.
+5. **Fleet.** The fleet job opens or updates `automation/copier-template-update` pull requests in `gh-pages-subdir-action`, `skills` and `q4j`. The job may end red on the two repositories its token cannot reach; that is not this gate. Merging the pilots' pull requests follows once their checks pass; it is not part of the gate.
 
 **Exit gate.** Every item is an observable fact; record each with its evidence (a command and its output, or a link) in the phase-5 pull request.
 
@@ -273,7 +274,7 @@ The owner runs these steps with admin credentials: `export GH_TOKEN="$(gh auth t
 - [ ] 4. In each pilot, `gh pr list --repo quokkify/<pilot> --head automation/copier-template-update --json number,url` names an open pull request, and `gh api "repos/quokkify/<pilot>/contents/.copier-answers.core.yml?ref=automation/copier-template-update" --jq .content | base64 -d` contains `_commit: vX.Y.Z`.
 - [ ] 5. The back-merge merged by itself, after its own checks: `gh pr view <back-merge PR> --json mergedBy,mergedAt,headRefOid,commits` shows the release App's bot as `mergedBy`; the head is the `chore(release): back-merge X.Y.Z` commit; the `Validate toolkit` pull request run for that head completed with success before `mergedAt` (`gh run list --repo quokkify/ci-kit --commit <headRefOid> --json name,event,conclusion,updatedAt`).
 - [ ] 6. `git fetch origin && git merge-base --is-ancestor vX.Y.Z origin/dev` exits 0, and a `Validate toolkit` push run exists on `dev` for the back-merge's merge commit.
-- [ ] 7. `doctor` as in Part B step 7, now with `published contexts` `ok`. `release app` may stay `unknown` under a personal login; the substitute evidence is the successful `Mint release token` step of `tag-release` in this run.
+- [ ] 7. `doctor` as in Part B step 7 exits 0 with every check `ok`: `published contexts` names the release pull request, and `release app` names a pull request the App opened.
 - [ ] 8. A dry-run cut on `dev` after the back-merge lists none of `chore(release): X.Y.Z`, `chore(release): back-merge X.Y.Z`, `Release X.Y.Z (#N)`, `Back-merge release X.Y.Z (#N)`, or it ends with `nothing to release`.
 
 **Rollback.** Use it when the flow cannot release ci-kit. A defect in a release is rolled forward through a hotfix instead (5.6).
@@ -282,8 +283,3 @@ The owner runs these steps with admin credentials: `export GH_TOKEN="$(gh auth t
 2. **[settings]** The same with `--apply`. `merge-dev` opens `dev → main`: merge it with a merge commit (the merge settings are restored only after this step). Run `--apply` again: `merge-dev` and `settings` done; `manual` pending (Task 4).
 3. Open one pull request into `main` that reverts the trunk pull request and the flow pull request (`git revert` of both squash commits). If a new-flow release happened, set `.github/release-please/manifest.json` to `{".": "X.Y.Z"}` of the latest tag in the same pull request, so Release Please continues from it. Merge it.
 4. Run the rollback once more with `--apply`: exit 0, `manual` done. Left behind by design: `dev`, three disabled flow rulesets, `ci-kit/flow/tags`, the closed Release Please pull request and its deleted branches, and every new-flow tag.
-
-## Open questions
-
-1. **`doctor`'s `release app` check under a personal login.** It reads `unknown`, so `doctor` can never exit 0 for the operator. Recommendation: accept it for this phase, with the substitute evidence of exit gate item 7; settle the exit-code policy for `unknown` on `release app` in phase 7, where "doctor green for all 12" is the gate.
-2. **Pilots' update pull requests for the first new-flow release.** Merge them in phase 5 or leave them for phase 6? Recommendation: merge them in phase 5 after their checks pass, as phase 4 did for 4.5.0. The update changes no behaviour (`release_flow: release-please` stays), and phase 6 then starts from the current template.
