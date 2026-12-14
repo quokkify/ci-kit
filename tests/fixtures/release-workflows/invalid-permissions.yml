@@ -1,22 +1,113 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      version:
+        type: string
+        default: ""
+        description: Exact X.Y.Z; overrides bump
+      dry-run:
+        type: boolean
+        default: false
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+    branches: [main]
 
 permissions:
-  contents: read
-  pull-requests: write
+  actions: read
+  contents: write
 
 concurrency:
-  group: release-${{ github.workflow }}-${{ github.repository }}
+  group: release-${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    uses: ./.github/workflows/release-please.yml
+  create-release-branch:
+    if: github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-branch.yml
     with:
-      mode: manifest
-      config-file: .github/release-please/config.json
-      manifest-file: .github/release-please/manifest.json
+      mode: cut
+      bump: ${{ inputs.bump }}
+      version: ${{ inputs.version }}
+      dry-run: ${{ inputs.dry-run }}
+      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  refresh-release-branch:
+    if: startsWith(github.ref, 'refs/heads/release/') && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release):'))) && !inputs.dry-run
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-branch.yml
+    with:
+      mode: refresh
+      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  release-guard:
+    name: Release guard
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-guard.yml
+  verify-release:
+    name: Verify CI for the release merge
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Wait for validation and CodeQL on the release merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: python scripts/verify_ci_gate.py --repository "$RELEASE_REPOSITORY" --sha "$RELEASE_SHA" --release-merge --timeout 1800
+  tag-release:
+    needs: verify-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-tag.yml
+    with:
+      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  # Chained in the same run on purpose: the tag is created inside this run with
+  # the App token, and chaining keeps the fleet on the verified tag.
+  fleet-update:
+    name: Propagate the new template version to consumers
+    needs: [tag-release]
+    if: needs.tag-release.outputs.released == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/copier-fleet-auto-update.yml
+    with:
+      template-ref: ${{ needs.tag-release.outputs.tag }}
+    secrets:
+      FLEET_UPDATE_TOKEN: ${{ secrets.FLEET_UPDATE_TOKEN }}
+  back-merge:
+    needs: tag-release
+    if: needs.tag-release.outputs.released == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-back-merge.yml
+    with:
+      tag: ${{ needs.tag-release.outputs.tag }}
+      sha: ${{ needs.tag-release.outputs.sha }}
+      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

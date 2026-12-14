@@ -45,7 +45,7 @@ apply; `allow-unsafe-pr-checkout` defaults to `false`.
    scenarios. The toolkit CI also performs a real checkout through the candidate
    action, checking outputs, full history, sparse checkout, and disabled
    credential persistence.
-3. Release Please publishes the next toolkit version. The existing release
+3. The release flow publishes the next toolkit version. The existing release
    follow-up runs the Copier fleet updater and opens template update PRs.
 4. Copier-generated workflows use `quokkify/ci-kit/actions/checkout@{{ toolkit_version }}`.
    The fleet updater also advances toolkit action references in project-owned

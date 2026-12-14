@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -55,38 +56,135 @@ def run(cmd: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> 
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
-def release_fleet_follow_up_errors(job: object, rel: Path) -> list[str]:
-    """Validate the optional job that propagates a fresh tag to the Copier fleet.
+RELEASE_PUSH_BRANCHES = ["main", "release/**"]
+RELEASE_DISPATCH_INPUTS = {
+    "bump": {"type": "choice", "options": ["auto", "patch", "minor", "major"], "default": "auto"},
+    "version": {"type": "string", "default": "", "description": "Exact X.Y.Z; overrides bump"},
+    "dry-run": {"type": "boolean", "default": False},
+}
+RELEASE_CONCURRENCY_GROUP = "release-${{ github.repository }}-${{ github.event_name }}-${{ github.ref }}"
+RELEASE_JOBS = {
+    "create-release-branch",
+    "refresh-release-branch",
+    "release-guard",
+    "verify-release",
+    "tag-release",
+    "fleet-update",
+    "back-merge",
+}
+RELEASE_GATE_RUN = (
+    'python scripts/verify_ci_gate.py --repository "$RELEASE_REPOSITORY" --sha "$RELEASE_SHA" '
+    "--release-merge --timeout 1800"
+)
+RELEASE_GATE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+RELEASED = "needs.tag-release.outputs.released == 'true'"
+RELEASE_APP_KEY = "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
+RELEASE_APP_CLIENT = "${{ vars.RELEASE_APP_CLIENT_ID }}"
+# Engine job -> the local workflow it calls, whether it takes the App credentials, and its needs.
+RELEASE_ENGINE_CALLS = {
+    "create-release-branch": ("release-branch", True, None),
+    "refresh-release-branch": ("release-branch", True, None),
+    "release-guard": ("release-guard", False, None),
+    "tag-release": ("release-tag", True, "verify-release"),
+    "back-merge": ("release-back-merge", True, "tag-release"),
+}
+RELEASE_WORKFLOW_FIXTURES = {
+    "invalid-extra-trigger.yml": "must define only workflow_dispatch, push and pull_request",
+    "invalid-trigger.yml": 'push trigger must be branches: [main, "release/**"]',
+    "invalid-permissions.yml": "permissions must be exactly actions: read and contents: read",
+    "invalid-concurrency.yml": "concurrency must use the release group",
+    "invalid-job-set.yml": "jobs must be exactly",
+    "invalid-gate-bypass.yml": "tag-release must depend on verify-release without an if",
+    "invalid-gate-shape.yml": "release gate must verify the release merge",
+    "invalid-call-shape.yml": "must call ./.github/workflows/",
+    "invalid-secret-target.yml": "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow",
+    "invalid-fleet-follow-up.yml": "fleet-update job must pass the tag output as template-ref",
+    "invalid-secret-inherit.yml": "must not use secrets: inherit",
+}
 
-    Release Please tags with GITHUB_TOKEN, and GITHUB_TOKEN events never start a new
-    workflow run, so the fleet update has to be chained inside the release run. That
-    chaining must stay gated on an actual release, or every push to main would run the
+
+def _gate(workflow: dict) -> dict:
+    return workflow["jobs"]["verify-release"]
+
+
+def _gate_continues_on_error(workflow: dict) -> None:
+    _gate(workflow)["continue-on-error"] = True
+
+
+def _gate_ignores_failure(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["run"] += " || true"
+
+
+def _gate_step_is_conditional(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["if"] = "${{ false }}"
+
+
+def _key_in_top_level_env(workflow: dict) -> None:
+    workflow["env"] = {"K": RELEASE_APP_KEY}
+
+
+def _all_secrets_in_gate_env(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["env"]["ALL"] = "${{ toJSON(secrets) }}"
+
+
+def _key_by_index(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["env"]["K"] = "${{ secrets['RELEASE_APP_PRIVATE_KEY'] }}"
+
+
+def _yaml_date_in_a_job(workflow: dict) -> None:
+    workflow["jobs"]["release-guard"]["permissions"] = {"contents": datetime.date(2026, 12, 14)}
+
+
+# Mutations of the real release.yml that the contract must catch, each with the fragment it must report.
+RELEASE_WORKFLOW_MUTATIONS = {
+    "gate with continue-on-error": (_gate_continues_on_error, "release gate must verify the release merge: it is exactly the expected job"),
+    "gate run line ending in || true": (_gate_ignores_failure, "release gate must verify the release merge: it is exactly the expected job"),
+    "gate step with an if": (_gate_step_is_conditional, "release gate must verify the release merge: it is exactly the expected job"),
+    "App key in a top-level env": (_key_in_top_level_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "toJSON(secrets) in the gate env": (_all_secrets_in_gate_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "App key read by index": (_key_by_index, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "unquoted YAML date in a job": (_yaml_date_in_a_job, "must call ./.github/workflows/"),
+}
+
+
+RELEASE_SECRET_SPELLINGS = re.compile(r"RELEASE_APP_PRIVATE_KEY|toJSON\(\s*secrets\s*\)|secrets\s*\[", re.IGNORECASE)
+
+
+def _mentions_release_secret(node: object) -> bool:
+    """Whether any key or scalar names the App key or reads the whole secrets context."""
+    if isinstance(node, dict):
+        return any(_mentions_release_secret(key) or _mentions_release_secret(value) for key, value in node.items())
+    if isinstance(node, list):
+        return any(_mentions_release_secret(item) for item in node)
+    return bool(RELEASE_SECRET_SPELLINGS.search(str(node)))
+
+
+def release_fleet_follow_up_errors(job: object, rel: Path) -> list[str]:
+    """Validate the job that propagates a fresh tag to the Copier fleet.
+
+    The tag is created inside the release run, so the fleet update is chained in it and
+    stays gated on an actual release; otherwise every push to main would run the
     write-capable fleet updater.
     """
-    if job is None:
-        return []
+    if not isinstance(job, dict):
+        return [f"{rel}: fleet-update job must be a mapping"]
     errors: list[str] = []
 
     def require(condition: bool, message: str) -> None:
         if not condition:
             errors.append(f"{rel}: fleet-update job {message}")
 
-    if not isinstance(job, dict):
-        return [f"{rel}: fleet-update job must be a mapping"]
-
     require(
         job.get("uses") == "./.github/workflows/copier-fleet-auto-update.yml",
         "must use ./.github/workflows/copier-fleet-auto-update.yml",
     )
     require("steps" not in job and "runs-on" not in job, "must not define steps or runs-on")
-    require(job.get("needs") == ["release", "verify-tag"], "must depend on release and the actual-tag CI gate")
+    require(job.get("needs") == ["tag-release"], "must depend only on tag-release")
+    require(job.get("if") == RELEASED, "must only run when tag-release created a release")
+    require(job.get("permissions") == {"contents": "read"}, "must be limited to contents: read")
     require(
-        "needs.release.outputs.releases-created == 'true'" in str(job.get("if", "")),
-        "must only run when Release Please tagged a release",
-    )
-    require(
-        job.get("with") == {"template-ref": "${{ needs.release.outputs.tag-name }}"},
-        "must pass exactly the tag Release Please created as template-ref",
+        job.get("with") == {"template-ref": "${{ needs.tag-release.outputs.tag }}"},
+        "must pass the tag output as template-ref",
     )
     require(
         job.get("secrets") == {"FLEET_UPDATE_TOKEN": "${{ secrets.FLEET_UPDATE_TOKEN }}"},
@@ -95,10 +193,65 @@ def release_fleet_follow_up_errors(job: object, rel: Path) -> list[str]:
     return errors
 
 
+def release_gate_errors(gate: object, rel: Path) -> list[str]:
+    """Validate the job that waits for CI on the release merge."""
+    if not isinstance(gate, dict):
+        return [f"{rel}: release gate must verify the release merge: verify-release must be a mapping"]
+    steps = gate.get("steps")
+    steps = [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
+
+    def env(step: dict) -> dict:
+        value = step.get("env")
+        return value if isinstance(value, dict) else {}
+
+    def with_(step: dict) -> dict:
+        value = step.get("with")
+        return value if isinstance(value, dict) else {}
+
+    checks = {
+        "runs only for a push to main": gate.get("if") == RELEASE_GATE_IF,
+        "is read-only": gate.get("permissions") == {"actions": "read", "contents": "read", "pull-requests": "read"},
+        "is bounded to 35 minutes": gate.get("timeout-minutes") == 35,
+        "checks out github.sha": any(
+            str(step.get("uses", "")).startswith("actions/checkout@")
+            and with_(step).get("ref") == "${{ github.sha }}"
+            and with_(step).get("persist-credentials") is False
+            for step in steps
+        ),
+        "runs verify_ci_gate.py --release-merge for github.sha": any(
+            "scripts/verify_ci_gate.py" in str(step.get("run", ""))
+            and "--release-merge" in str(step.get("run", ""))
+            and env(step).get("RELEASE_SHA") == "${{ github.sha }}"
+            for step in steps
+        ),
+    }
+    checkout = steps[0].get("uses") if steps else None
+    checks["is exactly the expected job"] = isinstance(checkout, str) and gate == {
+        "name": "Verify CI for the release merge",
+        "if": RELEASE_GATE_IF,
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 35,
+        "permissions": {"actions": "read", "contents": "read", "pull-requests": "read"},
+        "steps": [
+            {"uses": checkout, "with": {"ref": "${{ github.sha }}", "persist-credentials": False}},
+            {
+                "name": "Wait for validation and CodeQL on the release merge",
+                "env": {
+                    "GH_TOKEN": "${{ github.token }}",
+                    "RELEASE_REPOSITORY": "${{ github.repository }}",
+                    "RELEASE_SHA": "${{ github.sha }}",
+                },
+                "run": RELEASE_GATE_RUN,
+            },
+        ],
+    }
+    return [f"{rel}: release gate must verify the release merge: it {what}" for what, ok in checks.items() if not ok]
+
+
 def release_workflow_errors(path: Path) -> list[str]:
-    """Validate the repository-level Release Please driver workflow contract."""
+    """Validate ci-kit's own branch-flow release workflow contract."""
     errors: list[str] = []
-    rel = path.relative_to(ROOT)
+    rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
     def require(condition: bool, message: str) -> None:
         if not condition:
@@ -111,95 +264,107 @@ def release_workflow_errors(path: Path) -> list[str]:
     if not isinstance(workflow, dict):
         return [f"{rel}: workflow root must be a mapping"]
 
+    require(
+        {"on" if key is True else key for key in workflow} == {"name", "on", "permissions", "concurrency", "jobs"},
+        "must have exactly the top-level keys name, on, permissions, concurrency and jobs",
+    )
     triggers = workflow.get("on", workflow.get(True))
-    require(isinstance(triggers, dict), "must define push and workflow_dispatch triggers")
+    require(
+        isinstance(triggers, dict) and set(triggers) == {"workflow_dispatch", "push", "pull_request"},
+        "must define only workflow_dispatch, push and pull_request",
+    )
     if isinstance(triggers, dict):
         require(
-            set(triggers) == {"push", "workflow_dispatch"},
-            "must define only push and workflow_dispatch triggers",
+            triggers.get("push") == {"branches": RELEASE_PUSH_BRANCHES},
+            'push trigger must be branches: [main, "release/**"]',
         )
         require(
-            triggers.get("push") == {"branches": ["main"]},
-            "push trigger must be limited to branches: [main]",
+            triggers.get("pull_request") == {"branches": ["main"]},
+            "pull_request trigger must be branches: [main]",
         )
-        require("workflow_dispatch" in triggers, "must include workflow_dispatch")
+        dispatch = triggers.get("workflow_dispatch")
+        require(
+            isinstance(dispatch, dict) and dispatch.get("inputs") == RELEASE_DISPATCH_INPUTS,
+            "workflow_dispatch must take the bump, version and dry-run inputs of the release template",
+        )
 
     require(
-        workflow.get("permissions")
-        == {"actions": "read", "contents": "write", "pull-requests": "write"},
-        "permissions must be actions:read, contents:write and pull-requests:write",
+        workflow.get("permissions") == {"actions": "read", "contents": "read"},
+        "permissions must be exactly actions: read and contents: read",
     )
     require(
-        workflow.get("concurrency")
-        == {
-            "group": "release-${{ github.workflow }}-${{ github.repository }}",
-            "cancel-in-progress": False,
-        },
-        "concurrency must use the repository-scoped release group and must not cancel in-progress runs",
+        workflow.get("concurrency") == {"group": RELEASE_CONCURRENCY_GROUP, "cancel-in-progress": False},
+        "concurrency must use the release group and must not cancel in-progress runs",
     )
 
     jobs = workflow.get("jobs")
-    require(isinstance(jobs, dict), "jobs block must be a mapping")
-    require(
-        isinstance(jobs, dict)
-        and "release" in jobs
-        and "verify-release" in jobs
-        and "verify-tag" in jobs
-        and set(jobs) <= {"verify-release", "release", "verify-tag", "fleet-update"},
-        "must define the release caller and its exact-revision CI gate",
-    )
-    caller_jobs = (
-        [
-            job
-            for name, job in jobs.items()
-            if name == "release" and isinstance(job, dict) and "uses" in job
-        ]
-        if isinstance(jobs, dict)
-        else []
-    )
-    require(len(caller_jobs) == 1, "must define exactly one reusable workflow caller job")
-    if not caller_jobs:
+    if not isinstance(jobs, dict):
+        errors.append(f"{rel}: jobs must be exactly {sorted(RELEASE_JOBS)}: jobs block must be a mapping")
         return errors
+    require(set(jobs) == RELEASE_JOBS, f"jobs must be exactly {sorted(RELEASE_JOBS)}")
 
+    for name, job in jobs.items():
+        if isinstance(job, dict) and str(job.get("secrets")).strip() == "inherit":
+            errors.append(f"{rel}: job {name} must not use secrets: inherit")
+
+    for name, (contract, takes_app, needs) in RELEASE_ENGINE_CALLS.items():
+        job = jobs.get(name)
+        uses = f"./.github/workflows/{contract}.yml"
+        if not isinstance(job, dict):
+            require(name not in jobs, f"job {name} must call {uses}: it must be a mapping")
+            continue
+        client = (job.get("with") or {}).get("client-id") if isinstance(job.get("with"), dict) else None
+        secrets = job.get("secrets")
+        shape = (
+            job.get("uses") == uses
+            and "steps" not in job
+            and "runs-on" not in job
+            and job.get("permissions") == {"contents": "read"}
+        )
+        if takes_app:
+            shape = shape and client == RELEASE_APP_CLIENT and secrets == {"RELEASE_APP_PRIVATE_KEY": RELEASE_APP_KEY}
+        else:
+            shape = shape and secrets is None and client is None
+        require(
+            shape,
+            f"job {name} must call {uses} without steps or runs-on, with contents: read"
+            + (" and the release App client id and key" if takes_app else ""),
+        )
+        if name == "back-merge":
+            require(job.get("needs") == "tag-release", "back-merge must depend only on tag-release")
+            require(job.get("if") == RELEASED, "back-merge must only run when tag-release created a release")
+    tag = jobs.get("tag-release")
+    if isinstance(tag, dict):
+        require(
+            tag.get("needs") == "verify-release" and "if" not in tag,
+            "tag-release must depend on verify-release without an if",
+        )
+    else:
+        require(False, "tag-release must depend on verify-release without an if: tag-release must be a mapping")
+
+    errors.extend(release_gate_errors(jobs.get("verify-release"), rel))
     errors.extend(release_fleet_follow_up_errors(jobs.get("fleet-update"), rel))
 
-    job = caller_jobs[0]
-    require(job.get("needs") == "verify-release", "release must depend on its CI gate")
-    require("if" not in job, "release must not bypass its CI gate with an if condition")
-    gate = jobs.get("verify-release", {})
-    require(gate.get("permissions") == {"actions": "read", "contents": "read", "pull-requests": "read"}, "release gate must be read-only")
-    require(gate.get("timeout-minutes") == 35, "release gate must have a bounded job timeout")
-    require("github.ref == 'refs/heads/main'" in str(gate.get("if", "")), "release preflight must be restricted to main")
-    gate_steps = gate.get("steps", [])
-    require(any(isinstance(step, dict) and step.get("with", {}).get("ref") == "${{ github.sha }}" for step in gate_steps), "release gate must check out the exact triggering commit")
-    require(any(isinstance(step, dict) and "scripts/verify_ci_gate.py" in str(step.get("run", ""))
-                and "--preflight" in str(step.get("run", ""))
-                and step.get("env", {}).get("RELEASE_SHA") == "${{ github.sha }}" for step in gate_steps), "release gate must verify CI for the triggering SHA")
-    tag_gate = jobs.get("verify-tag", {})
-    require(tag_gate.get("needs") == "release", "actual-tag gate must depend on release")
-    require(tag_gate.get("permissions") == {"actions": "read", "contents": "read"}, "actual-tag gate must be read-only")
-    require(tag_gate.get("timeout-minutes") == 35, "actual-tag gate must have a bounded timeout")
-    require("needs.release.outputs.releases-created == 'true'" in str(tag_gate.get("if", "")), "actual-tag gate must run only for a new release")
-    require(any(isinstance(step, dict) and "--ref" in str(step.get("run", ""))
-                and step.get("env", {}).get("RELEASE_TAG") == "${{ needs.release.outputs.tag-name }}"
-                for step in tag_gate.get("steps", [])), "actual-tag gate must verify the tag Release Please created")
+    local_token_calls = {f"./.github/workflows/{contract}.yml" for contract in RELEASE_FLOW_TOKEN_PERMISSIONS}
+    exposed = {
+        name: (
+            {key: value for key, value in job.items() if key != "secrets"}
+            if isinstance(job, dict)
+            and job.get("uses") in local_token_calls
+            and job.get("secrets") == {"RELEASE_APP_PRIVATE_KEY": RELEASE_APP_KEY}
+            else job
+        )
+        for name, job in jobs.items()
+    }
+    for name, job in exposed.items():
+        require(
+            not _mentions_release_secret(job),
+            f"job {name} may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow, as its only secret",
+        )
+    outside_jobs = {key: value for key, value in workflow.items() if key != "jobs"}
     require(
-        job.get("uses") == "./.github/workflows/release-please.yml",
-        "caller job must use ./.github/workflows/release-please.yml",
-    )
-    require(
-        "steps" not in job and "runs-on" not in job,
-        "caller job must not define steps or runs-on",
-    )
-    require(
-        job.get("with")
-        == {
-            "mode": "manifest",
-            "config-file": ".github/release-please/config.json",
-            "manifest-file": ".github/release-please/manifest.json",
-            "enrich-release-notes": True,
-        },
-        "caller job must pass manifest mode and current config/manifest paths",
+        not _mentions_release_secret(outside_jobs),
+        "workflow may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow, never outside a job's secrets",
     )
     return errors
 
@@ -493,16 +658,6 @@ ALPHANUMERIC_HYPHEN = frozenset(
 
 def is_ascii_digits(value: str) -> bool:
     return bool(value) and all("0" <= character <= "9" for character in value)
-
-
-def release_manifest_errors(manifest: object) -> list[str]:
-    """Return errors for the single-package Release Please manifest contract."""
-    if not isinstance(manifest, dict) or set(manifest) != {"."}:
-        return ["manifest must contain exactly the root package key '.'"]
-    version = manifest["."]
-    if not is_semver(version):
-        return ["root package version must be a well-formed SemVer string"]
-    return []
 
 
 def validate_toolkit_workflow_errors(
@@ -1752,6 +1907,14 @@ docker = yaml.safe_load((ROOT / ".github/workflows/docker-build.yml").read_text(
 on_key = next((k for k in docker if str(k).lower() in ("on", "true")), None)
 call = docker[on_key]["workflow_call"]
 check(call["inputs"]["push"]["default"] is False, "Docker push default must be false")
+for valid_version in ("0.0.0", "0.1.0", "1.2.3-rc.1+build.5"):
+    check(is_semver(valid_version), f"valid SemVer must be accepted: {valid_version}")
+for invalid_version in ("01.0.0", "0.1", "1.0.0-01", 1):
+    check(not is_semver(invalid_version), f"invalid SemVer must be rejected: {invalid_version!r}")
+check(
+    not is_semver("0.0.0-0." + "--." * 10_000),
+    "pathological SemVer input must be rejected without regex backtracking",
+)
 release = yaml.safe_load((ROOT / ".github/workflows/release-please.yml").read_text())
 check(
     release.get("permissions") == {"contents": "read"},
@@ -1776,39 +1939,6 @@ for job_name, job in (release.get("jobs") or {}).items():
                 (step.get("with") or {}).get("persist-credentials") is False,
                 f"Reusable Release Please job {job_name} must not persist checkout credentials",
             )
-release_manifest = json.loads((ROOT / ".github/release-please/manifest.json").read_text())
-check(
-    not release_manifest_errors(release_manifest),
-    "Release Please manifest must contain exactly one root package with a SemVer version",
-)
-for valid_manifest in ({".": "0.0.0"}, {".": "0.1.0"}, {".": "1.2.3-rc.1+build.5"}):
-    check(
-        not release_manifest_errors(valid_manifest),
-        f"valid release manifest must be accepted: {valid_manifest}",
-    )
-for invalid_manifest in (
-    {".": "01.0.0"},
-    {".": "0.1"},
-    {".": "1.0.0-01"},
-    {".": 1},
-    {".": "0.1.0", "extra": "0.1.0"},
-):
-    check(
-        bool(release_manifest_errors(invalid_manifest)),
-        f"invalid release manifest must be rejected: {invalid_manifest}",
-    )
-check(
-    bool(release_manifest_errors({".": "0.0.0-0." + "--." * 10_000})),
-    "pathological SemVer input must be rejected without regex backtracking",
-)
-release_config = json.loads((ROOT / ".github/release-please/config.json").read_text())
-check(
-    release_config.get("release-type") == "simple"
-    and release_config.get("include-component-in-tag") is False
-    and release_config.get("packages", {}).get(".", {}).get("package-name")
-    == "ci-kit",
-    "Release Please config must preserve the simple ci-kit SemVer contract",
-)
 assert_shared_preset_covers_template_workflows()
 ERRORS.extend(release_workflow_errors(ROOT / ".github/workflows/release.yml"))
 ERRORS.extend(
@@ -1826,11 +1956,24 @@ ERRORS.extend(
     reusable_runner_workflow_errors(ROOT / ".github/workflows/reusable-detect-runner.yml")
 )
 ERRORS.extend(codeql_runner_workflow_errors(ROOT / ".github/workflows/codeql.yml"))
-for fixture in sorted((ROOT / "tests/fixtures/release-workflows").glob("invalid-*.yml")):
+RELEASE_FIXTURES = ROOT / "tests/fixtures/release-workflows"
+for name, fragment in RELEASE_WORKFLOW_FIXTURES.items():
     check(
-        bool(release_workflow_errors(fixture)),
-        f"{fixture.relative_to(ROOT)} must fail release driver validation",
+        any(fragment in error for error in release_workflow_errors(RELEASE_FIXTURES / name)),
+        f"{name} must fail release driver validation with '{fragment}'",
     )
+with tempfile.TemporaryDirectory() as _mutation_dir:
+    for label, (mutate, fragment) in RELEASE_WORKFLOW_MUTATIONS.items():
+        mutated = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        mutate(mutated)
+        mutated_path = Path(_mutation_dir) / "release.yml"
+        mutated_path.write_text(yaml.safe_dump(mutated, sort_keys=False))
+        check(
+            any(fragment in error for error in release_workflow_errors(mutated_path)),
+            f"release.yml with {label} must fail release driver validation with '{fragment}'",
+        )
+for fixture in sorted(RELEASE_FIXTURES.glob("invalid-*.yml")):
+    check(fixture.name in RELEASE_WORKFLOW_FIXTURES, f"{fixture.relative_to(ROOT)} has no entry in RELEASE_WORKFLOW_FIXTURES")
 for contract in RELEASE_FLOW_JOB_PERMISSIONS:
     ERRORS.extend(release_flow_workflow_errors(ROOT / f".github/workflows/{contract}.yml", contract))
     for fixture in sorted((ROOT / "tests/fixtures/release-flow-workflows" / contract).glob("invalid-*.yml")):
@@ -1839,6 +1982,8 @@ for contract in RELEASE_FLOW_JOB_PERMISSIONS:
             f"{fixture.relative_to(ROOT)} must fail release flow validation",
         )
 for path in sorted([*(ROOT / ".github/workflows").glob("*.yml"), *(ROOT / ".github/workflows").glob("*.yaml")]):
+    if path.name == "release.yml":
+        continue
     if path.stem not in RELEASE_FLOW_TOKEN_PERMISSIONS and "RELEASE_APP_PRIVATE_KEY" in path.read_text():
         ERRORS.append(
             f"{path.relative_to(ROOT)}: only the App-token release-flow workflows may reference RELEASE_APP_PRIVATE_KEY"

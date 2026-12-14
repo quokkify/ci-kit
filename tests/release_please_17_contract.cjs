@@ -6,13 +6,12 @@ const path = require('path');
 
 const releasePleaseRoot = process.argv[2];
 const releaseBodyPath = process.argv[3];
-const toolkitConfigPath = process.argv[4];
-const generatedConfigPath = process.argv[5];
+const configPath = process.argv[4];
 // Rendered single-package release PR bodies: each must still produce exactly one
 // GitHub release whose notes keep the collapsed Internal list verbatim.
-const singleBodyPaths = process.argv.slice(6);
-if (!releasePleaseRoot || !releaseBodyPath || !toolkitConfigPath || !generatedConfigPath) {
-  throw new Error('usage: release_please_17_contract.cjs RELEASE_PLEASE_ROOT BODY TOOLKIT_CONFIG GENERATED_CONFIG [SINGLE_BODY...]');
+const singleBodyPaths = process.argv.slice(5);
+if (!releasePleaseRoot || !releaseBodyPath || !configPath) {
+  throw new Error('usage: release_please_17_contract.cjs RELEASE_PLEASE_ROOT BODY CONFIG [SINGLE_BODY...]');
 }
 
 const load = relative => require(path.join(releasePleaseRoot, relative));
@@ -81,13 +80,13 @@ const {DefaultChangelogNotes} = load('build/src/changelog-notes/default.js');
     throw new Error('expected a version-bearing summary to be parsed as a component release');
   }
 
-  const generatedConfig = JSON.parse(fs.readFileSync(generatedConfigPath, 'utf8'));
-  const generatedPackage = generatedConfig.packages['.'];
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const rootPackage = config.packages['.'];
   // Importing strategies/simple.js directly triggers a circular dependency in
   // the 17.6.0 distribution.  The public config contract is equivalent here:
   // no package-name plus include-component-in-tag=false means componentless
   // tag and branch identities for the root package.
-  const component = generatedPackage['package-name'];
+  const component = rootPackage['package-name'];
   const branchComponent = component;
   const version = Version.parse('4.5.7');
   const tag = new TagName(version, component || undefined).toString();
@@ -98,8 +97,7 @@ const {DefaultChangelogNotes} = load('build/src/changelog-notes/default.js');
     throw new Error(`single identity changed: tag=${tag} branch=${branch}`);
   }
 
-  const toolkitConfig = JSON.parse(fs.readFileSync(toolkitConfigPath, 'utf8'));
-  const sections = toolkitConfig.packages['.']['changelog-sections'];
+  const sections = rootPackage['changelog-sections'];
   const choreSection = sections.find(section => section.type === 'chore');
   if (!choreSection || choreSection.section !== '🧹 Chores' || choreSection.hidden) {
     throw new Error('chore commits must remain visible in the Chores section');

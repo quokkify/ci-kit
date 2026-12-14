@@ -1053,18 +1053,30 @@ def _rollback_settings(run: _Run) -> Step:
 
 
 def _manual(run: _Run) -> Step:
-    """Done only when dev is merged and main's release answers no longer say release_flow: branch."""
+    """Done only when dev is merged and main's answers and declaration no longer say the branch flow."""
     if run.status("merge-dev") != "done":
         return Step("manual", "pending", _MANUAL_ROLLBACK)
-    text = run.file(_RELEASE_ANSWERS, branch_model.MAIN)
+    answers_text = run.file(_RELEASE_ANSWERS, branch_model.MAIN)
     try:
-        answers = yaml.safe_load(text) if text is not None else None
+        answers = yaml.safe_load(answers_text) if answers_text is not None else None
     except yaml.YAMLError:
         return Step("manual", "pending", f"{_RELEASE_ANSWERS} on {branch_model.MAIN} is not valid YAML; "
                                          f"{_MANUAL_ROLLBACK}")
     if isinstance(answers, Mapping) and answers.get("release_flow") == "branch":
         return Step("manual", "pending", _MANUAL_ROLLBACK)
-    return Step("manual", "done", f"{branch_model.MAIN} no longer runs release_flow: branch; if releases were cut "
+    declaration_text = run.file(_DECLARATION, branch_model.MAIN)
+    if declaration_text is not None:
+        try:
+            declaration = yaml.safe_load(declaration_text)
+        except yaml.YAMLError:
+            declaration = None
+        if not isinstance(declaration, Mapping):
+            return Step("manual", "pending", f"{_DECLARATION} on {branch_model.MAIN} is not a readable mapping; "
+                                             f"{_MANUAL_ROLLBACK}")
+        if declaration.get("flow") == "branch":
+            return Step("manual", "pending", f"{_DECLARATION} on {branch_model.MAIN} still says flow: branch: "
+                                             f"revert the trunk pull request; {_MANUAL_ROLLBACK}")
+    return Step("manual", "done", f"{branch_model.MAIN} no longer runs the branch flow; if releases were cut "
                                   "under the new flow, check that .github/release-please/manifest.json holds the "
                                   "latest tag's version before re-enabling Release Please")
 

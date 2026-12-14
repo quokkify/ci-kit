@@ -19,6 +19,8 @@ ci-kit is a set of Copier modules. Each module is a Copier template under `modul
 
 The repository options `gitleaks_job_name`, `gitleaks_scan`, `gitleaks_aggregate`, `codeql_aggregate` and `allure_group_by` (an `allure_*` answer) are described in [usage](usage.md#repository-options).
 
+ci-kit itself carries only `.ci/modules/release.yml` for the `release` module and no `.copier-answers.release.yml`. The migration script accepts the declaration in place of the answers, and `ci-kit release doctor` accepts it on `dev`.
+
 A new repository is `core` plus any of `security`, `release`, `allure` and `renovate` plus one language module per stack.
 
 A language declaration is `schema_version: 1` plus `components`, one mapping per component. Required fields: `id` (stable job identifier), `name` (display name), `path` (component directory, no `..` segment or glob characters), and the language version (`java_version` for `java`). Every other field is optional and mirrors an input of the module's reusable workflow in snake_case (for example `run_lint`, `test_command`, `timeout_minutes`); every `*_version` is a string such as `"3.12"`, and unknown keys are rejected. `docker` components need only `id`; `name`, `context`, `dockerfile` and `target` are optional.

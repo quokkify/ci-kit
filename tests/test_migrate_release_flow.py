@@ -1267,6 +1267,33 @@ class RollbackTest(TestCase):
                 self.assertEqual(statuses(report)["manual"], expected)
                 self.assertIn("manifest.json", report.steps[-1].detail)
 
+    def manual_with_declaration(self, declaration: str | None):
+        fake, _ = converged()
+        fake.refs["heads/dev"] = dict(fake.refs["heads/main"])
+        del fake.contents["main"][".copier-answers.release.yml"]
+        if declaration is not None:
+            fake.contents["main"][".ci/modules/release.yml"] = declaration
+        return rollback(fake, apply=False)
+
+    def test_manual_stays_pending_while_main_declares_the_branch_flow(self) -> None:
+        report = self.manual_with_declaration("flow: branch\n")
+        self.assertEqual(statuses(report)["merge-dev"], "done")
+        self.assertEqual(statuses(report)["manual"], "pending")
+        self.assertIn(".ci/modules/release.yml", report.steps[-1].detail)
+
+    def test_manual_is_done_once_the_declaration_is_reverted(self) -> None:
+        for case, declaration in {"reverted": "flow: release-please\n", "removed": None}.items():
+            with self.subTest(case=case):
+                report = self.manual_with_declaration(declaration)
+                self.assertEqual(statuses(report)["manual"], "done")
+
+    def test_manual_with_an_unreadable_declaration_is_pending(self) -> None:
+        for case, declaration in {"not yaml": ": [", "not a mapping": "- flow: branch\n"}.items():
+            with self.subTest(case=case):
+                report = self.manual_with_declaration(declaration)
+                self.assertEqual(statuses(report)["manual"], "pending")
+                self.assertIn(".ci/modules/release.yml", report.steps[-1].detail)
+
     def test_manual_without_a_dev_branch_still_checks_main(self) -> None:
         fake, _ = converged()
         del fake.refs["heads/dev"]

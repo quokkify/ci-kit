@@ -7,9 +7,8 @@ on:
     # Every other day at 4:17 AM UTC: read-only drift audit. This replaces the separate audit
     # workflow; the badge stays green while the public fleet matches the latest released template.
     - cron: "17 4 * * 0,2-6"
-  # Called by release.yml right after Release Please tags a new toolkit version.
-  # A `release`/`push: tags` trigger cannot be used instead: Release Please tags
-  # with GITHUB_TOKEN, and GITHUB_TOKEN events never start a new workflow run.
+  # Called by release.yml right after tag-release tags a new toolkit version. The tag is
+  # created inside the Release run, and chaining keeps the fleet on the tag verified there.
   workflow_call:
     inputs:
       repository:
