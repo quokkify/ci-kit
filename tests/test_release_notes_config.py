@@ -95,11 +95,9 @@ class ReleaseNotesConfigTests(unittest.TestCase):
                 check=False,
             )
 
-    def test_dependency_section_guard_accepts_toolkit_and_template_configs(self) -> None:
-        for path in (TEMPLATE_CONFIG_PATH,):
-            with self.subTest(path=path):
-                result = self.run_dependency_section_guard(self.load_config(path))
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_dependency_section_guard_accepts_template_config(self) -> None:
+        result = self.run_dependency_section_guard(self.load_config(TEMPLATE_CONFIG_PATH))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_dependency_section_guard_ignores_whether_the_release_has_dependency_commits(self) -> None:
         result = self.run_dependency_section_guard(self.load_config(TEMPLATE_CONFIG_PATH))
@@ -134,20 +132,18 @@ class ReleaseNotesConfigTests(unittest.TestCase):
         self.assertIn("for web:", result.stdout)
 
     def test_dependency_mapping_and_documentation_release_contract(self) -> None:
-        for path in (TEMPLATE_CONFIG_PATH,):
-            with self.subTest(path=path):
-                package = self.load_config(path)["packages"]["."]
-                sections = package["changelog-sections"]
-                self.assertIn(
-                    {"type": "deps", "section": "📦 Dependencies"},
-                    sections,
-                )
-                chore = next(section for section in sections if section["type"] == "chore")
-                docs = next(section for section in sections if section["type"] == "docs")
-                self.assertEqual(chore["section"], "🧹 Chores")
-                self.assertNotIn("hidden", chore)
-                self.assertTrue(docs["hidden"])
-                self.assertEqual(package["changelog-path"], "CHANGELOG.md")
+        package = self.load_config(TEMPLATE_CONFIG_PATH)["packages"]["."]
+        sections = package["changelog-sections"]
+        self.assertIn(
+            {"type": "deps", "section": "📦 Dependencies"},
+            sections,
+        )
+        chore = next(section for section in sections if section["type"] == "chore")
+        docs = next(section for section in sections if section["type"] == "docs")
+        self.assertEqual(chore["section"], "🧹 Chores")
+        self.assertNotIn("hidden", chore)
+        self.assertTrue(docs["hidden"])
+        self.assertEqual(package["changelog-path"], "CHANGELOG.md")
 
     def test_renovate_produces_deps_dependency_type(self) -> None:
         renovate = self.load_config(RENOVATE_PATH)
@@ -205,7 +201,6 @@ class ReleaseNotesConfigTests(unittest.TestCase):
                     str(ROOT / "tests/release_please_17_contract.cjs"),
                     str(install_root / "node_modules/release-please"),
                     str(component_body),
-                    str(TEMPLATE_CONFIG_PATH),
                     str(TEMPLATE_CONFIG_PATH),
                     *singles,
                 ],

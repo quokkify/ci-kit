@@ -1742,6 +1742,14 @@ docker = yaml.safe_load((ROOT / ".github/workflows/docker-build.yml").read_text(
 on_key = next((k for k in docker if str(k).lower() in ("on", "true")), None)
 call = docker[on_key]["workflow_call"]
 check(call["inputs"]["push"]["default"] is False, "Docker push default must be false")
+for valid_version in ("0.0.0", "0.1.0", "1.2.3-rc.1+build.5"):
+    check(is_semver(valid_version), f"valid SemVer must be accepted: {valid_version}")
+for invalid_version in ("01.0.0", "0.1", "1.0.0-01", 1):
+    check(not is_semver(invalid_version), f"invalid SemVer must be rejected: {invalid_version!r}")
+check(
+    not is_semver("0.0.0-0." + "--." * 10_000),
+    "pathological SemVer input must be rejected without regex backtracking",
+)
 release = yaml.safe_load((ROOT / ".github/workflows/release-please.yml").read_text())
 check(
     release.get("permissions") == {"contents": "read"},
