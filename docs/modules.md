@@ -19,7 +19,7 @@ ci-kit is a set of Copier modules. Each module is a Copier template under `modul
 
 The repository options `gitleaks_job_name`, `gitleaks_scan`, `gitleaks_aggregate`, `codeql_aggregate` and `allure_group_by` (an `allure_*` answer) are described in [usage](usage.md#repository-options).
 
-ci-kit itself carries only `.ci/modules/release.yml` for the `release` module and no `.copier-answers.release.yml`. The migration script and `ci-kit release doctor` accept the declaration in place of the answers.
+ci-kit itself carries only `.ci/modules/release.yml` for the `release` module and no `.copier-answers.release.yml`. The migration script accepts the declaration in place of the answers, and `ci-kit release doctor` accepts it on `dev`.
 
 A new repository is `core` plus any of `security`, `release`, `allure` and `renovate` plus one language module per stack.
 

@@ -15,10 +15,11 @@ git diff --check
 
 ## Branch and PR title rules
 
-Never commit to `main` or `dev`; open a PR into `dev` from a dedicated branch named `<type>/<short-kebab-slug>`,
-for example `feat/gradle-problems-summary`, `fix/allure-component-defaults` or
-`chore/bump-pinned-actions`. Pull requests into `dev` are squash-merged. Bots use their own prefixes: `renovate/`, `release/`,
-`back-merge/` (the release App), `automation/` and `ci-kit/`.
+Never commit to `main` or `dev`; open a PR into `dev` from a dedicated branch named
+`<type>/<short-kebab-slug>`, for example `feat/gradle-problems-summary`,
+`fix/allure-component-defaults` or `chore/bump-pinned-actions`. Pull requests into `dev`
+are squash-merged. Bots use their own prefixes: `renovate/`, `release/`, `back-merge/`
+(the release App), `automation/` and `ci-kit/`.
 
 PR titles must match `type(scope): summary`, with a required scope and `!` before the colon
 for a breaking change (plus a `## Migration` section; a `BREAKING CHANGE:` footer is optional). Allowed types: `feat`, `fix`,
