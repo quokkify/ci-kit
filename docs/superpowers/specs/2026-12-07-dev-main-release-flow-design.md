@@ -908,7 +908,12 @@ repository. Flag combinations are refused at parsing: `--settings-from` without
    `ci-kit/flow/tags` stays: it is right under either flow.
 5. `retarget` moves every open PR into `dev` to `main`; `back-merge/*` heads stay on `dev`.
 6. `merge-dev` opens one PR `dev → main` and is `pending` until `main` contains `dev`: merge
-   it with a merge commit, or delete `dev` after a squash merge.
+   it with a merge commit, or delete `dev` after a squash merge. After a merge commit, the
+   commits of `dev` sit behind that pull request on `main`'s first-parent history. The
+   release cut reads that history, so a forward run that follows with no release in between
+   lists them as one entry under that pull request's title, and that title's type decides
+   the bump. Before that cut, write a commit override that lists them into the body of that
+   pull request (rehearsed: the dry-run cut then shows them).
 7. `settings` restores the recorded merge settings: `pending` without `--settings-from`,
    `done` when the report records `null` (the run that wrote it changed none).
 8. `manual` is `done` only when `merge-dev` is done and `main`'s
@@ -1090,6 +1095,22 @@ Platform behaviour I rely on but could not verify here. Each is a rehearsal item
 | R6 | Maven Central's snapshot repository accepts version `dev-SNAPSHOT` and the namespaces have snapshots enabled | use `<next>-SNAPSHOT` computed by `ci-kit release next-version` |
 | R7 | Renovate (Mend-hosted) follows the default-branch switch and adopts retargeted PRs | close its PRs and let it recreate them; verify on the first pilot |
 | R8 | `merge_commit_title=PR_TITLE` is settable through the repository API | cosmetic only |
+
+Outcomes of the rehearsal (sandbox repository, 2026-12-11 to 2026-12-14; the log is
+`docs/superpowers/plans/2026-12-11-release-flow-4-rehearsal.md`):
+
+| # | Outcome |
+|---|---|
+| R1 | Holds. The App arms auto-merge, GitHub merges under the App's name, and the push to `dev` starts `Validate`. Direct mode was not needed. |
+| R2 | Holds. A ruleset that requires a context nobody has published is created without an error. |
+| R3 | Open by choice. The App had the Workflows permission and merged a back-merge that carried a new workflow file. The rehearsal did not try without it, so whether the permission is needed is not known; the permission stays in the App's setup. |
+| R4 | Holds. The public sandbox reads the organization variable and secret; every job mints its token. |
+| R5 | Holds. Every release merge of the rehearsal (0.2.0 to 0.4.1) passed the tag job's comparison of the second parent and the tree. |
+| R8 | Holds. `merge_commit_title` and `squash_merge_commit_title` are set through the API and read back as `PR_TITLE`. |
+
+R3 stays open as said; R6 and R7 stay open until the pilots. Scenario 13 of the roadmap expected GitHub to refuse
+`evaluate` enforcement on the free plan; it accepted it on a public repository. The profiles
+do not use `evaluate`, so nothing changes.
 
 Design risks
 
