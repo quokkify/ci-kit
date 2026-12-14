@@ -1,5 +1,26 @@
 # Changelog
 
+## [4.5.3](https://github.com/quokkify/ci-kit/compare/v4.5.2...v4.5.3) (2026-12-14)
+
+<!-- project-toolkit:release-notes v2 source=37d64df9b38eda47f90fb11039782fea66c40aa5 -->
+**At a glance:** 6 internal
+
+<details><summary>Internal changes (6 PRs)</summary>
+
+**Dependencies**
+
+- renovate 45.28.5 → 45.32.2 ([#641](https://github.com/quokkify/ci-kit/pull/641))
+
+**Maintenance**
+
+- **release:** add the rehearsal log of the release flow ([#636](https://github.com/quokkify/ci-kit/pull/636))
+- **release:** plan ci-kit's own move to the branch flow ([#643](https://github.com/quokkify/ci-kit/pull/643))
+- **release:** release ci-kit through the dev to main branch flow ([#648](https://github.com/quokkify/ci-kit/pull/648))
+- **release:** remove ci-kit's own Release Please configuration ([#649](https://github.com/quokkify/ci-kit/pull/649))
+- update quokkify/ci-kit to v4.5.2 ([#646](https://github.com/quokkify/ci-kit/pull/646))
+
+</details>
+
 ## [4.5.2](https://github.com/quokkify/ci-kit/compare/v4.5.1...v4.5.2) (2026-12-14)
 
 <!-- project-toolkit:release-notes v2 -->
