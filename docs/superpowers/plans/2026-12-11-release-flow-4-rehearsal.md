@@ -8,7 +8,7 @@ Phase 4 of the [rollout roadmap](2026-12-07-release-flow-4-rollout-roadmap.md): 
 |---|---|
 | Plans 1–3 merged | #626, #630, #632 |
 | Validation green on `main` | run on `d9681a0` |
-| Dry run reads all 12 repositories | `python scripts/migrate_release_flow.py --repo quokkify/<name>` for each: no API error; every repository refuses at `branch-filters` until its template update lands |
+| Dry run reads all 12 repositories (ci-kit and its eleven consumers) | `python scripts/migrate_release_flow.py --repo quokkify/<name>` for each: no API error; every repository refuses at `branch-filters` until its template update lands |
 | Plan 1 probe criterion | recorded as met in plan 1 |
 
 ## Releases
@@ -46,7 +46,7 @@ python scripts/migrate_release_flow.py --repo quokkify/ci-kit-sandbox-release \
 ci-kit release doctor --repository quokkify/ci-kit-sandbox-release
 ```
 
-The dry run refuses until the named check is published for the given commit; right after a merge that takes a few minutes. With #635 the apply ends with every step `done` or `changed`. The doctor then reports `ok` for the default branch, the settings, the four rulesets, the required checks, the release answers and the ancestry, and `fail` for the release App, which does not exist yet.
+The dry run refuses until the named check is published for the given commit; right after a merge that takes a few minutes. With #635 the apply ends with every step `done` or `changed`. The doctor then reports `ok` for the default branch, the settings, the four rulesets, the required checks, the release answers and the ancestry, and `fail` for the release App, which did not exist at that time.
 
 ## Rollback and second forward run
 
@@ -91,7 +91,7 @@ Three things worth knowing came out of it:
 
 The roadmap lets two things run beside the phases; both are done.
 
-**Runbook step 1, the project's own branch filters.** A dry run of the migration refused five repositories at `branch-filters` because workflows they own ran for pull requests into `main` only. Nine repositories got one `ci(workflows)` pull request each, merged after its checks: skills #196, q4j #960, compose-health-check-action #149, car-service-platform #307, marketdesk #546, allure-report-action #210, renovate-presets #88, java-test-automation-template #82, path-of-exile-starter #1206. Verification workflows now also run on pushes to `dev`. The four title checks (`pr-title.yml` in skills, q4j, car-service-platform and marketdesk) skip pull requests whose head is `release/*` or `back-merge/*` in the same repository, since the automation titles those `Release X.Y.Z` and `Back-merge release X.Y.Z`. After the merges the dry run reads `branch-filters: done` in all eleven repositories; what it still refuses is the required check that a fresh commit on `main` has not published yet (`--checks-revision` with the head of a recent pull request).
+**Runbook step 1, the project's own branch filters.** A dry run of the migration refused five repositories at `branch-filters` because workflows they own ran for pull requests into `main` only. Nine repositories got one `ci(workflows)` pull request each (the five, and four more that needed `dev` in a push filter or an exception in a title check), merged after its checks: skills #196, q4j #960, compose-health-check-action #149, car-service-platform #307, marketdesk #546, allure-report-action #210, renovate-presets #88, java-test-automation-template #82, path-of-exile-starter #1206. Verification workflows now also run on pushes to `dev`. The four title checks (`pr-title.yml` in skills, q4j, car-service-platform and marketdesk) skip pull requests whose head is `release/*` or `back-merge/*` in the same repository, since the automation titles those `Release X.Y.Z` and `Back-merge release X.Y.Z`. After the merges the dry run reads `branch-filters: done` in all eleven consumers; what it still refuses is the required check that a fresh commit on `main` has not published yet (`--checks-revision` with the head of a recent pull request).
 
 Left for each repository's own flow pull request, as the roadmap lists them:
 
@@ -123,7 +123,7 @@ Left for each repository's own flow pull request, as the roadmap lists them:
 | 2 | Guard required before any commit published it | Passed | A ruleset requiring a context that was never published is created without an error; `ci-kit/flow/main` requires `Release guard / verify` and `ci / gate`. |
 | 7 | Feature PR aimed at `main` | Passed | The guard fails with `CIK-REL-006`; with the rulesets active GitHub refuses the merge, as a merge commit and as a squash. |
 | — | Feature PR into `dev` | Passed | Squash merge works once `ci / gate` is green; a rebase merge is refused ("Rebase merges are not allowed on this repository"). |
-| 8 | Squash on a release pull request | Passed | With every required check green GitHub refuses the squash ("Squash merges are not allowed on this repository"; the repository itself allows squash, the `main` ruleset does not); the merge commit goes through. |
+| 8 | Squash on a release pull request | Passed | With every required check green GitHub refuses the squash with "Squash merges are not allowed on this repository": the repository's settings allow squash, the `main` ruleset does not. The merge commit goes through. |
 | 13 | `evaluate` enforcement on a flow ruleset | Differs from the expectation | GitHub accepted `evaluate` on this public repository of a free organization. The profiles do not use it; nothing in the tooling depends on a refusal. |
 | 14 | Merge and squash commit titles through the API | Passed | Both read back as `PR_TITLE`. |
 | 12 | Secret and variable readable from the public sandbox; Client ID passed to `client-id` | Passed | A cut with `dry-run: true` mints the App token and reports version 0.2.0; every later job mints its own. |
@@ -138,9 +138,9 @@ Left for each repository's own flow pull request, as the roadmap lists them:
 
 ## The flow through the App (2026-12-14)
 
-The App `quokkify-release` exists since 2026-12-14 with the four permissions of the roadmap and no webhook. It is installed on the twelve releasing repositories and the sandbox; the organization variable and secret are limited to the same thirteen. The sandbox released 0.2.0, 0.2.1, 0.2.2 and 0.3.0 through its own `Release` workflow at `@v4.5.1`.
+The App `quokkify-release` exists since 2026-12-14 with the four permissions of the roadmap and no webhook. It is installed on the twelve releasing repositories (ci-kit and its eleven consumers) and the sandbox; the organization variable and secret are limited to the same thirteen. The sandbox released 0.2.0, 0.2.1, 0.2.2 and 0.3.0 through its own `Release` workflow at `@v4.5.1`.
 
-**Defect 6 in detail.** Required status checks belong to a commit, not to a pull request. `back-merge/vX.Y.Z` is created at the release commit, and the push to `main` has already run the same workflows on it. For 0.2.1 the push run published `ci / gate` as green at 11:14:38; the back-merge pull request opened at 11:14:40, auto-merge was armed at 11:14:41 and GitHub merged at 11:14:44. The pull request's own run, on the merge with `dev`, started at 11:14:46 and failed at 11:15:32. The same order of events shows on 0.1.0 and 0.2.0, where the result happened to be green. The red check came from a change that is valid on each branch and invalid together: the hotfix added a caller of a reusable workflow that `dev` had removed. The back-merge of 0.2.2, whose head was a resolution commit of its own, waited for its checks as designed.
+**Defect 6 in detail.** Required status checks belong to a commit, not to a pull request. `back-merge/vX.Y.Z` is created at the release commit, and the push to `main` has already run the same workflows on it. For 0.2.1 the push run published `ci / gate` as green at 11:14:38; the back-merge pull request opened at 11:14:40, auto-merge was armed at 11:14:41 and GitHub merged at 11:14:44. The pull request's own run, on the merge with `dev`, started at 11:14:46 and failed at 11:15:32. The same order of events shows on 0.2.0, where the result happened to be green. The red check came from a change that is valid on each branch and invalid together: the hotfix added a caller of a reusable workflow that `dev` had removed. The back-merge of 0.2.2, whose head was a resolution commit of its own, waited for its checks as designed.
 
 Two more observations, neither a defect:
 
@@ -156,6 +156,7 @@ Two more observations, neither a defect:
 | A normal back-merge waits for its own checks | `Back-merge release 0.4.0`: the push run on `main` published `ci / gate` at 12:48:08; the pull request opened at 12:48:12 with the head `chore(release): back-merge 0.4.0`, a commit signed for the App whose only parent is the release merge; its own `ci / gate` finished at 12:49:41 and the App merged at 12:49:44. |
 | A red back-merge is held (scenario 10) | `Back-merge release 0.4.1`: opened at 12:54:09, `ci / gate` failed on its head, state blocked with auto-merge armed; the job ended at 13:39:14 with `CIK-REL-014 … was not merged within 45 minutes; auto-merge stays armed`. The fix was pushed at 13:39:57, `ci / gate` passed at 13:41:23, the App merged at 13:41:26. |
 | The marker stays out of the next release | A dry-run cut after both releases computes 0.4.2 from one commit, the pull request merged into `dev` after 0.4.0. No marker, back-merge, release or hotfix commit is listed. |
+| The tag job's check of the merge commit (R5) | `tag-release` succeeded for 0.2.0, 0.2.1, 0.2.2, 0.3.0, 0.4.0 and 0.4.1. The command compares the merge commit's second parent and tree with the release pull request's head and refuses with `CIK-REL-011` otherwise. |
 | `doctor` is green for the operator | Exit 0, every check `ok`; `release app` reads "selected repositories, not verified: this token cannot list them; quokkify-release opened pull request #20 here". |
 
-**Phase 4 exit gate.** Scenarios 1 to 14 passed; scenario 10 on its repeat, after the fix was released as 4.5.2. Scenario 13 behaved differently from the roadmap's first expectation, with no effect on the profiles; the roadmap row is corrected. The outcomes of R1 to R5 and R8 are in section 8 of the design. The gate is met.
+**Phase 4 exit gate.** Scenarios 1 to 12 and 14 passed; scenario 10 on its repeat, after the fix was released as 4.5.2. Scenario 13 behaved differently from the roadmap's first expectation, with no effect on the profiles; the roadmap row is corrected. The outcomes of R1 to R5 and R8 are in section 8 of the design; R3 is recorded as open by choice (the App keeps the Workflows permission, and the rehearsal did not try without it). The gate is met.
