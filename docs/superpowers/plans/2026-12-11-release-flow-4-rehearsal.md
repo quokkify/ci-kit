@@ -29,6 +29,8 @@ A release pull request opened by the bot has its required checks waiting for app
 | 3 | first pull request of the sandbox | `ci / plan` reports `CIK-CORE-010` on a fresh branch-flow render with version files: key order differs between the first copy and the render from the answers file | #633: explicit keys, sorted scopes |
 | 4 | first `--apply` of the migration | The `settings` step refuses with "readback differs" although the settings were applied: `GET /repos/{repo}` returns the old merge settings for 3 to 4 seconds after the `PATCH` | #635: bounded readback |
 | 5 | restoring the sandbox's settings by hand | GitHub rejects `squash_merge_commit_title: COMMIT_OR_PR_TITLE` without `squash_merge_commit_message`, so a rollback could not restore GitHub's defaults | #635: the report records the message; title and message travel together |
+| 6 | scenario 10 | A back-merge pull request merges before its own checks have run: its head is the release commit, which already carries the green checks of the push to `main` | #644: the branch starts with a marker commit `chore(release): back-merge X.Y.Z` |
+| 7 | `doctor` on the sandbox with the App installed | `release app` is `unknown` and `doctor` exits 1 for every repository of a selected-repositories installation: GitHub refuses the installation's repository list to a personal login | #645: a pull request opened by the App stands in (`ok`, marked as not verified); none yet is a `warn` |
 
 ## Sandbox
 
@@ -111,7 +113,7 @@ Left for each repository's own flow pull request, as the roadmap lists them:
 | Name of the guard's check | `Release guard / verify`, as the `main` profile requires. |
 | A ruleset update with an enforcement-only body | Accepted: `PUT` with only `enforcement` changes the mode and keeps conditions and rules. |
 | A required check nobody has published yet | Accepted on creation of a ruleset. |
-| `user/installations/{id}/repositories` for the operator's login | Open: needs the release App. |
+| `user/installations/{id}/repositories` for the operator's login | Refused with 403 for a `gh` login, for reading and for adding a repository. Repositories are added to the installation in the organization's settings. The doctor reported `release app` as `unknown` and exited 1 (defect 7). |
 
 ## Scenarios
 
@@ -123,5 +125,23 @@ Left for each repository's own flow pull request, as the roadmap lists them:
 | 8 | Squash on a release pull request | Passed | With every required check green GitHub refuses the squash ("Squash merges are not allowed on this repository"; the repository itself allows squash, the `main` ruleset does not); the merge commit goes through. |
 | 13 | `evaluate` enforcement on a flow ruleset | Differs from the expectation | GitHub accepted `evaluate` on this public repository of a free organization. The profiles do not use it; nothing in the tooling depends on a refusal. |
 | 14 | Merge and squash commit titles through the API | Passed | Both read back as `PR_TITLE`. |
+| 12 | Secret and variable readable from the public sandbox; Client ID passed to `client-id` | Passed | A cut with `dry-run: true` mints the App token and reports version 0.2.0; every later job mints its own. |
+| 1 | Normal release | Passed | Release 0.2.0: the App opens `Release 0.2.0`; after the merge the tag `v0.2.0` and the GitHub Release (authored by the App) sit on the merge commit; `Back-merge release 0.2.0` is opened and merged by the App 21 seconds later with no human action; `Validate` starts on `dev` for the back-merge push (R1, R5). |
+| 11 | Re-run of every job; double dispatch of the cut | Passed | The second of two cuts dispatched together fails with `CIK-REL-002` and the link of the open release. A re-run of the release run on `main` succeeds and creates nothing. A re-run of the cut after the release fails with "nothing to release since v0.2.0". Tags, releases, pull requests and commits are not duplicated. |
+| 3 | Fix before release | Passed | A fix merged into `dev` and cherry-picked with `-x` onto `release/0.2.0`: the guard fails on the pushed commit with `CIK-REL-008`, the refresh job commits `chore(release): refresh 0.2.0` and updates the notes in the pull request, the guard passes on that commit. |
+| 4 | Cancel and cut again | Passed | Pull request closed, branch deleted, next cut computes 0.2.0 again and lists the fix. |
+| 5 | Hotfix from `main` that touches a workflow file | Passed | `release/0.2.1` made by hand from `main` with a new workflow file: the refresh job writes the notes and opens `Release 0.2.1`; after the merge the App merges the back-merge, workflow file included (R3: with the Workflows permission the merge works; the rehearsal did not try without it). |
+| 10 | Back-merge with a red check | **Failed** | `Back-merge release 0.2.1` merged 4 seconds after it was opened; its own `ci / gate` failed 48 seconds later and `dev` was left red. See defect 6. To be repeated after the fix. |
+| 9 | Back-merge with a conflict | Passed | Hotfix 0.2.2 changes a line that `dev` changed too: the job fails with `CIK-REL-013`, the pull request carries the resolution steps, auto-merge stays armed. After the resolution is pushed the pull request merges itself, 2 seconds after its own `ci / gate` turned green. |
+| 6 | Hotfix while a release is open | Passed | With `Release 0.3.0` open and 0.2.2 released, a re-run of the guard fails with `CIK-REL-007`. After `main` is merged into `release/0.3.0` (the hotfix section placed on top by hand) the refresh job renders the notes against `v0.2.2` and puts the 0.3.0 section back on top. |
 
-Scenarios 1, 3–6 and 9–12 need the release App: every job of the flow that writes mints its token first, a cut with `dry-run: true` included. On the sandbox the `tag-release` job fails at `Mint release token` with "The 'client-id' input must be set to a non-empty string", the failure the recovery table of the Releasing chapter describes.
+## The flow through the App (2026-12-14)
+
+The App `quokkify-release` exists since 2026-12-14 with the four permissions of the roadmap and no webhook. It is installed on the twelve releasing repositories and the sandbox; the organization variable and secret are limited to the same thirteen. The sandbox released 0.2.0, 0.2.1, 0.2.2 and 0.3.0 through its own `Release` workflow at `@v4.5.1`.
+
+**Defect 6 in detail.** Required status checks belong to a commit, not to a pull request. `back-merge/vX.Y.Z` is created at the release commit, and the push to `main` has already run the same workflows on it. For 0.2.1 the push run published `ci / gate` as green at 11:14:38; the back-merge pull request opened at 11:14:40, auto-merge was armed at 11:14:41 and GitHub merged at 11:14:44. The pull request's own run, on the merge with `dev`, started at 11:14:46 and failed at 11:15:32. The same order of events shows on 0.1.0 and 0.2.0, where the result happened to be green. The red check came from a change that is valid on each branch and invalid together: the hotfix added a caller of a reusable workflow that `dev` had removed. The back-merge of 0.2.2, whose head was a resolution commit of its own, waited for its checks as designed.
+
+Two more observations, neither a defect:
+
+- **A hand edit of `release.yml` is refused.** A hotfix that changed the rendered workflow (to shorten the back-merge wait) failed `ci / plan` with `CIK-CORE-010`. The wait stays at the template's default in every repository.
+- **After a hotfix that conflicts with an open release, the next back-merge needs the conflict steps once.** `dev` (through the back-merge of the hotfix) and the release branch (through the merge of `main`) each resolve the same conflict, which leaves two merge bases. `git merge` joins them without a conflict, but GitHub reports the pull request as conflicting, so the job fails with `CIK-REL-013`. Running the four commands from the comment, with nothing to resolve, lets the pull request merge itself. Seen on `Back-merge release 0.3.0`.

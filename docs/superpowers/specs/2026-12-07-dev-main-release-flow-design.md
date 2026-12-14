@@ -1081,6 +1081,22 @@ Platform behaviour I rely on but could not verify here. Each is a rehearsal item
 | R7 | Renovate (Mend-hosted) follows the default-branch switch and adopts retargeted PRs | close its PRs and let it recreate them; verify on the first pilot |
 | R8 | `merge_commit_title=PR_TITLE` is settable through the repository API | cosmetic only |
 
+Outcomes of the rehearsal (sandbox repository, 2026-12-11 to 2026-12-14; the log is
+`docs/superpowers/plans/2026-12-11-release-flow-4-rehearsal.md`):
+
+| # | Outcome |
+|---|---|
+| R1 | Holds. The App arms auto-merge, GitHub merges under the App's name, and the push to `dev` starts `Validate`. Direct mode was not needed. |
+| R2 | Holds. A ruleset that requires a context nobody has published is created without an error. |
+| R3 | Not separated. With the Workflows permission the App merged a back-merge that carried a new workflow file; the rehearsal did not try without the permission, so it stays. |
+| R4 | Holds. The public sandbox reads the organization variable and secret; every job mints its token. |
+| R5 | Holds. Four release merges passed the tag job's comparison of the second parent and the tree. |
+| R8 | Holds. `merge_commit_title` and `squash_merge_commit_title` are set through the API and read back as `PR_TITLE`. |
+
+R6 and R7 stay open until the pilots. Scenario 13 of the roadmap expected GitHub to refuse
+`evaluate` enforcement on the free plan; it accepted it on a public repository. The profiles
+do not use `evaluate`, so nothing changes.
+
 Design risks
 
 - **Bump parity is by construction, not by dependency.** Mitigated by the three test layers;
