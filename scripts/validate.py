@@ -2162,13 +2162,50 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
         if freshness.get("env", {}).get(key) != "${{ inputs." + value + " }}":
             errors.append(f"Allure Pages input binding missing: {value}")
     steps = pages.get("steps", [])
+    fresh = "steps.freshness.outputs.fresh == 'true'"
+    published = f"{fresh} && steps.publication.outputs.fresh == 'true'"
+    plugin_steps = ("Set up Node.js for the Pages publisher", "Install pinned Pages publisher",
+                    "Publish Allure HTML with the plugin command")
+    publisher_if = {
+        "Publish Allure HTML to GitHub Pages": "${{ " + published + " && inputs.publisher == 'action' }}",
+        **{name: "${{ " + published + " && inputs.publisher == 'plugin' }}" for name in plugin_steps},
+    }
     for step in steps[1:]:
-        if step.get("if") not in ("${{ steps.freshness.outputs.fresh == 'true' }}",
-                                  "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' }}"):
-
+        expected_if = publisher_if.get(step.get("name"))
+        if step.get("if") not in ("${{ " + fresh + " }}", "${{ " + published + " }}", expected_if):
             errors.append("Allure Pages must gate every publication step on source freshness")
+        if expected_if is not None and step.get("if") != expected_if:
+            errors.append(f"Allure Pages publisher step must run only for its own publisher: {step.get('name')}")
         if "actions/download-artifact@" in str(step.get("uses", "")):
             errors.append("Allure Pages ZIPs must pass bounded extraction")
+    triggers = workflow.get("on", workflow.get(True))
+    publisher_input = ((triggers or {}).get("workflow_call", {}).get("inputs", {}) or {}).get("publisher", {})
+    if (publisher_input.get("type"), publisher_input.get("default"), publisher_input.get("required", False)) != ("string", "action", False):
+        errors.append("Allure Pages publisher input must be an optional string defaulting to action")
+    gate = steps[0] if steps else {}
+    if (gate.get("name") != "Validate publisher input" or "if" in gate or "uses" in gate
+            or gate.get("env") != {"PUBLISHER": "${{ inputs.publisher }}"}
+            or "${{" in str(gate.get("run", ""))
+            or not all(token in str(gate.get("run", "")) for token in ("action|plugin) ;;", "exit 1"))):
+        errors.append("Allure Pages must validate the publisher input in an unconditional first step")
+    by_name = {step.get("name"): step for step in steps}
+    action_step = by_name.get("Publish Allure HTML to GitHub Pages", {})
+    if str(action_step.get("uses", "")) != "quokkify/gh-pages-subdir-action@8b3b829924b615e6f7f600925173dea2b8e2c9ad":
+        errors.append("Allure Pages action publisher must keep its pinned action")
+    setup_step = by_name.get("Set up Node.js for the Pages publisher", {})
+    if not re.fullmatch(r"actions/setup-node@[0-9a-f]{40}", str(setup_step.get("uses", ""))):
+        errors.append("Allure Pages plugin publisher must pin actions/setup-node to a full commit SHA")
+    install_step = by_name.get("Install pinned Pages publisher", {})
+    if (install_step.get("run") != "npm ci --ignore-scripts"
+            or install_step.get("working-directory") != ".toolkit/tools/allure-gh-pages"
+            or "env" in install_step or "with" in install_step):
+        errors.append("Allure Pages plugin install must be npm ci --ignore-scripts from the toolkit lock without env")
+    publish_step = by_name.get("Publish Allure HTML with the plugin command", {})
+    if set(publish_step.get("env", {}) or {}) != {"GITHUB_TOKEN", "PUBLISH_DIR", "DESTINATION_DIR"}:
+        errors.append("Allure Pages plugin publication must receive exactly GITHUB_TOKEN, PUBLISH_DIR and DESTINATION_DIR")
+    if (publish_step.get("run") != '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"'
+            or "${{" in str(publish_step.get("run", ""))):
+        errors.append("Allure Pages plugin publication must run the pinned binary with expressions passed through env")
     helper = next((step for step in steps if step.get("name") == "Check out trusted toolkit extractor"), {})
     if helper.get("with", {}).get("repository") != "${{ job.workflow_repository }}" or helper.get("with", {}).get("ref") != "${{ job.workflow_sha }}":
         errors.append("Allure Pages extractor must follow the called workflow commit")
@@ -2182,7 +2219,7 @@ def allure_legacy_wrapper_errors(path: Path) -> list[str]:
     call = workflow.get("on", workflow.get(True))["workflow_call"]
     inputs = call["inputs"]
     for name in ("source-workflow", "source-workflow-path", "artifact-prefix", "minimum-artifacts", "maximum-artifacts",
-                 "config-file", "categories-file", "pages-url", "publish-pages", "pages-destination-directory"):
+                 "config-file", "categories-file", "pages-url", "publish-pages", "pages-destination-directory", "publisher"):
         if name not in inputs:
             errors.append(f"Allure legacy wrapper removed input: {name}")
     if call["secrets"]["github-token"].get("required") is not False:
@@ -2194,11 +2231,74 @@ def allure_legacy_wrapper_errors(path: Path) -> list[str]:
         errors.append("Allure legacy wrapper must use same-commit reusable workflows")
     if "inputs.publish-pages" not in jobs["pages"].get("if", ""):
         errors.append("Allure legacy Pages must be opt-in")
+    if jobs["pages"].get("with", {}).get("publisher") != "${{ inputs.publisher }}":
+        errors.append("Allure legacy Pages must forward the publisher input")
     for name in jobs["report"].get("with", {}):
         if jobs["report"]["with"][name] != "${{ inputs." + name + " }}":
             errors.append(f"Allure legacy input must pass unchanged: {name}")
     return errors
 
+
+def allure_pages_negative_probes(path: Path) -> list[str]:
+    """Prove each publisher rule of the Pages validator fails when its guarded line is mutated."""
+    errors: list[str] = []
+    parsed = yaml.safe_load(path.read_text())
+    if allure_pages_workflow_errors(path):
+        return errors
+
+    def step(workflow: dict, name: str) -> dict:
+        return next(item for item in workflow["jobs"]["pages"]["steps"] if item.get("name") == name)
+
+    plugin_if = "inputs.publisher == 'plugin' }}"
+    mutations = {
+        "publisher input default": (lambda w: w[True]["workflow_call"]["inputs"]["publisher"].__setitem__("default", "plugin"),
+                                    "publisher input must be an optional string"),
+        "publisher input removed": (lambda w: w[True]["workflow_call"]["inputs"].pop("publisher"),
+                                    "publisher input must be an optional string"),
+        "gate step moved": (lambda w: w["jobs"]["pages"]["steps"].append(w["jobs"]["pages"]["steps"].pop(0)),
+                            "validate the publisher input"),
+        "gate step conditional": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("if", "${{ true }}"),
+                                  "validate the publisher input"),
+        "gate step accepts anything": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("run", "true"),
+                                       "validate the publisher input"),
+        "gate step interpolates": (lambda w: w["jobs"]["pages"]["steps"][0].__setitem__("run", step(w, "Validate publisher input")["run"] + "\necho ${{ inputs.publisher }}"),
+                                   "validate the publisher input"),
+        "action step loses its publisher gate": (lambda w: step(w, "Publish Allure HTML to GitHub Pages").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' }}"),
+                                                 "run only for its own publisher"),
+        "action step runs for plugin": (lambda w: step(w, "Publish Allure HTML to GitHub Pages").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && " + plugin_if),
+                                        "run only for its own publisher"),
+        "action step repinned": (lambda w: step(w, "Publish Allure HTML to GitHub Pages").__setitem__("uses", "quokkify/gh-pages-subdir-action@v0"),
+                                 "keep its pinned action"),
+        "plugin step ungated": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' }}"),
+                                "run only for its own publisher"),
+        "plugin step runs for action": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("if", "${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'action' }}"),
+                                        "run only for its own publisher"),
+        "setup-node by tag": (lambda w: step(w, "Set up Node.js for the Pages publisher").__setitem__("uses", "actions/setup-node@v7"),
+                              "pin actions/setup-node"),
+        "install runs lifecycle scripts": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("run", "npm ci"),
+                                           "npm ci --ignore-scripts"),
+        "install elsewhere": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("working-directory", "tools/allure-gh-pages"),
+                              "npm ci --ignore-scripts"),
+        "install receives the token": (lambda w: step(w, "Install pinned Pages publisher").__setitem__("env", {"GITHUB_TOKEN": "${{ github.token }}"}),
+                                       "npm ci --ignore-scripts"),
+        "publication env gains a key": (lambda w: step(w, "Publish Allure HTML with the plugin command")["env"].__setitem__("EXTRA", "x"),
+                                        "exactly GITHUB_TOKEN"),
+        "publication env loses a key": (lambda w: step(w, "Publish Allure HTML with the plugin command")["env"].pop("DESTINATION_DIR"),
+                                        "exactly GITHUB_TOKEN"),
+        "publication interpolates": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("run", '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "${{ inputs.pages-destination-directory }}" --dir "$DESTINATION_DIR"'),
+                                     "expressions passed through env"),
+        "publication uses another binary": (lambda w: step(w, "Publish Allure HTML with the plugin command").__setitem__("run", 'npx allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"'),
+                                            "pinned binary"),
+    }
+    with tempfile.TemporaryDirectory(prefix="allure-pages-probes-") as tmp:
+        for label, (mutate, expected) in mutations.items():
+            mutated = yaml.safe_load(yaml.safe_dump(parsed, sort_keys=False))
+            mutate(mutated)
+            fixture = Path(tmp) / f"pages-{len(errors)}-{len(label)}.yml"
+            fixture.write_text(yaml.safe_dump(mutated, sort_keys=False), encoding="utf-8")
+            if not any(expected in error for error in allure_pages_workflow_errors(fixture)):
+                errors.append(f"Allure Pages publisher probe did not fail: {label}")
+    return errors
 
 
 def allure_publisher_negative_probes(path: Path) -> list[str]:
@@ -2361,6 +2461,7 @@ ALLURE_PAGES_WORKFLOW = ROOT / ".github/workflows/allure-pages.yml"
 ERRORS.extend(allure_publisher_workflow_errors(ALLURE_WORKFLOW))
 ERRORS.extend(allure_pages_workflow_errors(ALLURE_PAGES_WORKFLOW))
 ERRORS.extend(allure_legacy_wrapper_errors(ROOT / ".github/workflows/allure-publisher.yml"))
+ERRORS.extend(allure_pages_negative_probes(ALLURE_PAGES_WORKFLOW))
 ERRORS.extend(allure_publisher_negative_probes(ALLURE_WORKFLOW))
 
 secret_patterns = [

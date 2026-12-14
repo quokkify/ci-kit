@@ -73,6 +73,16 @@ class RenovateConfigTests(unittest.TestCase):
         self.assertEqual(rule["prCreation"], "immediate")
         self.assertTrue(rule["automerge"])
 
+    def test_pages_publisher_pin_is_managed_but_never_automerged(self) -> None:
+        # Regression guard: the privileged Pages job installs tools/allure-gh-pages from its lock.
+        config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
+        self.assertIn("npm", config["enabledManagers"])
+        self.assertEqual(config["npm"]["managerFilePatterns"], ["/^tools/allure-gh-pages/package\\.json$/"])
+        rule = next(rule for rule in config["packageRules"] if rule.get("matchFileNames") == ["tools/allure-gh-pages/**"])
+        self.assertEqual(rule["matchManagers"], ["npm"])
+        self.assertIs(rule["automerge"], False)
+        self.assertEqual(rule["minimumReleaseAge"], "7 days")
+
     def test_renovate_validator_updates_after_one_day(self) -> None:
         config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
         rule = next(

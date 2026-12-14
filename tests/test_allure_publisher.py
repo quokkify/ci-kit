@@ -212,7 +212,8 @@ class AllurePublicationRuntimeTests(TestCase):
         result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
         self.assertEqual(result['phases'][0]['fresh'], 'true')
         self.assertEqual(result['phases'][1]['fresh'], 'false')
-        self.assertIn("steps.publication.outputs.fresh == 'true'", PAGES['jobs']['pages']['steps'][-1]['if'])
+        for name in ('Publish Allure HTML to GitHub Pages', *PLUGIN_STEPS):
+            self.assertIn("steps.publication.outputs.fresh == 'true'", PAGES_STEPS[name]['if'])
 
     def test_comment_forwards_builder_body_and_upserts_only_trusted_author_after_freshness(self) -> None:
         body = 'Trusted compact report\n' + MARKER
@@ -630,7 +631,7 @@ class AllureCallerContracts(TestCase):
         self.assertFalse(api['managed-pages-layout']['default'])
         self.assertEqual(legacy['jobs']['report']['uses'], './.github/workflows/allure-publisher-core.yml')
         self.assertEqual(legacy['jobs']['pages']['uses'], './.github/workflows/allure-pages.yml')
-        self.assertEqual(PAGES['jobs']['pages']['steps'][-1]['with']['publish-dir'],
+        self.assertEqual(PAGES_STEPS['Publish Allure HTML to GitHub Pages']['with']['publish-dir'],
                          "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}")
         builder = next(step for step in CORE['jobs']['generate']['steps'] if step.get('name') == 'Build report without write privileges')
         self.assertEqual(builder['with']['comment-marker'], MARKER)
@@ -668,7 +669,8 @@ class AllureCallerContracts(TestCase):
 
     def test_validator_contracts_retain_executable_negative_probes(self) -> None:
         tree = ast.parse((ROOT / 'scripts/validate.py').read_text())
-        names = {'allure_publisher_workflow_errors', 'allure_publisher_negative_probes', 'allure_pages_workflow_errors', 'allure_legacy_wrapper_errors'}
+        names = {'allure_publisher_workflow_errors', 'allure_publisher_negative_probes', 'allure_pages_workflow_errors', 'allure_legacy_wrapper_errors',
+                 'allure_pages_negative_probes'}
         selected = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
         import re
         namespace = {'ROOT': ROOT, 'Path': Path, 'yaml': yaml, 're': re, 'tempfile': tempfile, 'json': json,
@@ -677,7 +679,99 @@ class AllureCallerContracts(TestCase):
         self.assertEqual(namespace['allure_publisher_workflow_errors'](CORE_PATH), [])
         self.assertEqual(namespace['allure_publisher_negative_probes'](CORE_PATH), [])
         self.assertEqual(namespace['allure_pages_workflow_errors'](PAGES_PATH), [])
+        self.assertEqual(namespace['allure_pages_negative_probes'](PAGES_PATH), [])
         self.assertEqual(namespace['allure_legacy_wrapper_errors'](ROOT / '.github/workflows/allure-publisher.yml'), [])
+        wrapper = yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())
+        del wrapper['jobs']['pages']['with']['publisher']
+        with tempfile.TemporaryDirectory() as directory:
+            mutated = Path(directory) / 'allure-publisher.yml'
+            mutated.write_text(yaml.safe_dump(wrapper))
+            self.assertIn('Allure legacy Pages must forward the publisher input', namespace['allure_legacy_wrapper_errors'](mutated))
+
+
+PAGES_STEPS = {step.get('name'): step for step in PAGES['jobs']['pages']['steps']}
+FRESH = "steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true'"
+PLUGIN_STEPS = ('Set up Node.js for the Pages publisher', 'Install pinned Pages publisher',
+                'Publish Allure HTML with the plugin command')
+PUBLISHER_LOCK = ROOT / 'tools/allure-gh-pages/package-lock.json'
+PUBLISHER_PACKAGE = '@quokkify/allure-plugin-gh-pages'
+
+
+class AllurePagesPublisherInputTests(TestCase):
+    """Regression guards for the opt-in `publisher` input of the privileged Pages job."""
+
+    def test_pages_publisher_input_defaults_to_the_action(self) -> None:
+        spec = PAGES[True]['workflow_call']['inputs']['publisher']
+        self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('string', 'action', False))
+
+    def test_plugin_publisher_installs_from_the_toolkit_lock_without_a_token(self) -> None:
+        install = PAGES_STEPS['Install pinned Pages publisher']
+        self.assertEqual(install['working-directory'], '.toolkit/tools/allure-gh-pages')
+        self.assertEqual(install['run'], 'npm ci --ignore-scripts')
+        self.assertNotIn('env', install)
+        self.assertNotIn('with', install)
+        publish = PAGES_STEPS['Publish Allure HTML with the plugin command']
+        self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR'})
+        self.assertEqual(publish['env']['GITHUB_TOKEN'], '${{ secrets.github-token || github.token }}')
+        self.assertNotIn('${{', publish['run'])
+        setup = PAGES_STEPS['Set up Node.js for the Pages publisher']
+        self.assertRegex(setup['uses'], r'^actions/setup-node@[0-9a-f]{40}$')
+        self.assertEqual(setup['with']['node-version'], '22')
+
+    def test_each_publisher_runs_only_its_own_steps_and_only_when_fresh(self) -> None:
+        self.assertEqual(PAGES_STEPS['Publish Allure HTML to GitHub Pages']['if'],
+                         "${{ " + FRESH + " && inputs.publisher == 'action' }}")
+        for name in PLUGIN_STEPS:
+            self.assertEqual(PAGES_STEPS[name]['if'], "${{ " + FRESH + " && inputs.publisher == 'plugin' }}")
+
+    def test_action_publisher_step_is_otherwise_unchanged(self) -> None:
+        step = PAGES_STEPS['Publish Allure HTML to GitHub Pages']
+        self.assertEqual(step['uses'], 'quokkify/gh-pages-subdir-action@8b3b829924b615e6f7f600925173dea2b8e2c9ad')
+        self.assertEqual(step['with'], {
+            'token': '${{ secrets.github-token || github.token }}',
+            'publish-dir': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
+            'destination-dir': '${{ inputs.pages-destination-directory }}'})
+
+    def test_plugin_steps_run_after_the_freshness_recheck(self) -> None:
+        names = [step.get('name') for step in PAGES['jobs']['pages']['steps']]
+        recheck = names.index('Revalidate source immediately before publication')
+        for name in ('Publish Allure HTML to GitHub Pages', *PLUGIN_STEPS):
+            self.assertGreater(names.index(name), recheck)
+
+    def test_unknown_publisher_fails_before_any_download(self) -> None:
+        first = PAGES['jobs']['pages']['steps'][0]
+        self.assertEqual(first['name'], 'Validate publisher input')
+        self.assertNotIn('if', first)
+        self.assertNotIn('uses', first)
+        self.assertEqual(first['env'], {'PUBLISHER': '${{ inputs.publisher }}'})
+        self.assertNotIn('${{', first['run'])
+        results = {}
+        for value in ('action', 'plugin', 'other', 'Plugin', ''):
+            done = subprocess.run(['bash', '-c', first['run']], env={**os.environ, 'PUBLISHER': value},
+                                  capture_output=True, text=True, timeout=30)
+            results[value] = done.returncode
+        self.assertEqual(results, {'action': 0, 'plugin': 0, 'other': 1, 'Plugin': 1, '': 1})
+
+    def test_pages_permissions_are_unchanged(self) -> None:
+        self.assertEqual(PAGES['jobs']['pages']['permissions'],
+                         {'actions': 'read', 'contents': 'write', 'pull-requests': 'read'})
+
+    def test_wrapper_forwards_the_publisher(self) -> None:
+        wrapper = yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())
+        spec = wrapper[True]['workflow_call']['inputs']['publisher']
+        self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('string', 'action', False))
+        self.assertEqual(wrapper['jobs']['pages']['with']['publisher'], '${{ inputs.publisher }}')
+
+    def test_pinned_publisher_lock_names_one_exact_package(self) -> None:
+        lock = json.loads(PUBLISHER_LOCK.read_text())
+        packages = {key: value for key, value in lock['packages'].items() if key}
+        self.assertEqual(set(packages), {f'node_modules/{PUBLISHER_PACKAGE}'})
+        entry = packages[f'node_modules/{PUBLISHER_PACKAGE}']
+        self.assertEqual(entry['version'], '0.2.0')
+        self.assertEqual(entry['integrity'], 'sha512-Us2WGAPHKXkXB/lqRltYGeUlFYiSfCpRiJid78pj9QmYHcsCopGiHcpaMmJBoYwBbGyb61BXywJC2hSafPREgw==')
+        manifest = json.loads((PUBLISHER_LOCK.parent / 'package.json').read_text())
+        self.assertEqual(manifest['dependencies'], {PUBLISHER_PACKAGE: '0.2.0'})
+        self.assertIs(manifest['private'], True)
 
 
 if __name__ == '__main__':

@@ -6,11 +6,15 @@
     "github>quokkify/renovate-presets//presets/hardening/supply-chain#v0.7.0",
     "github>quokkify/renovate-presets//presets/grouping/coupled-stacks#v0.7.0"
   ],
-  "enabledManagers": ["github-actions", "custom.regex", "gradle", "gradle-wrapper", "pip-compile"],
+  "enabledManagers": ["github-actions", "custom.regex", "gradle", "gradle-wrapper", "pip-compile", "npm"],
   "semanticCommits": "enabled",
   "semanticCommitType": "{{#if (equals depName 'quokkify/ci-kit')}}docs{{else}}deps{{/if}}",
   "github-actions": {
     "managerFilePatterns": ["/^examples/[^/]+\\.ya?ml$/"]
+  },
+  "npm": {
+    "description": "Only the pinned Allure Pages publisher is an npm project here; test fixtures stay unmanaged.",
+    "managerFilePatterns": ["/^tools/allure-gh-pages/package\\.json$/"]
   },
   "pip-compile": {
     "description": "Regenerate the hash-locked fleet requirements from the uv command in each lock header; the manager's default weekly lock file maintenance refreshes transitive pins.",
@@ -53,6 +57,13 @@
       "matchManagers": ["custom.regex", "pip-compile"],
       "matchPackageNames": ["/^(?:PyYAML|pyyaml|copier|jsonschema)$/"],
       "groupName": "ci-kit runtime dependencies"
+    },
+    {
+      "description": "The pinned Pages publisher is installed by the job that holds contents: write: never automerge its updates, and wait a week after each release.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["tools/allure-gh-pages/**"],
+      "automerge": false,
+      "minimumReleaseAge": "7 days"
     },
     {
       "description": "The fleet locks feed the job that holds FLEET_UPDATE_TOKEN: never automerge their updates or lock file maintenance, and wait a week after each release.",
