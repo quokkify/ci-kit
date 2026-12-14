@@ -73,6 +73,17 @@ class RenovateConfigTests(unittest.TestCase):
         self.assertEqual(rule["prCreation"], "immediate")
         self.assertTrue(rule["automerge"])
 
+    def test_pages_publisher_pin_is_managed_but_never_automerged(self) -> None:
+        # Regression guard: the privileged Pages job installs tools/allure-gh-pages from its lock.
+        config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
+        self.assertIn("npm", config["enabledManagers"])
+        # Renovate merges managerFilePatterns with the manager default, so a custom npm pattern would not scope anything.
+        self.assertNotIn("npm", config)
+        rule = next(rule for rule in config["packageRules"] if rule.get("matchFileNames") == ["tools/allure-gh-pages/**"])
+        self.assertEqual(rule["matchManagers"], ["npm"])
+        self.assertIs(rule["automerge"], False)
+        self.assertEqual(rule["minimumReleaseAge"], "7 days")
+
     def test_renovate_validator_updates_after_one_day(self) -> None:
         config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
         rule = next(
@@ -151,6 +162,30 @@ class RenovateConfigTests(unittest.TestCase):
         self.assertIs(rule.get("enabled"), True)
         self.assertEqual(sorted(rule["matchFileNames"]), own)
         self.assertNotIn("matchManagers", rule)
+
+    def test_pages_publisher_node_range_is_not_updated_by_renovate(self) -> None:
+        # Regression guard: the github-actions manager reads node-version of actions/setup-node as
+        # depName "node" (packageName actions/node-versions, github-releases); the validator pins this one file's range literally.
+        config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
+        matching = [
+            rule for rule in config["packageRules"]
+            if rule.get("matchFileNames") == [".github/workflows/allure-pages.yml"]
+        ]
+        self.assertEqual(len(matching), 1)
+        rule = matching[0]
+        self.assertIs(rule.get("enabled"), False)
+        self.assertEqual(rule["matchManagers"], ["github-actions"])
+        self.assertEqual(rule["matchDepNames"], ["node"])
+        self.assertEqual(rule["matchDatasources"], ["github-releases"])
+        self.assertEqual(rule["matchPackageNames"], ["actions/node-versions"])
+        # Renovate extracts setup-node's node-version as depName node (actions/node-versions); the rule
+        # must stay constrained by depName so it never disables the actions/setup-node action itself.
+        self.assertNotIn("actions/setup-node", rule["matchDepNames"] + rule["matchPackageNames"])
+        self.assertNotIn("matchUpdateTypes", rule)
+        self.assertIn("engines", rule["description"])
+        # The workflow keeps the range the rule protects, so the rule cannot silently go stale.
+        workflow = (ROOT / ".github/workflows/allure-pages.yml").read_text(encoding="utf-8")
+        self.assertIn('node-version: ">=22.18 <23"', workflow)
 
 
 if __name__ == "__main__":
