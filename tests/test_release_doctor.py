@@ -487,16 +487,15 @@ class ReleaseDoctorTest(unittest.TestCase):
         ])
         item = check(responses, "release app")
         self.assertEqual(item.status, "ok")
-        self.assertIn("not listable with this token", item.detail)
-        self.assertIn("pull request #7", item.detail)
+        self.assertIn("this token cannot list them; acme-release opened pull request #7 here", item.detail)
         self.assertEqual(run(responses)[0], 0)
 
     def test_refused_listing_without_a_pull_request_of_the_app_warns(self):
         responses = self.refused_listing([{"number": 9, "user": {"login": "other-app[bot]"}}, {"number": 3}])
         item = check(responses, "release app")
         self.assertEqual(item.status, "warn")
-        self.assertIn("acme-release has opened no pull request here yet", item.detail)
-        self.assertIn("expected until the first release pull request", item.detail)
+        self.assertIn("none of the last 100 updated pull requests here was opened by acme-release", item.detail)
+        self.assertIn("(expected until the first release pull request)", item.detail)
         self.assertEqual(run(responses)[0], 0)
 
     def test_refused_listing_and_unreadable_pull_requests_is_unknown(self):
@@ -504,6 +503,14 @@ class ReleaseDoctorTest(unittest.TestCase):
         self.assertEqual(item.status, "unknown")
         self.assertIn("token cannot read", item.detail)
         self.assertEqual(run(self.refused_listing(forbidden()))[0], 1)
+
+    def test_refused_listing_of_an_installation_without_a_slug_is_unknown(self):
+        for slug in (None, "", 7):
+            responses = self.refused_listing([{"number": 7, "user": {"login": "None[bot]"}}])
+            responses[("GET", INSTALLATIONS)]["installations"][1]["app_slug"] = slug
+            item = check(responses, "release app")
+            self.assertEqual(item.status, "unknown", slug)
+            self.assertIn("token cannot read", item.detail)
 
     def test_refused_listing_does_not_hide_a_missing_secret(self):
         responses = self.refused_listing([])

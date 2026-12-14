@@ -417,15 +417,16 @@ def _release_app(reader: _Reader) -> list[Check]:
                 repositories = reader.all(f"user/installations/{found.get('id')}/repositories?per_page={PAGE_SIZE}",
                                           f"the repositories of installation {slug}", "repositories")
             except _Unreadable as refusal:
-                if refusal.status not in (403, 404):
+                if refusal.status not in (403, 404) or not isinstance(slug, str) or not slug:
                     raise
                 number = _app_pull_number(reader, slug)
                 if number is None:
-                    warnings.append(f"installation {slug}: this token cannot list its repositories and {slug} has "
-                                    "opened no pull request here yet: expected until the first release pull request")
+                    warnings.append(f"installation {slug}: this token cannot list its repositories and none of the "
+                                    f"last {PAGE_SIZE} updated pull requests here was opened by {slug} "
+                                    "(expected until the first release pull request)")
                 else:
-                    notes.append(f"installation {slug} (selected repositories; not listable with this token, "
-                                 f"shown by pull request #{number} that it opened)")
+                    notes.append(f"installation {slug} (selected repositories; this token cannot list them; "
+                                 f"{slug} opened pull request #{number} here)")
                 return
             if not any(isinstance(item, dict) and str(item.get("full_name")).casefold() == reader.repository.casefold()
                        for item in repositories):
