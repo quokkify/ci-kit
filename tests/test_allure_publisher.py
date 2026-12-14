@@ -704,6 +704,31 @@ PUBLISHER_LOCK = ROOT / 'tools/allure-gh-pages/package-lock.json'
 PUBLISHER_PACKAGE = '@quokkify/allure-plugin-gh-pages'
 
 
+def publisher_pin_errors(manifest: dict, lock: dict) -> list[str]:
+    """Derive the expected pin from package.json so a Renovate bump needs no test edit."""
+    errors: list[str] = []
+    if manifest.get('private') is not True:
+        errors.append('manifest must be private')
+    if set(manifest.get('dependencies', {})) != {PUBLISHER_PACKAGE}:
+        return errors + ['manifest must depend on exactly the publisher package']
+    version = manifest['dependencies'][PUBLISHER_PACKAGE]
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        errors.append(f'dependency must be an exact version, got {version!r}')
+    packages = {name: value for name, value in lock.get('packages', {}).items() if name}
+    key = f'node_modules/{PUBLISHER_PACKAGE}'
+    if set(packages) != {key}:
+        return errors + ['lock must install exactly the publisher package']
+    entry = packages[key]
+    name = PUBLISHER_PACKAGE.split('/')[1]
+    if entry.get('version') != version:
+        errors.append('lock version must equal the manifest version')
+    if entry.get('resolved') != f'https://registry.npmjs.org/{PUBLISHER_PACKAGE}/-/{name}-{version}.tgz':
+        errors.append('lock resolved URL must be the npm registry tarball of that version')
+    if not re.fullmatch(r'sha512-[A-Za-z0-9+/]+={0,2}', str(entry.get('integrity', ''))):
+        errors.append('lock integrity must be sha512')
+    return errors
+
+
 class AllurePagesPublisherInputTests(TestCase):
     """Regression guards for the opt-in `publisher` input of the privileged Pages job."""
 
@@ -783,14 +808,37 @@ class AllurePagesPublisherInputTests(TestCase):
 
     def test_pinned_publisher_lock_names_one_exact_package(self) -> None:
         lock = json.loads(PUBLISHER_LOCK.read_text())
-        packages = {key: value for key, value in lock['packages'].items() if key}
-        self.assertEqual(set(packages), {f'node_modules/{PUBLISHER_PACKAGE}'})
-        entry = packages[f'node_modules/{PUBLISHER_PACKAGE}']
-        self.assertEqual(entry['version'], '0.2.0')
-        self.assertEqual(entry['integrity'], 'sha512-Us2WGAPHKXkXB/lqRltYGeUlFYiSfCpRiJid78pj9QmYHcsCopGiHcpaMmJBoYwBbGyb61BXywJC2hSafPREgw==')
         manifest = json.loads((PUBLISHER_LOCK.parent / 'package.json').read_text())
-        self.assertEqual(manifest['dependencies'], {PUBLISHER_PACKAGE: '0.2.0'})
-        self.assertIs(manifest['private'], True)
+        self.assertEqual(publisher_pin_errors(manifest, lock), [])
+
+    def test_publisher_pin_check_rejects_unpinned_or_unverifiable_locks(self) -> None:
+        # Mutations prove the derived check is real; a Renovate bump changes none of these properties.
+        lock = json.loads(PUBLISHER_LOCK.read_text())
+        manifest = json.loads((PUBLISHER_LOCK.parent / 'package.json').read_text())
+        key = f'node_modules/{PUBLISHER_PACKAGE}'
+
+        def mutated(change) -> list[str]:
+            return publisher_pin_errors(*change(copy.deepcopy(manifest), copy.deepcopy(lock)))
+
+        def range_version(m, l):
+            m['dependencies'][PUBLISHER_PACKAGE] = '^' + m['dependencies'][PUBLISHER_PACKAGE]
+            return m, l
+
+        def other_registry(m, l):
+            l['packages'][key]['resolved'] = 'https://example.invalid/pkg.tgz'
+            return m, l
+
+        def no_integrity(m, l):
+            del l['packages'][key]['integrity']
+            return m, l
+
+        def extra_package(m, l):
+            l['packages']['node_modules/extra'] = {'version': '1.0.0'}
+            return m, l
+
+        for change in (range_version, other_registry, no_integrity, extra_package):
+            with self.subTest(change=change.__name__):
+                self.assertNotEqual(mutated(change), [])
 
 
 PAGES_DATA = {'module': 'allure', 'toolkit_version': 'v99.0.0', 'project_name': 'fixture',
