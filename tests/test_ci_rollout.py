@@ -88,8 +88,8 @@ class ReleaseGateTests(unittest.TestCase):
             gate.wait_until(lambda: False, timeout=0)
 
     @staticmethod
-    def pull(head="release/4.5.3", merge=SHA, merged_at="2026-12-14T00:00:00Z", repo="Quokkify/CI-Kit"):
-        return {"merged_at": merged_at, "merge_commit_sha": merge, "base": {"ref": "main"},
+    def pull(head="release/4.5.3", merge=SHA, merged_at="2026-12-14T00:00:00Z", repo=KIT, base="main"):
+        return {"merged_at": merged_at, "merge_commit_sha": merge, "base": {"ref": base},
                 "head": {"ref": head, "repo": {"full_name": repo}}}
 
     @staticmethod
@@ -124,7 +124,9 @@ class ReleaseGateTests(unittest.TestCase):
     def test_unaccepted_pull_requests_fall_back_to_the_commit(self):
         for label, pull in (("fork", self.pull(repo="someone/ci-kit")),
                             ("unmerged", self.pull(merged_at=None)),
-                            ("other merge", self.pull(merge=OTHER))):
+                            ("other merge", self.pull(merge=OTHER)),
+                            ("other base", self.pull(base="dev")),
+                            ("other repository case", self.pull(repo="Quokkify/CI-Kit"))):
             calls = []
             fake = self.fake_api([pull], {"parents": [{"sha": OTHER}]}, calls=calls)
             with self.subTest(label), patch.object(gate, "api", side_effect=fake):
@@ -141,6 +143,13 @@ class ReleaseGateTests(unittest.TestCase):
                 self.assertTrue(gate.is_release_merge(KIT, SHA))
                 self.assertTrue(calls[-1].endswith("/commits/" + "c" * 40))
 
+    def test_second_parent_subject_is_its_first_paragraph_joined_like_git_log(self):
+        commit = {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}
+        wrapped = "chore(release):\n4.5.3\n\nbody"
+        fake = self.fake_api([], commit, {"commit": {"message": wrapped}})
+        with patch.object(gate, "api", side_effect=fake):
+            self.assertTrue(gate.is_release_merge(KIT, SHA))
+
     def test_human_second_parent_is_not_a_release(self):
         fake = self.fake_api([], {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}, {"commit": {"message": "fix: x"}})
         with patch.object(gate, "api", side_effect=fake):
@@ -153,6 +162,15 @@ class ReleaseGateTests(unittest.TestCase):
         with patch.object(gate, "api", side_effect=self.fake_api([], {"sha": SHA})):
             with self.assertRaises(gate.GateError):
                 gate.is_release_merge(KIT, SHA)
+
+    def test_malformed_second_parent_answers_fail_closed(self):
+        commit = {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}
+        for label, second in (("message not a string", {"commit": {"message": 7}}),
+                              ("no message", {"commit": {}}),
+                              ("not a mapping", ["commit"])):
+            with self.subTest(label), patch.object(gate, "api", side_effect=self.fake_api([], commit, second)):
+                with self.assertRaises(gate.GateError):
+                    gate.is_release_merge(KIT, SHA)
 
     def run_main(self, *argv):
         output = io.StringIO()
@@ -189,6 +207,12 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn("&event=push&branch=dev", reads.call_args.args[0])
 
     def test_preflight_and_ref_are_gone(self):
+        self.assertFalse(hasattr(gate, "preflight_ready"))
+        with patch.object(sys, "argv", ["gate", "--help"]), redirect_stdout(io.StringIO()) as helped, \
+             self.assertRaises(SystemExit):
+            gate.main()
+        self.assertNotIn("--preflight", helped.getvalue())
+        self.assertNotIn("--ref", helped.getvalue())
         for extra in (("--preflight",), ("--ref", "v1.2.3")):
             with self.subTest(extra=extra), self.assertRaises(SystemExit) as raised:
                 self.run_main("--repository", KIT, "--sha", SHA, "--release-merge", *extra)

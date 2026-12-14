@@ -175,7 +175,13 @@ def is_release_merge(repository: str, sha: str) -> bool:
     message = second.get("commit", {}).get("message") if isinstance(second, dict) else None
     if not isinstance(message, str):
         raise GateError(f"Malformed commit answer for {repository}@{parents[1]['sha']}")
-    return is_generated(message.splitlines()[0] if message else "")
+    return is_generated(_subject(message))
+
+
+def _subject(message: str) -> str:
+    """The commit subject as git's %s gives it: the first paragraph, its lines joined by single spaces."""
+    paragraph = re.split(r"\n[ \t]*\n", message.strip("\n"), maxsplit=1)[0]
+    return " ".join(paragraph.split("\n")).strip()
 
 
 def _accepted_pull(repository: str, sha: str, pull: dict) -> bool:
@@ -185,7 +191,7 @@ def _accepted_pull(repository: str, sha: str, pull: dict) -> bool:
     full_name = repo.get("full_name") if isinstance(repo, dict) else None
     return (bool(pull.get("merged_at")) and pull.get("merge_commit_sha") == sha
             and isinstance(base, dict) and base.get("ref") == MAIN
-            and isinstance(full_name, str) and full_name.lower() == repository.lower())
+            and isinstance(full_name, str) and full_name == repository)
 
 
 # Explicit public-pilot policy is usable by a public-scoped token without branch-

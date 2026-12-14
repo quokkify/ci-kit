@@ -137,9 +137,9 @@ def _yaml_date_in_a_job(workflow: dict) -> None:
 
 # Mutations of the real release.yml that the contract must catch, each with the fragment it must report.
 RELEASE_WORKFLOW_MUTATIONS = {
-    "gate with continue-on-error": (_gate_continues_on_error, "release gate must verify the release merge"),
-    "gate run line ending in || true": (_gate_ignores_failure, "release gate must verify the release merge"),
-    "gate step with an if": (_gate_step_is_conditional, "release gate must verify the release merge"),
+    "gate with continue-on-error": (_gate_continues_on_error, "release gate must verify the release merge: it is exactly the expected job"),
+    "gate run line ending in || true": (_gate_ignores_failure, "release gate must verify the release merge: it is exactly the expected job"),
+    "gate step with an if": (_gate_step_is_conditional, "release gate must verify the release merge: it is exactly the expected job"),
     "App key in a top-level env": (_key_in_top_level_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
     "toJSON(secrets) in the gate env": (_all_secrets_in_gate_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
     "App key read by index": (_key_by_index, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),

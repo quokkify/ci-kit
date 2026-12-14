@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -121,6 +122,13 @@ class OwnReleaseWorkflowTests(unittest.TestCase):
         del expected_tag["if"]
         expected_tag["needs"] = "verify-release"
         self.assertEqual(self.own["jobs"]["tag-release"], expected_tag)
+
+    def test_consumer_example_is_the_branch_template_render(self) -> None:
+        def pinned(value: object) -> object:
+            return json.loads(re.sub(r"@(?:[0-9a-f]{40}|v99\.0\.0)\b", "@PIN", json.dumps(value)))
+
+        example = load_workflow(ROOT / "examples/release-branch.yml")
+        self.assertEqual(pinned(example), pinned(self.template))
 
     def test_own_release_grants_what_each_local_job_requests(self) -> None:
         called = 0
