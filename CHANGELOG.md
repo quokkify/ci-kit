@@ -1,5 +1,26 @@
 # Changelog
 
+## [4.6.0](https://github.com/quokkify/ci-kit/compare/v4.5.3...v4.6.0) (2026-12-14)
+
+<!-- project-toolkit:release-notes v2 source=75ff3ae03f1c21e127acd6c22d88dbe8504b5974 -->
+**At a glance:** 1 new · 1 internal
+
+### ✨ New
+
+- **allure:** publish Pages with the plugin command on request — The `allure` module can publish reports to GitHub Pages with the `allure-gh-pages publish` command instead of the action. Set `allure_pages_publisher: plugin` (or the `publisher: plugin` input when calling the Pages workflow directly). The default, `action`, behaves exactly as before. ([#652](https://github.com/quokkify/ci-kit/pull/652))
+  ```yaml
+  # .copier-answers.allure.yml
+  allure_pages_publisher: plugin
+  ```
+
+<details><summary>Internal changes (1 PR)</summary>
+
+**Maintenance**
+
+- update quokkify/ci-kit to v4.5.3 ([#653](https://github.com/quokkify/ci-kit/pull/653))
+
+</details>
+
 ## [4.5.3](https://github.com/quokkify/ci-kit/compare/v4.5.2...v4.5.3) (2026-12-14)
 
 <!-- project-toolkit:release-notes v2 source=37d64df9b38eda47f90fb11039782fea66c40aa5 -->
