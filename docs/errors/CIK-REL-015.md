@@ -8,7 +8,7 @@ Only a merge commit makes the release merge on `main` an ancestor of `dev`, whic
 
 ## Fix
 
-Re-run the back-merge job. It finds the release missing from `dev`, keeps or recreates `back-merge/vX.Y.Z` at the release, opens a new pull request and arms auto-merge with a merge commit. Let that pull request merge itself, or merge it with *Create a merge commit*:
+Re-run the back-merge job. It finds the release missing from `dev`, keeps or recreates `back-merge/vX.Y.Z` on top of the release, opens a new pull request and arms auto-merge with a merge commit. Let that pull request merge itself, or merge it with *Create a merge commit*:
 
 ```bash
 gh pr merge <number> --merge

@@ -90,10 +90,11 @@ class ParseCommitTest(unittest.TestCase):
 
 class IsGeneratedTest(unittest.TestCase):
     def test_generated_subjects(self):
-        for subject in ("chore(release): 1.4.0", "chore(release): refresh 1.4.0", "chore(main): release 4.4.0 (#619)",
+        for subject in ("chore(release): 1.4.0", "chore(release): refresh 1.4.0",
+                        "chore(release): back-merge 1.2.3", "chore(main): release 4.4.0 (#619)",
                         "chore: release 0.2.0", "chore(main): release ci-kit 4.4.0"):
             self.assertTrue(is_generated(subject), subject)
-        for subject in ("chore(deps): release-please action", "feat: release notes v2 (#1)",
+        for subject in ("chore(release): back-merge 1.2", "chore(release): back-merge", "chore(deps): release-please action", "feat: release notes v2 (#1)",
                         "chore(main): release notes"):
             self.assertFalse(is_generated(subject), subject)
 
@@ -210,6 +211,52 @@ class ReleaseRangeTest(unittest.TestCase):
         self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", gh)],
                          ["feat: e (#8)", "feat: d (#5)"])
         self.assertEqual(gh.calls, pulls(8, 5))
+
+    def back_merge_history(self, *, resolve: bool = False, extra: str | None = None, subject: str) -> str:
+        """`dev` after a back-merge whose branch starts with the marker commit the engine makes."""
+        self.repo.commit("feat: init"); self.repo.tag("v1.0.0")
+        self.repo.switch("dev", start="main"); self.repo.commit("feat: d (#5)")
+        self.repo.switch("main"); self.repo.commit("fix: hotfix (#6)"); self.repo.tag("v1.0.1"); self.repo.set_origin_main()
+        self.repo.switch("back-merge/v1.0.1", start="main"); self.repo.commit("chore(release): back-merge 1.0.1")
+        if resolve:
+            self.repo.merge("dev", "Merge dev into back-merge")
+        if extra:
+            self.repo.commit(extra)
+        self.repo.switch("dev")
+        merge = self.repo.merge("back-merge/v1.0.1", subject)
+        self.repo.commit("feat: e (#8)")
+        return merge
+
+    def assert_marker_back_merge_dropped(self, subject: str) -> None:
+        self.back_merge_history(subject=subject)
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", gh)],
+                         ["feat: e (#8)", "feat: d (#5)"])
+        self.assertEqual(gh.calls, pulls(8, 5))
+
+    def test_back_merge_that_carries_only_the_marker_is_dropped_without_a_lookup(self):
+        """Regression guard: the marker is a new non-merge commit, so the structure rule stopped seeing a back-merge."""
+        self.assert_marker_back_merge_dropped("Back-merge release 1.0.1 (#7)")
+
+    def test_marker_back_merge_merged_by_a_merge_pull_request_subject_is_dropped(self):
+        self.assert_marker_back_merge_dropped("Merge pull request #7 from acme/back-merge/v1.0.1")
+
+    def test_marker_back_merge_merged_by_hand_is_dropped(self):
+        self.assert_marker_back_merge_dropped("Merge branch 'back-merge/v1.0.1' into dev")
+
+    def test_back_merge_with_the_marker_and_a_resolution_merge_is_dropped(self):
+        self.back_merge_history(resolve=True, subject="Back-merge release 1.0.1 (#7)")
+        gh = FakeGh(missing_pulls=True)
+        self.assertEqual([c.subject for c in release_range(self.repo.root, "v1.0.1", "dev", gh)],
+                         ["feat: e (#8)", "feat: d (#5)"])
+        self.assertEqual(gh.calls, pulls(8, 5))
+
+    def test_back_merge_branch_with_a_human_commit_is_not_a_back_merge(self):
+        merge = self.back_merge_history(extra="fix: resolve by hand", subject="Merge pull request #7 from acme/x")
+        gh = FakeGh(missing_pulls=True, responses={("GET", f"repos/acme/widget/commits/{merge}/pulls"): []})
+        commits = release_range(self.repo.root, "v1.0.1", "dev", gh)
+        self.assertIn("Merge pull request #7 from acme/x", [c.subject for c in commits])
+        self.assertIn(("GET", f"repos/acme/widget/commits/{merge}/pulls", None), gh.calls)
 
     def test_merge_without_a_pull_request_falls_back_to_its_subject(self):
         self.repo.commit("feat: init"); self.repo.tag("v0.1.0"); self.repo.set_origin_main()

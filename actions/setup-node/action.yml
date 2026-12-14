@@ -17,7 +17,7 @@ inputs:
   corepack-version:
     description: Exact Corepack version used to prepare pnpm and Yarn (requires a compatible Node.js version).
     required: false
-    default: "0.36.0"
+    default: "0.37.0"
   install-command:
     description: Optional trusted shell command that replaces default dependency installation.
     required: false
@@ -61,7 +61,7 @@ runs:
         esac
     - name: Set up Node.js
       id: runtime
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
         package-manager-cache: false

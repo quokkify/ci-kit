@@ -13,10 +13,12 @@ import test_release_flow_cut_refresh as base
 from ci_kit.release.errors import ReleaseError
 from ci_kit.release.back_merge import CONFLICT_MARKER, MAX_TIMEOUT_MINUTES, back_merge
 from ci_kit.release.flow import Run
+from module_test_support import git
 
 R = base.R
 BRANCH = "back-merge/v1.3.0"
 URL = "https://github.com/acme/widget/pull/{}"
+MARKER = "chore(release): back-merge 1.3.0"
 MERGED = {"merged": True, "state": "closed"}
 TOO_LONG = 24 * 3600
 REFUSAL = {"data": {"enablePullRequestAutoMerge": None}, "errors": [{"message": "Pull request is in clean status"}]}
@@ -72,6 +74,20 @@ class BackMergeFixture(base.FlowFixture):
     def paths(self) -> list[tuple[str, str]]:
         return [(method, path) for method, path, _ in self.gh.writes()]
 
+    def marked_branch(self) -> str:
+        """`BRANCH` as this toolkit leaves it: the marker commit on top of the release commit."""
+        self.origin.branch(BRANCH, self.m)
+        return self.origin.commit(MARKER, branch=BRANCH)
+
+    def marker_commits(self) -> list[str]:
+        return git(self.origin.path, "rev-list", "--grep", f"^{MARKER}$", "--all").split()
+
+    def head(self) -> str:
+        return self.origin.rev(f"refs/heads/{BRANCH}")
+
+    def tree(self, rev: str) -> str:
+        return git(self.origin.path, "rev-parse", f"{rev}^{{tree}}")
+
     def open_back_merge_pr(self, number: int) -> None:
         pull = base.pull_request(number, "Back-merge release 1.3.0", head=BRANCH, head_sha=self.m, merged=False)
         self.gh.prs[number] = pull
@@ -88,7 +104,6 @@ class BackMergeTests(BackMergeFixture):
     def test_back_merge_from_nothing(self):
         self.gh.pr_script[1] = [{"mergeable": None}, {"mergeable": True, "mergeable_state": "blocked"}, MERGED]
         self.assertEqual(self.back_merge(), 0)
-        self.assertEqual(self.origin.rev(f"refs/heads/{BRANCH}"), self.m)
         self.assertEqual(self.gh.created_prs[0]["title"], "Back-merge release 1.3.0")
         self.assertEqual(self.gh.created_prs[0]["base"], "dev")
         self.assertEqual(self.gh.created_prs[0]["head"], BRANCH)
@@ -100,15 +115,64 @@ class BackMergeTests(BackMergeFixture):
         self.assertEqual(self.gh.comments, {})
         self.assertNotIn("PUT", [method for method, _ in self.paths()])
 
-    def test_back_merge_reuses_existing_branch_and_pr(self):
+    def test_back_merge_branch_starts_with_a_marker_commit(self):
+        """Regression guard: a head at the release commit carries the green checks of the push to `main`, so its
+        pull request merged before its own checks ran."""
+        self.gh.pr_script[1] = [{"mergeable": True}, MERGED]
+        self.assertEqual(self.back_merge(), 0)
+        head = self.origin.rev(f"refs/heads/{BRANCH}")
+        self.assertNotEqual(head, self.m)
+        self.assertEqual(self.marker_commits(), [head])
+        self.assertEqual(git(self.origin.path, "rev-list", "--parents", "-n", "1", head).split(), [head, self.m])
+        self.assertEqual(self.tree(head), self.tree(self.m))
+        commits = [payload for _, path, payload in self.gh.writes() if path == f"{R}/git/commits"]
+        self.assertEqual(commits, [{"message": MARKER, "tree": self.tree(self.m), "parents": [self.m]}])
+        creates = [payload for method, path, payload in self.gh.writes() if (method, path) == ("POST", f"{R}/git/refs")]
+        self.assertEqual(creates, [{"ref": f"refs/heads/{BRANCH}", "sha": head}])
+        self.assertEqual(self.gh.created_prs[0]["head"], BRANCH)
+
+    def test_back_merge_moves_a_branch_left_at_the_release_commit(self):
         self.origin.branch(BRANCH, self.m)
+        self.gh.pr_script[1] = [{"mergeable": True}, MERGED]
+        self.assertEqual(self.back_merge(), 0)
+        head = self.origin.rev(f"refs/heads/{BRANCH}")
+        self.assertEqual(self.marker_commits(), [head])
+        self.assertEqual(git(self.origin.path, "rev-parse", f"{head}^"), self.m)
+        updates = [(path, payload) for method, path, payload in self.gh.writes() if method == "PATCH"]
+        self.assertEqual(updates, [(f"{R}/git/refs/heads/{BRANCH}", {"sha": head, "force": False})])
+        self.assertNotIn(("POST", f"{R}/git/refs"), self.paths())
+
+    def test_back_merge_unexpected_commit_answer_fails(self):
+        answers = ({"sha": "abc", "tree": {"sha": "f" * 40}}, {"tree": {"sha": "f" * 40}}, {"sha": None}, ["x"])
+        for answer in answers:
+            with self.subTest(answer=answer):
+                self.stderr = ""
+                self.gh.answers[("POST", f"{R}/git/commits")] = answer
+                self.assertEqual(self.back_merge(), 1)
+                self.assertIn("git/commits: expected", self.stderr)
+                self.assertIsNone(self.origin.rev_or_none(f"refs/heads/{BRANCH}"))
+                self.assertNotIn(("POST", f"{R}/git/refs"), self.paths())
+
+    def test_back_merge_unexpected_release_commit_answer_fails(self):
+        for answer in ({"sha": self.m}, {"sha": self.m, "tree": {"sha": "xyz"}}, "text"):
+            with self.subTest(answer=answer):
+                self.stderr = ""
+                self.gh.answers[("GET", f"{R}/git/commits/{self.m}")] = answer
+                self.assertEqual(self.back_merge(), 1)
+                self.assertIn(f"git/commits/{self.m}: expected", self.stderr)
+                self.assertNotIn(("POST", f"{R}/git/commits"), self.paths())
+
+    def test_back_merge_reuses_existing_branch_and_pr(self):
+        head = self.marked_branch()
         self.gh.prs = {1: base.pull_request(1, "Release 1.3.0", head="release/1.3.0", base="main")}
         self.open_back_merge_pr(3)
         self.gh.pr_script[3] = [{"mergeable": True, **MERGED}]
         self.assertEqual(self.back_merge(), 0)
         paths = self.paths()
         self.assertNotIn(("POST", f"{R}/git/refs"), paths)
+        self.assertNotIn(("POST", f"{R}/git/commits"), paths)
         self.assertNotIn(("POST", f"{R}/pulls"), paths)
+        self.assertEqual(self.origin.rev(f"refs/heads/{BRANCH}"), head)
         self.assertEqual(self.outputs(), {"pull-request": URL.format(3)})
 
     def test_back_merge_ignores_a_same_named_head_from_another_repository(self):
@@ -125,7 +189,7 @@ class BackMergeTests(BackMergeFixture):
         self.assertEqual(self.outputs(), {"pull-request": URL.format(10)})
 
     def test_back_merge_does_not_rearm_armed_auto_merge(self):
-        self.origin.branch(BRANCH, self.m)
+        self.marked_branch()
         self.open_back_merge_pr(1)
         self.gh.api("POST", "graphql", {"query": "mutation($id: ID!) { enablePullRequestAutoMerge(input: "
                                                  "{pullRequestId: $id, mergeMethod: MERGE}) { clientMutationId } }",
@@ -139,13 +203,27 @@ class BackMergeTests(BackMergeFixture):
         self.assertFalse(any("enablePullRequestAutoMerge" in str(payload) for _, _, payload in self.gh.calls))
 
     def test_back_merge_keeps_a_branch_the_owner_advanced(self):
-        self.origin.branch(BRANCH, self.m)
+        self.marked_branch()
         resolution = self.origin.merge("dev", BRANCH, "Merge origin/dev")
         self.gh.pr_script[1] = [{"mergeable": True}, MERGED]
         self.assertEqual(self.back_merge(), 0)
         self.assertEqual(self.origin.rev(f"refs/heads/{BRANCH}"), resolution)
-        self.assertNotIn(("POST", f"{R}/git/refs"), self.paths())
+        self.assertEqual([path for _, path in self.paths() if "/git/" in path], [])
         self.assertEqual(self.gh.created_prs[0]["head"], BRANCH)
+
+    def test_back_merge_refuses_a_ref_that_moved_after_it_was_read(self):
+        """The update is not forced: a branch advanced between the read and the update is never moved back."""
+        self.origin.branch(BRANCH, self.m)
+        resolution = self.origin.commit("fix: resolve by hand", branch=BRANCH)
+        self.gh.answers[("GET", f"{R}/git/ref/heads/{BRANCH}")] = {"ref": f"refs/heads/{BRANCH}",
+                                                                   "object": {"sha": self.m, "type": "commit"}}
+        self.assertEqual(self.back_merge(), 1)
+        self.assertIn(f"git/refs/heads/{BRANCH} failed: HTTP 422", self.stderr)
+        self.assertEqual(self.origin.rev(f"refs/heads/{BRANCH}"), resolution)
+        (update,) = [payload for method, _, payload in self.gh.writes() if method == "PATCH"]
+        self.assertFalse(update["force"])
+        self.assertEqual(self.origin.subject(update["sha"]), MARKER)
+        self.assertEqual(self.gh.created_prs, [])
 
     def test_back_merge_refuses_a_foreign_branch(self):
         self.origin.branch(BRANCH, "refs/heads/dev")
@@ -206,11 +284,11 @@ class BackMergeTests(BackMergeFixture):
         self.gh.auto_merge_answer = REFUSAL
         self.gh.pr_script[1] = [{"mergeable": True, "mergeable_state": "clean"}]
         self.assertEqual(self.back_merge(), 0)
-        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.m}), self.gh.writes())
+        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.head()}), self.gh.writes())
         self.assertIn("::warning::auto-merge unavailable (Pull request is in clean status); merging in this run when "
                       "the checks pass", self.stdout)
         self.assertFalse(self.gh.auto_merge_armed(1, "MERGE"))
-        self.assertEqual(self.origin.rev("refs/heads/dev^2"), self.m)
+        self.assertEqual(self.origin.rev("refs/heads/dev^2^"), self.m)
 
     def test_back_merge_direct_mode_on_a_graphql_failure_merges_only_when_clean(self):
         self.gh.auto_merge_error = "Resource not accessible by integration"
@@ -220,7 +298,7 @@ class BackMergeTests(BackMergeFixture):
         self.assertIn("::warning::auto-merge unavailable (gh api POST graphql failed: Resource not accessible by "
                       "integration); merging in this run when the checks pass", self.stdout)
         merges = [payload for method, _, payload in self.gh.writes() if method == "PUT"]
-        self.assertEqual(merges, [{"merge_method": "merge", "sha": self.m}])
+        self.assertEqual(merges, [{"merge_method": "merge", "sha": self.head()}])
 
     def test_back_merge_direct_mode_times_out_when_never_clean(self):
         self.gh.auto_merge_answer = {"errors": [{"message": "Pull request is in unstable status"}]}
@@ -243,7 +321,7 @@ class BackMergeTests(BackMergeFixture):
     def test_back_merge_wait_ends_inside_the_app_token_life(self):
         """Regression guard: an installation token lives 60 minutes, so the wait is capped at 50."""
         self.assertEqual(MAX_TIMEOUT_MINUTES, 50)
-        self.origin.branch(BRANCH, self.m)
+        self.marked_branch()
         self.open_back_merge_pr(3)
         self.gh.pr_script[3] = [{"mergeable": True, **MERGED}]
         self.assertEqual(self.back_merge(timeout_minutes=50), 0)
@@ -270,7 +348,7 @@ class MergeCommitTests(BackMergeFixture):
         self.gh.calls.clear()
 
     def test_back_merge_rearms_auto_merge_armed_with_another_method(self):
-        self.origin.branch(BRANCH, self.m)
+        self.marked_branch()
         self.open_back_merge_pr(1)
         self.arm("SQUASH")
         self.gh.pr_script[1] = [{"mergeable": True}, MERGED]
@@ -282,14 +360,14 @@ class MergeCommitTests(BackMergeFixture):
         self.assertTrue(self.gh.auto_merge_armed(1, "MERGE"))
 
     def test_back_merge_rearm_refused_switches_to_direct_mode(self):
-        self.origin.branch(BRANCH, self.m)
+        self.marked_branch()
         self.open_back_merge_pr(1)
         self.arm("SQUASH")
         self.gh.auto_merge_answer = REFUSAL
         self.gh.pr_script[1] = [{"mergeable": True, "mergeable_state": "clean"}]
         self.assertEqual(self.back_merge(), 0)
         self.assertIn("::warning::auto-merge unavailable (Pull request is in clean status)", self.stdout)
-        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.m}), self.gh.writes())
+        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.head()}), self.gh.writes())
 
     def test_back_merge_squashed_by_hand_fails_and_a_rerun_opens_a_new_pr(self):
         self.gh.pr_script[1] = [{"mergeable": True, "mergeable_state": "blocked"}]
@@ -305,7 +383,7 @@ class MergeCommitTests(BackMergeFixture):
         self.assertEqual([pull["head"] for pull in self.gh.created_prs], [BRANCH, BRANCH])
         self.assertEqual(self.outputs(), {"pull-request": URL.format(2)})
         self.assertTrue(self.gh.auto_merge_armed(2, "MERGE"))
-        self.assertEqual(self.origin.rev("refs/heads/dev^2"), self.m)
+        self.assertEqual(self.origin.rev("refs/heads/dev^2^"), self.m)
         self.assertEqual(self.stderr, "")
 
     def test_back_merge_enable_answer_without_data_is_a_refusal(self):
@@ -314,7 +392,7 @@ class MergeCommitTests(BackMergeFixture):
         self.assertEqual(self.back_merge(), 0)
         self.assertIn("::warning::auto-merge unavailable (", self.stdout)
         self.assertFalse(self.gh.auto_merge_armed(1, "MERGE"))
-        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.m}), self.gh.writes())
+        self.assertIn(("PUT", f"{R}/pulls/1/merge", {"merge_method": "merge", "sha": self.head()}), self.gh.writes())
 
 
 class DirectModeTests(BackMergeFixture):
@@ -372,7 +450,7 @@ class TransientFailureTests(BackMergeFixture):
         self.assertEqual(self.back_merge(), 0)
         self.assertIn(f"::warning::reading {URL.format(1)} failed (gh api GET {R}/pulls/1 failed: HTTP 502: "
                       "Bad Gateway); polling again", self.stdout)
-        self.assertEqual(self.origin.rev("refs/heads/dev^2"), self.m)
+        self.assertEqual(self.origin.rev("refs/heads/dev^2^"), self.m)
         self.assertEqual(self.stderr, "")
 
     def test_back_merge_polls_again_in_the_merge_wait(self):
