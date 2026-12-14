@@ -15,10 +15,10 @@ git diff --check
 
 ## Branch and PR title rules
 
-Never commit to `main`; open a PR from a dedicated branch named `<type>/<short-kebab-slug>`,
+Never commit to `main` or `dev`; open a PR into `dev` from a dedicated branch named `<type>/<short-kebab-slug>`,
 for example `feat/gradle-problems-summary`, `fix/allure-component-defaults` or
-`chore/bump-pinned-actions`. Bots use their own prefixes: `renovate/`, `release-please--`,
-`automation/` and `ci-kit/`.
+`chore/bump-pinned-actions`. Pull requests into `dev` are squash-merged. Bots use their own prefixes: `renovate/`, `release/`,
+`back-merge/` (the release App), `automation/` and `ci-kit/`.
 
 PR titles must match `type(scope): summary`, with a required scope and `!` before the colon
 for a breaking change (plus a `## Migration` section; a `BREAKING CHANGE:` footer is optional). Allowed types: `feat`, `fix`,
@@ -26,7 +26,7 @@ for a breaking change (plus a `## Migration` section; a `BREAKING CHANGE:` foote
 (dependency updates). Branch types use the same list. Repositories with a PR-title check
 enforce this format; the title becomes the changelog entry either way.
 
-New third-party Actions must be pinned to a full commit SHA and covered by Renovate. Add a composite action only with evidence of repeated step-level logic. Do not create or move release tags from feature work.
+New third-party Actions must be pinned to a full commit SHA and covered by Renovate. Add a composite action only with evidence of repeated step-level logic. Do not create or move release tags: only the release automation creates tags.
 
 ## Pull request titles and release notes
 
@@ -45,11 +45,12 @@ published; everything else in the body is for reviewers.
   waives it when the title says everything.
 - A `!` title needs `## Migration` with numbered upgrade steps (`## Breaking change` is
   accepted as an alias).
-- Fix a published note by editing the merged PR; the release PR is regenerated.
+- A merged pull request's title and body stay release inputs until its release merges. After
+  an edit, run the `Release` workflow on the open `release/X.Y.Z` branch to refresh the notes.
 
 The core module's `PR contract` check (`.github/workflows/pr-contract.yml`) enforces these
 rules from the PR event alone. Pull requests opened by bots (GitHub Apps such as Renovate,
-Dependabot and `github-actions[bot]` for Release Please) are exempt; a branch name never is.
+Dependabot and the release App's bot) are exempt; a branch name never is.
 
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without

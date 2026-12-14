@@ -1,4 +1,5 @@
 name: Component releases
+# Release Please flow (release_flow: release-please); removed in v5.0.0.
 # Requires the latest published immutable v2.3.0 toolkit tag.
 on:
   push:
