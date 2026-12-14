@@ -2204,7 +2204,7 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
         errors.append("Allure Pages action publisher must keep its pinned action")
     setup_step = by_name.get(setup_name, {})
     if (not re.fullmatch(r"actions/setup-node@[0-9a-f]{40}", str(setup_step.get("uses", "")))
-            or setup_step.get("with") != {"node-version": "22.18", "package-manager-cache": False}
+            or setup_step.get("with") != {"node-version": ">=22.18 <23", "package-manager-cache": False}
             or "env" in setup_step or "run" in setup_step):
         errors.append("Allure Pages plugin setup-node must be pinned to a full commit SHA with only node-version and package-manager-cache false")
     install_step = by_name.get(install_name, {})
@@ -2310,6 +2310,8 @@ def allure_pages_negative_probes(path: Path) -> list[str]:
                                         "setup-node must be pinned"),
         "setup-node writes an npmrc": (lambda w: step(w, "Set up Node.js for the Pages publisher")["with"].__setitem__("registry-url", "https://registry.example.invalid"),
                                        "setup-node must be pinned"),
+        "setup-node floats to a later major": (lambda w: step(w, "Set up Node.js for the Pages publisher")["with"].__setitem__("node-version", "24"),
+                                               "setup-node must be pinned"),
         "setup-node caches": (lambda w: step(w, "Set up Node.js for the Pages publisher")["with"].__setitem__("package-manager-cache", True),
                               "setup-node must be pinned"),
         "setup-node moved after the recheck": (lambda w: w["jobs"]["pages"]["steps"].append(w["jobs"]["pages"]["steps"].pop(w["jobs"]["pages"]["steps"].index(step(w, "Set up Node.js for the Pages publisher")))),

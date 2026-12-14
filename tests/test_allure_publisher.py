@@ -719,7 +719,7 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertNotIn('${{', publish['run'])
         setup = PAGES_STEPS['Set up Node.js for the Pages publisher']
         self.assertRegex(setup['uses'], r'^actions/setup-node@[0-9a-f]{40}$')
-        self.assertEqual(setup['with'], {'node-version': '22.18', 'package-manager-cache': False})
+        self.assertEqual(setup['with'], {'node-version': '>=22.18 <23', 'package-manager-cache': False})
         self.assertNotIn('env', setup)
 
     def test_each_publisher_runs_only_its_own_steps_and_only_when_fresh(self) -> None:
