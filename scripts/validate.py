@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -71,6 +72,10 @@ RELEASE_JOBS = {
     "fleet-update",
     "back-merge",
 }
+RELEASE_GATE_RUN = (
+    'python scripts/verify_ci_gate.py --repository "$RELEASE_REPOSITORY" --sha "$RELEASE_SHA" '
+    "--release-merge --timeout 1800"
+)
 RELEASE_GATE_IF = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 RELEASED = "needs.tag-release.outputs.released == 'true'"
 RELEASE_APP_KEY = "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
@@ -96,6 +101,62 @@ RELEASE_WORKFLOW_FIXTURES = {
     "invalid-fleet-follow-up.yml": "fleet-update job must pass the tag output as template-ref",
     "invalid-secret-inherit.yml": "must not use secrets: inherit",
 }
+
+
+def _gate(workflow: dict) -> dict:
+    return workflow["jobs"]["verify-release"]
+
+
+def _gate_continues_on_error(workflow: dict) -> None:
+    _gate(workflow)["continue-on-error"] = True
+
+
+def _gate_ignores_failure(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["run"] += " || true"
+
+
+def _gate_step_is_conditional(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["if"] = "${{ false }}"
+
+
+def _key_in_top_level_env(workflow: dict) -> None:
+    workflow["env"] = {"K": RELEASE_APP_KEY}
+
+
+def _all_secrets_in_gate_env(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["env"]["ALL"] = "${{ toJSON(secrets) }}"
+
+
+def _key_by_index(workflow: dict) -> None:
+    _gate(workflow)["steps"][1]["env"]["K"] = "${{ secrets['RELEASE_APP_PRIVATE_KEY'] }}"
+
+
+def _yaml_date_in_a_job(workflow: dict) -> None:
+    workflow["jobs"]["release-guard"]["permissions"] = {"contents": datetime.date(2026, 12, 14)}
+
+
+# Mutations of the real release.yml that the contract must catch, each with the fragment it must report.
+RELEASE_WORKFLOW_MUTATIONS = {
+    "gate with continue-on-error": (_gate_continues_on_error, "release gate must verify the release merge"),
+    "gate run line ending in || true": (_gate_ignores_failure, "release gate must verify the release merge"),
+    "gate step with an if": (_gate_step_is_conditional, "release gate must verify the release merge"),
+    "App key in a top-level env": (_key_in_top_level_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "toJSON(secrets) in the gate env": (_all_secrets_in_gate_env, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "App key read by index": (_key_by_index, "may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow"),
+    "unquoted YAML date in a job": (_yaml_date_in_a_job, "must call ./.github/workflows/"),
+}
+
+
+RELEASE_SECRET_SPELLINGS = re.compile(r"RELEASE_APP_PRIVATE_KEY|toJSON\(\s*secrets\s*\)|secrets\s*\[", re.IGNORECASE)
+
+
+def _mentions_release_secret(node: object) -> bool:
+    """Whether any key or scalar names the App key or reads the whole secrets context."""
+    if isinstance(node, dict):
+        return any(_mentions_release_secret(key) or _mentions_release_secret(value) for key, value in node.items())
+    if isinstance(node, list):
+        return any(_mentions_release_secret(item) for item in node)
+    return bool(RELEASE_SECRET_SPELLINGS.search(str(node)))
 
 
 def release_fleet_follow_up_errors(job: object, rel: Path) -> list[str]:
@@ -164,6 +225,26 @@ def release_gate_errors(gate: object, rel: Path) -> list[str]:
             for step in steps
         ),
     }
+    checkout = steps[0].get("uses") if steps else None
+    checks["is exactly the expected job"] = isinstance(checkout, str) and gate == {
+        "name": "Verify CI for the release merge",
+        "if": RELEASE_GATE_IF,
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 35,
+        "permissions": {"actions": "read", "contents": "read", "pull-requests": "read"},
+        "steps": [
+            {"uses": checkout, "with": {"ref": "${{ github.sha }}", "persist-credentials": False}},
+            {
+                "name": "Wait for validation and CodeQL on the release merge",
+                "env": {
+                    "GH_TOKEN": "${{ github.token }}",
+                    "RELEASE_REPOSITORY": "${{ github.repository }}",
+                    "RELEASE_SHA": "${{ github.sha }}",
+                },
+                "run": RELEASE_GATE_RUN,
+            },
+        ],
+    }
     return [f"{rel}: release gate must verify the release merge: it {what}" for what, ok in checks.items() if not ok]
 
 
@@ -183,6 +264,10 @@ def release_workflow_errors(path: Path) -> list[str]:
     if not isinstance(workflow, dict):
         return [f"{rel}: workflow root must be a mapping"]
 
+    require(
+        {"on" if key is True else key for key in workflow} == {"name", "on", "permissions", "concurrency", "jobs"},
+        "must have exactly the top-level keys name, on, permissions, concurrency and jobs",
+    )
     triggers = workflow.get("on", workflow.get(True))
     require(
         isinstance(triggers, dict) and set(triggers) == {"workflow_dispatch", "push", "pull_request"},
@@ -261,16 +346,26 @@ def release_workflow_errors(path: Path) -> list[str]:
     errors.extend(release_fleet_follow_up_errors(jobs.get("fleet-update"), rel))
 
     local_token_calls = {f"./.github/workflows/{contract}.yml" for contract in RELEASE_FLOW_TOKEN_PERMISSIONS}
-    for name, job in jobs.items():
-        if "RELEASE_APP_PRIVATE_KEY" not in json.dumps(job):
-            continue
-        secrets = job.get("secrets") if isinstance(job, dict) else None
-        require(
-            isinstance(job, dict)
+    exposed = {
+        name: (
+            {key: value for key, value in job.items() if key != "secrets"}
+            if isinstance(job, dict)
             and job.get("uses") in local_token_calls
-            and secrets == {"RELEASE_APP_PRIVATE_KEY": RELEASE_APP_KEY},
+            and job.get("secrets") == {"RELEASE_APP_PRIVATE_KEY": RELEASE_APP_KEY}
+            else job
+        )
+        for name, job in jobs.items()
+    }
+    for name, job in exposed.items():
+        require(
+            not _mentions_release_secret(job),
             f"job {name} may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow, as its only secret",
         )
+    outside_jobs = {key: value for key, value in workflow.items() if key != "jobs"}
+    require(
+        not _mentions_release_secret(outside_jobs),
+        "workflow may pass RELEASE_APP_PRIVATE_KEY only to a local token workflow, never outside a job's secrets",
+    )
     return errors
 
 
@@ -1867,6 +1962,16 @@ for name, fragment in RELEASE_WORKFLOW_FIXTURES.items():
         any(fragment in error for error in release_workflow_errors(RELEASE_FIXTURES / name)),
         f"{name} must fail release driver validation with '{fragment}'",
     )
+with tempfile.TemporaryDirectory() as _mutation_dir:
+    for label, (mutate, fragment) in RELEASE_WORKFLOW_MUTATIONS.items():
+        mutated = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        mutate(mutated)
+        mutated_path = Path(_mutation_dir) / "release.yml"
+        mutated_path.write_text(yaml.safe_dump(mutated, sort_keys=False))
+        check(
+            any(fragment in error for error in release_workflow_errors(mutated_path)),
+            f"release.yml with {label} must fail release driver validation with '{fragment}'",
+        )
 for fixture in sorted(RELEASE_FIXTURES.glob("invalid-*.yml")):
     check(fixture.name in RELEASE_WORKFLOW_FIXTURES, f"{fixture.relative_to(ROOT)} has no entry in RELEASE_WORKFLOW_FIXTURES")
 for contract in RELEASE_FLOW_JOB_PERMISSIONS:
