@@ -6,7 +6,7 @@
     "github>quokkify/renovate-presets//presets/hardening/supply-chain#v0.7.0",
     "github>quokkify/renovate-presets//presets/grouping/coupled-stacks#v0.7.0"
   ],
-  "enabledManagers": ["github-actions", "custom.regex", "gradle", "gradle-wrapper", "pip-compile"],
+  "enabledManagers": ["github-actions", "custom.regex", "gradle", "gradle-wrapper", "pip-compile", "npm"],
   "semanticCommits": "enabled",
   "semanticCommitType": "{{#if (equals depName 'quokkify/ci-kit')}}docs{{else}}deps{{/if}}",
   "github-actions": {
@@ -53,6 +53,22 @@
       "matchManagers": ["custom.regex", "pip-compile"],
       "matchPackageNames": ["/^(?:PyYAML|pyyaml|copier|jsonschema)$/"],
       "groupName": "ci-kit runtime dependencies"
+    },
+    {
+      "description": "The npm manager reads tools/allure-gh-pages/package.json through its default package.json pattern (fixtures under tests/ are skipped by the shared preset). That pin is installed by the job that holds contents: write: never automerge its updates, and wait a week after each release.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["tools/allure-gh-pages/**"],
+      "automerge": false,
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Leave the Node.js range of the Pages publisher alone: its floor comes from the engines field of the pinned publisher package, and the validator pins this one literal. Other workflows keep their Node updates.",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/allure-pages.yml"],
+      "matchDepNames": ["node"],
+      "matchPackageNames": ["actions/node-versions"],
+      "matchDatasources": ["github-releases"],
+      "enabled": false
     },
     {
       "description": "The fleet locks feed the job that holds FLEET_UPDATE_TOKEN: never automerge their updates or lock file maintenance, and wait a week after each release.",

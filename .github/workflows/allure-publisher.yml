@@ -64,6 +64,11 @@ on:
         required: false
         default: false
         type: boolean
+      publisher:
+        description: Pages publisher, action or plugin; plugin runs the pinned allure-gh-pages npm command instead of the action.
+        required: false
+        default: action
+        type: string
       history-path:
         description: Workspace-relative <directory>/<file>.jsonl equal to the Allure config historyPath; restores and persists per-PR history. Empty disables history transport.
         required: false
@@ -169,6 +174,7 @@ jobs:
       source-workflow: ${{ inputs.source-workflow }}
       source-workflow-path: ${{ inputs.source-workflow-path }}
       managed-pages-layout: ${{ inputs.managed-pages-layout }}
+      publisher: ${{ inputs.publisher }}
       pr-number: ${{ needs.report.outputs.pr-number }}
       pages-destination-directory: ${{ inputs.managed-pages-layout && format('allure/pr-{0}', needs.report.outputs.pr-number) || inputs.pages-destination-directory }}
     secrets:

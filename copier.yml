@@ -48,8 +48,8 @@ toolkit_version:
   help: Immutable ci-kit SemVer tag used by generated workflows.
   # Fresh copies use the selected immutable template tag, including Copier's
   # automatic latest-tag selection. Existing answers still take precedence.
-  default: "{{ _copier_answers.get('_commit', '') if (_copier_answers.get('_commit', '') | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) else 'v4.5.2' }}"
-  validator: "{% if not (toolkit_version | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) %}Use an exact tag such as v4.5.2{% endif %}"
+  default: "{{ _copier_answers.get('_commit', '') if (_copier_answers.get('_commit', '') | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) else 'v4.5.3' }}"
+  validator: "{% if not (toolkit_version | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) %}Use an exact tag such as v4.5.3{% endif %}"
 
 java_components:
   when: "{{ module == 'java' }}"
@@ -278,6 +278,12 @@ allure_pages_url:
   default: https://owner.github.io/repository
   when: "{{ module == 'allure' and allure_publish_pages }}"
   validator: "{% if not (allure_pages_url | regex_search('^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*$')) %}Use a full HTTPS Pages base URL without query, fragment, or trailing slash.{% endif %}"
+allure_pages_publisher:
+  type: str
+  choices: [action, plugin]
+  default: action
+  help: "Pages publisher: action keeps the pinned gh-pages-subdir-action; plugin publishes with the allure-gh-pages publish command from @quokkify/allure-plugin-gh-pages."
+  when: "{{ module == 'allure' and allure_publish_pages }}"
 allure_group_by:
   type: yaml
   help: Labels the Allure awesome report groups test results by, in order.
