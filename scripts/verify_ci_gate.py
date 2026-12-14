@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, bounded GitHub CI gates for releases and public fleet pilots."""
+"""Read-only, bounded GitHub CI gates for release merges and public fleet pilots."""
 
 from __future__ import annotations
 
@@ -14,6 +14,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+from ci_kit.release.branch_model import MAIN, RELEASE_PREFIX  # noqa: E402
+from ci_kit.release.commits import VERSION_PATTERN, is_generated  # noqa: E402
+
+RELEASE_HEAD = re.compile(re.escape(RELEASE_PREFIX) + VERSION_PATTERN, re.ASCII)
 
 API_DEADLINE: float | None = None
 # A single failed read used to abort a whole gated rollout; retry it a bounded number of times.
@@ -122,15 +127,16 @@ def association_matches(item: dict, pr: int, snapshot: tuple[str, str, str]) -> 
 
 
 def workflows_ready(repository: str, sha: str, workflows: tuple[str, ...], release: bool = False,
-                    pr: int | None = None, snapshot: tuple[str, str, str] | None = None) -> bool:
+                    pr: int | None = None, snapshot: tuple[str, str, str] | None = None, *,
+                    branch: str = MAIN) -> bool:
     for workflow in workflows:
-        filters = "&event=push&branch=main" if release else ""
+        filters = f"&event=push&branch={quote(branch, safe='')}" if release else ""
         runs = pages(
             f"repos/{repository}/actions/workflows/{workflow}/runs?head_sha={sha}{filters}",
             "workflow_runs",
         )
         matching = [r for r in runs if r.get("head_sha") == sha
-                    and (not release or (r.get("event") == "push" and r.get("head_branch") == "main"))]
+                    and (not release or (r.get("event") == "push" and r.get("head_branch") == branch))]
         if not matching:
             return False
         latest = max(matching, key=lambda r: (r["id"], r.get("run_attempt", 1)))
@@ -143,8 +149,43 @@ def workflows_ready(repository: str, sha: str, workflows: tuple[str, ...], relea
     return True
 
 
-def release_ready(repository: str, sha: str) -> bool:
-    return workflows_ready(repository, sha, ("validate-toolkit.yml", "codeql.yml"), release=True)
+def release_ready(repository: str, sha: str, *, branch: str = MAIN) -> bool:
+    return workflows_ready(repository, sha, ("validate-toolkit.yml", "codeql.yml"), release=True, branch=branch)
+
+
+def is_release_merge(repository: str, sha: str) -> bool:
+    """Whether sha is the merge of a release pull request into main, decided as `tag` decides it.
+
+    A merged same-repository pull request into main whose merge commit is sha makes the push a release merge
+    exactly when its head is release/X.Y.Z. Only when no listed pull request has this merge commit (the list can
+    lag behind the merge) is the merge's second parent read, so a release is never mistaken for an ordinary push."""
+    pulls = api(f"repos/{repository}/pulls?state=closed&base={MAIN}&sort=updated&direction=desc&per_page=100")
+    if not isinstance(pulls, list) or not all(isinstance(pull, dict) for pull in pulls):
+        raise GateError(f"Malformed pull request list for {repository}")
+    accepted = [pull for pull in pulls if _accepted_pull(repository, sha, pull)]
+    if accepted:
+        return any(RELEASE_HEAD.fullmatch(str(pull.get("head", {}).get("ref"))) for pull in accepted)
+    commit = api(f"repos/{repository}/commits/{sha}")
+    parents = commit.get("parents") if isinstance(commit, dict) else None
+    if not isinstance(parents, list) or not all(isinstance(p, dict) and isinstance(p.get("sha"), str) for p in parents):
+        raise GateError(f"Malformed commit answer for {repository}@{sha}")
+    if len(parents) < 2:
+        return False
+    second = api(f"repos/{repository}/commits/{parents[1]['sha']}")
+    message = second.get("commit", {}).get("message") if isinstance(second, dict) else None
+    if not isinstance(message, str):
+        raise GateError(f"Malformed commit answer for {repository}@{parents[1]['sha']}")
+    return is_generated(message.splitlines()[0] if message else "")
+
+
+def _accepted_pull(repository: str, sha: str, pull: dict) -> bool:
+    head = pull.get("head")
+    base = pull.get("base")
+    repo = head.get("repo") if isinstance(head, dict) else None
+    full_name = repo.get("full_name") if isinstance(repo, dict) else None
+    return (bool(pull.get("merged_at")) and pull.get("merge_commit_sha") == sha
+            and isinstance(base, dict) and base.get("ref") == MAIN
+            and isinstance(full_name, str) and full_name.lower() == repository.lower())
 
 
 def preflight_ready(repository: str, sha: str) -> bool:
@@ -355,13 +396,20 @@ def main() -> int:
     revision.add_argument("--sha")
     revision.add_argument("--ref", help="Verify the actual released tag revision")
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--release-merge", action="store_true",
+                        help="Wait for CI only when --sha is a release merge; exit 0 at once otherwise")
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) or (args.sha and not re.fullmatch(r"[0-9a-f]{40}", args.sha)):
         parser.error("repository and exact SHA must be valid")
     if not 0 <= args.timeout <= 3600:
         parser.error("timeout must be between 0 and 3600 seconds")
+    if args.release_merge and (args.ref or args.preflight):
+        parser.error("--release-merge cannot be combined with --ref or --preflight")
     try:
+        if args.release_merge and not is_release_merge(args.repository, args.sha):
+            print(f"Not a release merge: {args.repository}@{args.sha}; nothing to verify")
+            return 0
         if args.ref:
             if args.preflight or not re.fullmatch(r"v\d+\.\d+\.\d+", args.ref):
                 raise GateError("Post-release gate requires an exact release tag")

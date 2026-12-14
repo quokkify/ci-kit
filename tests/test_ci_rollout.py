@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
 import json
 import re
 import subprocess
@@ -15,10 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import rollout_copier_fleet as rollout
 import verify_ci_gate as gate
 
+ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 GITHUB_RUN_VARIABLES = ("GITHUB_EVENT_NAME", "GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
 OTHER = "b" * 40
 REPO = "quokkify/skills"
+KIT = "quokkify/ci-kit"
 CUSTOM_GITLEAKS = "Scan current tree (legacy history pending baseline)"
 
 
@@ -83,6 +86,119 @@ class ReleaseGateTests(unittest.TestCase):
                 gate.api("repos/example")
         with self.assertRaises(gate.GateError):
             gate.wait_until(lambda: False, timeout=0)
+
+    @staticmethod
+    def pull(head="release/4.5.3", merge=SHA, merged_at="2026-12-14T00:00:00Z", repo="Quokkify/CI-Kit"):
+        return {"merged_at": merged_at, "merge_commit_sha": merge, "base": {"ref": "main"},
+                "head": {"ref": head, "repo": {"full_name": repo}}}
+
+    @staticmethod
+    def fake_api(pulls, commit=None, second=None, calls=None):
+        def read(endpoint, *, missing_ok=False):
+            if calls is not None:
+                calls.append(endpoint)
+            if "/pulls?" in endpoint:
+                return pulls
+            if endpoint.endswith("/commits/" + SHA):
+                return commit
+            return second
+        return read
+
+    def test_release_merge_found_by_its_pull_request(self):
+        calls = []
+        with patch.object(gate, "api", side_effect=self.fake_api([self.pull()], calls=calls)):
+            self.assertTrue(gate.is_release_merge(KIT, SHA))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100", calls[0])
+
+    def test_accepted_pull_request_without_a_release_head_is_not_a_release(self):
+        generated = {"commit": {"message": "chore(release): 4.5.3"}}
+        for head in ("feature/x", "release/4.5", "release/04.5.3"):
+            calls = []
+            fake = self.fake_api([self.pull(head=head)], {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]},
+                                 generated, calls)
+            with self.subTest(head=head), patch.object(gate, "api", side_effect=fake):
+                self.assertFalse(gate.is_release_merge(KIT, SHA))
+                self.assertEqual(len(calls), 1)
+
+    def test_unaccepted_pull_requests_fall_back_to_the_commit(self):
+        for label, pull in (("fork", self.pull(repo="someone/ci-kit")),
+                            ("unmerged", self.pull(merged_at=None)),
+                            ("other merge", self.pull(merge=OTHER))):
+            calls = []
+            fake = self.fake_api([pull], {"parents": [{"sha": OTHER}]}, calls=calls)
+            with self.subTest(label), patch.object(gate, "api", side_effect=fake):
+                self.assertFalse(gate.is_release_merge(KIT, SHA))
+                self.assertEqual(len(calls), 2)
+                self.assertTrue(calls[1].endswith("/commits/" + SHA))
+
+    def test_release_merge_found_by_its_second_parent_when_the_list_lags(self):
+        commit = {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}
+        for subject in ("chore(release): 4.5.3", "chore(release): refresh 4.5.3"):
+            calls = []
+            fake = self.fake_api([], commit, {"commit": {"message": subject + "\n\nbody"}}, calls)
+            with self.subTest(subject=subject), patch.object(gate, "api", side_effect=fake):
+                self.assertTrue(gate.is_release_merge(KIT, SHA))
+                self.assertTrue(calls[-1].endswith("/commits/" + "c" * 40))
+
+    def test_human_second_parent_is_not_a_release(self):
+        fake = self.fake_api([], {"parents": [{"sha": OTHER}, {"sha": "c" * 40}]}, {"commit": {"message": "fix: x"}})
+        with patch.object(gate, "api", side_effect=fake):
+            self.assertFalse(gate.is_release_merge(KIT, SHA))
+
+    def test_malformed_answers_fail_closed(self):
+        with patch.object(gate, "api", side_effect=self.fake_api({})):
+            with self.assertRaises(gate.GateError):
+                gate.is_release_merge(KIT, SHA)
+        with patch.object(gate, "api", side_effect=self.fake_api([], {"sha": SHA})):
+            with self.assertRaises(gate.GateError):
+                gate.is_release_merge(KIT, SHA)
+
+    def run_main(self, *argv):
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["gate", *argv]), redirect_stdout(output):
+            return gate.main(), output.getvalue()
+
+    def test_release_merge_gate_skips_an_ordinary_push(self):
+        with patch.object(gate, "is_release_merge", return_value=False), \
+             patch.object(gate, "release_ready") as ready:
+            code, output = self.run_main("--repository", KIT, "--sha", SHA, "--release-merge")
+        self.assertEqual(code, 0)
+        ready.assert_not_called()
+        self.assertIn("Not a release merge", output)
+
+    def test_release_merge_gate_waits_for_both_push_runs(self):
+        with patch.object(gate, "is_release_merge", return_value=True), \
+             patch.object(gate, "release_ready", return_value=True) as ready:
+            code, _ = self.run_main("--repository", KIT, "--sha", SHA, "--release-merge")
+        self.assertEqual(code, 0)
+        ready.assert_called_once_with(KIT, SHA)
+
+    def test_release_merge_gate_never_reads_the_main_head(self):
+        calls = []
+        with patch.object(gate, "api", side_effect=self.fake_api([self.pull()], calls=calls)), \
+             patch.object(gate, "pages", return_value=[workflow()]):
+            code, _ = self.run_main("--repository", KIT, "--sha", SHA, "--release-merge")
+        self.assertEqual(code, 0)
+        self.assertTrue(calls)
+        self.assertFalse([call for call in calls if call.endswith("commits/main")])
+
+    def test_branch_is_a_parameter(self):
+        with patch.object(gate, "pages", return_value=[workflow()]) as reads:
+            self.assertFalse(gate.workflows_ready(KIT, SHA, ("validate-toolkit.yml",), release=True, branch="dev"))
+        self.assertIn("&event=push&branch=dev", reads.call_args.args[0])
+
+    def test_release_merge_refuses_ref_and_preflight(self):
+        for extra in (("--preflight",), ("--ref", "v1.2.3")):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit) as raised:
+                self.run_main("--repository", KIT, "--sha", SHA, "--release-merge", *extra)
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_gate_runs_without_site_packages(self):
+        result = subprocess.run([sys.executable, "-S", "scripts/verify_ci_gate.py", "--help"],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
     def test_preflight_verifies_merged_pending_candidate(self):
         candidate = {"merged": True, "base": {"ref": "main"}, "merge_commit_sha": OTHER}
