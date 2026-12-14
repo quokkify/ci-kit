@@ -682,7 +682,7 @@ def release_flow_facts(health: dict[str, Any]) -> list[Fact]:
             name = f"`{branch}`" if GIT_REF_PATTERN.fullmatch(branch) else markdown_text(branch)
             facts.append(Fact("release-flow", f"Default branch is {name}, not `dev`, on the release-branch flow.", "**Run** scripts/migrate_release_flow.py for this repository."))
         elif kind == "main-not-ancestor-of-dev":
-            facts.append(Fact("release-flow", "`main` is not an ancestor of `dev`: a back-merge is pending.", "**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z with a merge commit."))
+            facts.append(Fact("release-flow", "`main` is not an ancestor of `dev`: a back-merge is pending.", "**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z (an empty commit on top of the release commit) with a merge commit."))
         elif kind == "stale-release-pull-request":
             facts.append(Fact("release-flow", f"Release PR {pull_request_link(signal)} open {age_hours_text(signal.get('age_hours'))}.", "**Merge** or close it; a release in flight blocks the next cut."))
         elif kind == "stale-back-merge-pull-request":

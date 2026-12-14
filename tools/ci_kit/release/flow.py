@@ -488,8 +488,8 @@ def _require_main_in_dev(run: Run) -> None:
     last = last_tag(run.repo)
     action = (f"merge {_html_url(back_merge)}" if back_merge else
               f"re-run the back-merge job of the last Release run, or create {BACK_MERGE_PREFIX}{last or 'vX.Y.Z'} at "
-              f"origin/{MAIN} with an empty commit on top, open its pull request into {DEV} and merge it with a merge "
-              "commit")
+              f'origin/{MAIN} with an empty commit "chore(release): back-merge {(last or "vX.Y.Z")[1:]}" on top, open its '
+              f"pull request into {DEV} and merge it with a merge commit")
     raise ReleaseError(f"CIK-REL-003 back-merge pending: main is not an ancestor of dev; {action}")
 
 

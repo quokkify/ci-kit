@@ -1848,7 +1848,7 @@ class FleetReportTests(TestCase):
         self.assertIn("Release PR [#7](https://github.com/quokkify/a/pull/7) open 8d.", rows[0])
         self.assertIn("Back-merge PR [#8](https://github.com/quokkify/a/pull/8) open 25h.", rows[0])
         self.assertIn("**Run** scripts/migrate_release_flow.py for this repository.", rows[0])
-        self.assertIn("**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z with a merge commit.", rows[0])
+        self.assertIn("**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z (an empty commit on top of the release commit) with a merge commit.", rows[0])
         self.assertIn("**Merge** or close it; a release in flight blocks the next cut.", rows[0])
         self.assertIn("**Fix** its checks or conflict; auto-merge completes it.", rows[0])
 

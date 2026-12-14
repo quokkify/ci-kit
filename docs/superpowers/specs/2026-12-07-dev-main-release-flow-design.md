@@ -174,9 +174,11 @@ wrong for two repositories (section 3). No tag → first release is `0.1.0`.
 
 **Commit range.** The first-parent history of `last_tag..<head>`. A merge commit M on it is
 either a back-merge or a feature PR that was merged with a merge commit instead of a squash
-(`dev` cannot forbid that, 5.4). M is a back-merge when its second parent adds no non-merge
-commit beyond its first parent and `last_tag` (`git rev-list --no-merges --max-count=1 M^2
---not M^1 last_tag` prints nothing): dropped, its content is already released. The rule reads
+(`dev` cannot forbid that, 5.4). M is a back-merge when every non-merge commit its second
+parent adds beyond its first parent and `last_tag` (`git log --no-merges --format=%s M^2
+--not M^1 last_tag`) has a generated subject, such as the marker commit of 5.5; an empty list
+counts too. Generated commits on the second-parent side are not new work. M is dropped, its
+content is already released. The rule reads
 content, not ancestry of `origin/main`: an ancestry test would also drop every merge-committed
 PR that already reached `main` (a range recomputed on `main`'s history comes out empty), while
 this one still drops a back-merge whose branch carries a conflict-resolution merge (5.5). Any
@@ -1211,3 +1213,4 @@ Follow-ups left out of Plan 3:
 | What changed | Section | Why |
 |---|---|---|
 | The back-merge branch starts with a marker commit `chore(release): back-merge X.Y.Z` on top of the release commit | 5.5 | required checks are bound to the head commit, and the push to `main` had already published them on the release commit; the pull request merged 4 seconds after it opened, and its own run failed afterwards |
+| A back-merge is recognised when every non-merge commit its branch adds has a generated subject, not when it adds none | 5.1 Commit range | the marker commit is a new non-merge commit on every back-merge branch; without the change each back-merge fell through to a pull request lookup and could leak into the range |

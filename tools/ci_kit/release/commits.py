@@ -223,10 +223,10 @@ def _log_records(repo: Path, *args: str) -> list[tuple[str, list[str], str, str]
 
 
 def _is_back_merge(repo: Path, parents: Sequence[str], last: str | None) -> bool:
-    """A merge is a back-merge when its second parent adds no non-merge commit that is new."""
+    """A merge is a back-merge when every non-merge commit its second parent adds is a generated one (the marker)."""
     excluded = [parents[0], *([last] if last else [])]
-    fresh = _git(repo, "rev-list", "--no-merges", "--max-count=1", parents[1], "--not", *excluded)
-    return not fresh.strip()
+    fresh = _git(repo, "log", "--no-merges", "--format=%s", parents[1], "--not", *excluded)
+    return all(is_generated(subject) for subject in fresh.splitlines())
 
 
 def _merge_entry(sha: str, subject: str, body: str, gh: Gh, pulls_by_number: dict[int, Any]) -> Commit:

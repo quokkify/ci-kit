@@ -211,6 +211,20 @@ class BackMergeTests(BackMergeFixture):
         self.assertEqual([path for _, path in self.paths() if "/git/" in path], [])
         self.assertEqual(self.gh.created_prs[0]["head"], BRANCH)
 
+    def test_back_merge_refuses_a_ref_that_moved_after_it_was_read(self):
+        """The update is not forced: a branch advanced between the read and the update is never moved back."""
+        self.origin.branch(BRANCH, self.m)
+        resolution = self.origin.commit("fix: resolve by hand", branch=BRANCH)
+        self.gh.answers[("GET", f"{R}/git/ref/heads/{BRANCH}")] = {"ref": f"refs/heads/{BRANCH}",
+                                                                   "object": {"sha": self.m, "type": "commit"}}
+        self.assertEqual(self.back_merge(), 1)
+        self.assertIn(f"git/refs/heads/{BRANCH} failed: HTTP 422", self.stderr)
+        self.assertEqual(self.origin.rev(f"refs/heads/{BRANCH}"), resolution)
+        (update,) = [payload for method, _, payload in self.gh.writes() if method == "PATCH"]
+        self.assertFalse(update["force"])
+        self.assertEqual(self.origin.subject(update["sha"]), MARKER)
+        self.assertEqual(self.gh.created_prs, [])
+
     def test_back_merge_refuses_a_foreign_branch(self):
         self.origin.branch(BRANCH, "refs/heads/dev")
         self.assertEqual(self.back_merge(), 1)
