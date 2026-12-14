@@ -2652,6 +2652,8 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
         ("template", "https://{{ owner }}.github.io/repository"),
     ):
         invalid_cases.append(("allure", f"allure_pages_url {invalid_label}", {"allure_publish_pages": True, "allure_pages_url": invalid_url}))
+    for invalid_label, invalid_publisher in (("unknown", "npm"), ("wrong-case", "Plugin"), ("empty", "")):
+        invalid_cases.append(("allure", f"allure_pages_publisher {invalid_label}", {"allure_publish_pages": True, "allure_pages_url": "https://owner.github.io/repository", "allure_pages_publisher": invalid_publisher}))
     for invalid_label, field, invalid_value in (
         ("workflow-path-traversal", "allure_external_workflow_path", "../test.yml"),
         ("artifact-prefix-glob", "allure_external_artifact_prefix", "allure-*"),
