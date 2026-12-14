@@ -1238,3 +1238,13 @@ Follow-ups left out of Plan 3:
 |---|---|---|
 | The back-merge branch starts with a marker commit `chore(release): back-merge X.Y.Z` on top of the release commit | 5.5 | required checks are bound to the head commit, and the push to `main` had already published them on the release commit; the pull request merged 4 seconds after it opened, and its own run failed afterwards |
 | A back-merge is recognised when every non-merge commit its branch adds has a generated subject, not when it adds none | 5.1 Commit range | the marker commit is a new non-merge commit on every back-merge branch; without the change each back-merge fell through to a pull request lookup and could leak into the range |
+
+## Amendments after planning phase 5 (2026-12-14)
+
+| What changed | Section | Why |
+|---|---|---|
+| The release-merge gate recognises a release merge as `tag` does, and, when no listed pull request has the merge commit, by a generated subject on the second parent, where it waits instead of failing | 5.2 | a list that lags behind the merge must not let `tag-release` tag unverified CI |
+| `verify_ci_gate.py` drops `--preflight` and `--ref`; `--release-merge` is required; the branch is a function parameter | 5.2; 5.7 | their only callers were the Release Please jobs |
+| `release_workflow_errors` checks each fixture's own message; `invalid-mode.yml` is gone; `invalid-job-set.yml`, `invalid-gate-shape.yml` and `invalid-secret-target.yml` are added; `release.yml` names the App secret only on local calls to the three token workflows | 5.1 Validator changes; 5.2 | every rule has a fixture, and a fixture cannot pass by failing for another reason |
+| ci-kit's declaration is the default branch render of the release module | 5.2 | ci-kit runs the declaration a default consumer gets |
+| The rollback's `manual` step stays pending while `main`'s declaration says `flow: branch` | 5.8 Rollback | ci-kit has a declaration and no answers, so its rollback read done before its trunk change was reverted |
