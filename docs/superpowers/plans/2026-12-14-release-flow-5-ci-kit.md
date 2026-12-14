@@ -289,7 +289,7 @@ The owner runs these steps right after the trunk merge, to keep short the window
 **Exit gate.** Every item is an observable fact; record each with its evidence (a command and its output, or a link) in the phase-5 pull request.
 
 - [ ] 1. The tag is at the release merge: `git ls-remote origin refs/tags/vX.Y.Z` equals `gh pr view <release PR> --repo quokkify/ci-kit --json mergeCommit --jq .mergeCommit.oid`.
-- [ ] 2. `gh release view vX.Y.Z --repo quokkify/ci-kit --json isLatest,body` shows `isLatest: true` and a body equal to the `X.Y.Z` section of `CHANGELOG.md` at the tag.
+- [ ] 2. `gh api repos/quokkify/ci-kit/releases/latest --jq .tag_name` prints `vX.Y.Z`, and the body from `gh release view vX.Y.Z --repo quokkify/ci-kit --json body --jq .body` equals the `X.Y.Z` section of `CHANGELOG.md` at the tag.
 - [ ] 3. The Release run's `verify-release` succeeded after waiting, not with `Not a release merge`.
 - [ ] 4. In each pilot, `gh pr list --repo quokkify/<pilot> --head automation/copier-template-update --json number,url` names an open pull request, and `gh api "repos/quokkify/<pilot>/contents/.copier-answers.core.yml?ref=automation/copier-template-update" --jq .content | base64 -d` contains `_commit: vX.Y.Z`.
 - [ ] 5. The back-merge merged by itself, after its own checks: `gh pr view <back-merge PR> --json mergedBy,mergedAt,headRefOid,commits` shows the release App's bot as `mergedBy`; the head is the `chore(release): back-merge X.Y.Z` commit; the `Validate toolkit` pull request run for that head completed with success before `mergedAt` (`gh run list --repo quokkify/ci-kit --commit <headRefOid> --json name,event,conclusion,updatedAt`).
