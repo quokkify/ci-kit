@@ -495,16 +495,6 @@ def is_ascii_digits(value: str) -> bool:
     return bool(value) and all("0" <= character <= "9" for character in value)
 
 
-def release_manifest_errors(manifest: object) -> list[str]:
-    """Return errors for the single-package Release Please manifest contract."""
-    if not isinstance(manifest, dict) or set(manifest) != {"."}:
-        return ["manifest must contain exactly the root package key '.'"]
-    version = manifest["."]
-    if not is_semver(version):
-        return ["root package version must be a well-formed SemVer string"]
-    return []
-
-
 def validate_toolkit_workflow_errors(
     path: Path, workflow_override: object | None = None
 ) -> list[str]:
@@ -1776,39 +1766,6 @@ for job_name, job in (release.get("jobs") or {}).items():
                 (step.get("with") or {}).get("persist-credentials") is False,
                 f"Reusable Release Please job {job_name} must not persist checkout credentials",
             )
-release_manifest = json.loads((ROOT / ".github/release-please/manifest.json").read_text())
-check(
-    not release_manifest_errors(release_manifest),
-    "Release Please manifest must contain exactly one root package with a SemVer version",
-)
-for valid_manifest in ({".": "0.0.0"}, {".": "0.1.0"}, {".": "1.2.3-rc.1+build.5"}):
-    check(
-        not release_manifest_errors(valid_manifest),
-        f"valid release manifest must be accepted: {valid_manifest}",
-    )
-for invalid_manifest in (
-    {".": "01.0.0"},
-    {".": "0.1"},
-    {".": "1.0.0-01"},
-    {".": 1},
-    {".": "0.1.0", "extra": "0.1.0"},
-):
-    check(
-        bool(release_manifest_errors(invalid_manifest)),
-        f"invalid release manifest must be rejected: {invalid_manifest}",
-    )
-check(
-    bool(release_manifest_errors({".": "0.0.0-0." + "--." * 10_000})),
-    "pathological SemVer input must be rejected without regex backtracking",
-)
-release_config = json.loads((ROOT / ".github/release-please/config.json").read_text())
-check(
-    release_config.get("release-type") == "simple"
-    and release_config.get("include-component-in-tag") is False
-    and release_config.get("packages", {}).get(".", {}).get("package-name")
-    == "ci-kit",
-    "Release Please config must preserve the simple ci-kit SemVer contract",
-)
 assert_shared_preset_covers_template_workflows()
 ERRORS.extend(release_workflow_errors(ROOT / ".github/workflows/release.yml"))
 ERRORS.extend(

@@ -13,7 +13,6 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = ROOT / ".github/release-please/config.json"
 TEMPLATE_CONFIG_PATH = ROOT / "modules/release/template/.github/release-please/config.json.jinja"
 RENOVATE_PATH = ROOT / "renovate/default.json"
 
@@ -97,7 +96,7 @@ class ReleaseNotesConfigTests(unittest.TestCase):
             )
 
     def test_dependency_section_guard_accepts_toolkit_and_template_configs(self) -> None:
-        for path in (CONFIG_PATH, TEMPLATE_CONFIG_PATH):
+        for path in (TEMPLATE_CONFIG_PATH,):
             with self.subTest(path=path):
                 result = self.run_dependency_section_guard(self.load_config(path))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -107,7 +106,7 @@ class ReleaseNotesConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_dependency_section_guard_accepts_top_level_sections(self) -> None:
-        sections = self.load_config(CONFIG_PATH)["packages"]["."]["changelog-sections"]
+        sections = self.load_config(TEMPLATE_CONFIG_PATH)["packages"]["."]["changelog-sections"]
         result = self.run_dependency_section_guard(
             {"changelog-sections": sections, "packages": {".": {}, "api": {}}}
         )
@@ -135,7 +134,7 @@ class ReleaseNotesConfigTests(unittest.TestCase):
         self.assertIn("for web:", result.stdout)
 
     def test_dependency_mapping_and_documentation_release_contract(self) -> None:
-        for path in (CONFIG_PATH, TEMPLATE_CONFIG_PATH):
+        for path in (TEMPLATE_CONFIG_PATH,):
             with self.subTest(path=path):
                 package = self.load_config(path)["packages"]["."]
                 sections = package["changelog-sections"]
@@ -184,7 +183,7 @@ class ReleaseNotesConfigTests(unittest.TestCase):
                     node,
                     str(ROOT / "tests/release_please_17_notes.cjs"),
                     str(install_root / "node_modules/release-please"),
-                    str(CONFIG_PATH),
+                    str(TEMPLATE_CONFIG_PATH),
                 ],
                 capture_output=True,
                 text=True,
@@ -206,7 +205,7 @@ class ReleaseNotesConfigTests(unittest.TestCase):
                     str(ROOT / "tests/release_please_17_contract.cjs"),
                     str(install_root / "node_modules/release-please"),
                     str(component_body),
-                    str(CONFIG_PATH),
+                    str(TEMPLATE_CONFIG_PATH),
                     str(TEMPLATE_CONFIG_PATH),
                     *singles,
                 ],
@@ -218,23 +217,6 @@ class ReleaseNotesConfigTests(unittest.TestCase):
             summary = json.loads(contract.stdout)
             self.assertEqual(summary["components"], ["backend", "frontend", "worker"])
             self.assertEqual(sorted(summary["singles"]), ["0.13.0", "0.2.0", "2.0.0", "4.3.0"])
-
-    def test_root_and_template_have_matching_section_semantics(self) -> None:
-        root_package = self.load_config(CONFIG_PATH)["packages"]["."]
-        template_package = self.load_config(TEMPLATE_CONFIG_PATH)["packages"]["."]
-        for package in (root_package, template_package):
-            self.assertEqual(package["release-type"], "simple")
-            self.assertTrue(package["bump-minor-pre-major"])
-        self.assertEqual(
-            root_package["changelog-sections"], template_package["changelog-sections"]
-        )
-        # Alert when release behavior in ci-kit drifts from generated projects.
-        for section in root_package["changelog-sections"]:
-            if section["type"] == "chore":
-                self.assertEqual(section["section"], "🧹 Chores")
-                self.assertNotIn("hidden", section)
-            if section["type"] == "docs":
-                self.assertTrue(section["hidden"])
 
     def test_copier_rendered_config_keeps_dependency_mapping(self) -> None:
         copier = shutil.which("copier")
