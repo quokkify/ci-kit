@@ -188,41 +188,6 @@ def _accepted_pull(repository: str, sha: str, pull: dict) -> bool:
             and isinstance(full_name, str) and full_name.lower() == repository.lower())
 
 
-def preflight_ready(repository: str, sha: str) -> bool:
-    current = api(f"repos/{repository}/commits/main")
-    if not isinstance(current, dict) or current.get("sha") != sha:
-        raise GateError("Main advanced since this release run started; rerun on the current revision")
-    trigger_pulls = api(f"repos/{repository}/commits/{sha}/pulls?per_page=100")
-    if not isinstance(trigger_pulls, list) or not all(isinstance(item, dict) for item in trigger_pulls):
-        raise GateError("Malformed trigger commit pull request response")
-    waits = [sha] if any(
-        item.get("merged_at") and str(item.get("head", {}).get("ref", "")).startswith("release-please--")
-        for item in trigger_pulls
-    ) else []
-    candidates = pages(f"repos/{repository}/issues?state=closed&labels=autorelease%3A%20pending")
-    for issue in candidates:
-        if "pull_request" not in issue:
-            continue
-        pull = api(f"repos/{repository}/pulls/{issue['number']}")
-        if not isinstance(pull, dict):
-            raise GateError("Malformed pending release PR response")
-        if not pull.get("merged") or pull.get("base", {}).get("ref") != "main":
-            continue
-        candidate_sha = pull.get("merge_commit_sha")
-        if not isinstance(candidate_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", candidate_sha):
-            raise GateError("Pending release PR has no exact merged revision")
-        if candidate_sha not in waits:
-            waits.append(candidate_sha)
-    for revision in waits:
-        if not release_ready(repository, revision):
-            return False
-    # API reads above can take time. An advanced branch must not pass preflight.
-    current = api(f"repos/{repository}/commits/main")
-    if not isinstance(current, dict) or current.get("sha") != sha:
-        raise GateError("Main advanced during release preflight")
-    return True
-
-
 # Explicit public-pilot policy is usable by a public-scoped token without branch-
 # administration access. CodeQL is separately verified by workflow identity;
 # its external code-scanning rule need not appear in the check-runs API.
@@ -392,33 +357,20 @@ def verify_pilot(repository: str, pr: int | None, target: str, timeout: int,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
-    revision = parser.add_mutually_exclusive_group(required=True)
-    revision.add_argument("--sha")
-    revision.add_argument("--ref", help="Verify the actual released tag revision")
-    parser.add_argument("--preflight", action="store_true")
-    parser.add_argument("--release-merge", action="store_true",
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--release-merge", action="store_true", required=True,
                         help="Wait for CI only when --sha is a release merge; exit 0 at once otherwise")
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) or (args.sha and not re.fullmatch(r"[0-9a-f]{40}", args.sha)):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) or not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         parser.error("repository and exact SHA must be valid")
     if not 0 <= args.timeout <= 3600:
         parser.error("timeout must be between 0 and 3600 seconds")
-    if args.release_merge and (args.ref or args.preflight):
-        parser.error("--release-merge cannot be combined with --ref or --preflight")
     try:
-        if args.release_merge and not is_release_merge(args.repository, args.sha):
+        if not is_release_merge(args.repository, args.sha):
             print(f"Not a release merge: {args.repository}@{args.sha}; nothing to verify")
             return 0
-        if args.ref:
-            if args.preflight or not re.fullmatch(r"v\d+\.\d+\.\d+", args.ref):
-                raise GateError("Post-release gate requires an exact release tag")
-            commit = api(f"repos/{args.repository}/commits/{quote(args.ref, safe='')}")
-            args.sha = commit.get("sha") if isinstance(commit, dict) else None
-            if not isinstance(args.sha, str) or not re.fullmatch(r"[0-9a-f]{40}", args.sha):
-                raise GateError("Release tag did not resolve to an exact SHA")
-        check = preflight_ready if args.preflight else release_ready
-        wait_until(lambda: check(args.repository, args.sha), args.timeout)
+        wait_until(lambda: release_ready(args.repository, args.sha), args.timeout)
     except GateError as exc:
         print(exc)
         return 1

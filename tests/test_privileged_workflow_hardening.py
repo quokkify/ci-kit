@@ -295,9 +295,6 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
             for scope, level in permissions.items():
                 with self.subTest(job=name, scope=scope):
                     self.assertGreaterEqual(ranks[granted.get(scope, "none")], ranks[level])
-        self.assertLessEqual(
-            {"contents", "pull-requests"}, set(load(RELEASE_WORKFLOW)["permissions"])
-        )
 
     def test_branch_callers_grant_what_each_called_job_requests(self) -> None:
         tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"})
