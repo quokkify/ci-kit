@@ -354,9 +354,14 @@ class ReleaseDoctorTest(unittest.TestCase):
         responses[("GET", ANSWERS)] = content("_commit: v1.0.0\nrelease_flow: release-please\n")
         item = check(responses, "release answers")
         self.assertEqual((item.status, item.detail), (
-            "fail", "the release module still answers release-please: merge the flow pull request into dev"))
+            "fail", "release_flow: release-please is not supported since ci-kit 5.0.0 (CIK-REL-016): "
+                    "move to the branch flow with ci-kit v4.6.x first"))
         responses[("GET", ANSWERS)] = content("_commit: v1.0.0\n")
+        responses[("GET", DECLARATION)] = not_found()
         self.assertEqual(check(responses, "release answers").status, "fail")
+        responses[("GET", ANSWERS)] = content("- not\n- a mapping\n")
+        item = check(responses, "release answers")
+        self.assertEqual((item.status, item.detail), ("fail", ".copier-answers.release.yml on dev is not a mapping"))
         responses[("GET", ANSWERS)] = not_found()
         responses[("GET", DECLARATION)] = not_found()
         item = check(responses, "release answers")
@@ -367,6 +372,53 @@ class ReleaseDoctorTest(unittest.TestCase):
         item = check(responses, "release answers")
         self.assertEqual(item.status, "unknown")
         self.assertIn("token cannot read", item.detail)
+
+    def test_release_answers_branch_still_ok(self):
+        item = check(healthy(), "release answers")
+        self.assertEqual((item.status, item.detail), ("ok", "release_flow: branch"))
+
+    def test_release_answers_without_release_flow_read_the_declaration(self):
+        responses = healthy()
+        responses[("GET", ANSWERS)] = content("_commit: v5.0.0\nmodule: release\n")
+        responses[("GET", DECLARATION)] = content("schema_version: 1\nflow: branch\n")
+        item = check(responses, "release answers")
+        self.assertEqual((item.status, item.detail),
+                         ("ok", "no release_flow answer; .ci/modules/release.yml says flow: branch"))
+
+    def test_release_answers_without_release_flow_and_no_branch_declaration_fail(self):
+        expected = ("fail", ".copier-answers.release.yml has no release_flow answer and "
+                            ".ci/modules/release.yml on dev does not say flow: branch")
+        for label, declaration in (("absent", not_found()), ("no flow", content("schema_version: 1\n")),
+                                   ("another flow", content("schema_version: 1\nflow: release-please\n")),
+                                   ("not yaml", content("flow: [branch\n")),
+                                   ("not base64", {"type": "file", "encoding": "base64", "content": "!!"}),
+                                   ("a directory", [{"name": "release.yml", "type": "file"}])):
+            with self.subTest(label):
+                responses = healthy()
+                responses[("GET", ANSWERS)] = content("_commit: v5.0.0\nmodule: release\n")
+                responses[("GET", DECLARATION)] = declaration
+                item = check(responses, "release answers")
+                self.assertEqual((item.status, item.detail), expected)
+
+    def test_release_please_answers_are_unsupported(self):
+        for answers, flow in (("release_flow: release-please\n", "release-please"),
+                              ("release_mode: single\n", "release-please"),
+                              ("release_mode: single\nrelease_flow: manifest\n", "manifest")):
+            with self.subTest(answers=answers):
+                responses = healthy()
+                responses[("GET", ANSWERS)] = content("_commit: v4.6.1\n" + answers)
+                item = check(responses, "release answers")
+                self.assertEqual(item.status, "fail")
+                self.assertIn("CIK-REL-016", item.detail)
+                self.assertTrue(item.detail.startswith(f"release_flow: {flow} is not supported since ci-kit 5.0.0"),
+                                item.detail)
+
+    def test_v5_consumer_is_healthy(self):
+        responses = healthy()
+        responses[("GET", ANSWERS)] = content("_commit: v5.0.0\nmodule: release\n")
+        responses[("GET", DECLARATION)] = content("schema_version: 1\nflow: branch\n")
+        code, output, _ = run(responses)
+        self.assertEqual(code, 0, output)
 
     def test_declaration_without_copier_answers_is_installed(self):
         responses = healthy()

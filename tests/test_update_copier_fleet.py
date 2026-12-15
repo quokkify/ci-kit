@@ -1852,6 +1852,13 @@ class FleetReportTests(TestCase):
         self.assertIn("**Merge** or close it; a release in flight blocks the next cut.", rows[0])
         self.assertIn("**Fix** its checks or conflict; auto-merge completes it.", rows[0])
 
+    def test_unsupported_release_flow_fact(self) -> None:
+        facts = fleet.release_flow_facts({"release_flow": {"status": "observed", "signals": [
+            {"signal": "release-flow-unsupported",
+             "detail": "release_flow: release-please is not supported since ci-kit 5.0.0 (CIK-REL-016)"}]}})
+        self.assertEqual(len(facts), 1)
+        self.assertIn("CIK-REL-016", facts[0].happened)
+
     def test_release_flow_ranks_after_failing_default_branch_ci(self) -> None:
         health = {**self.flow_health([{"signal": "default-branch-not-dev", "detail": "x"}]),
                   "default_ci": {"checks": [{"context": "Tests", "status": "failed"}]}}

@@ -291,13 +291,33 @@ def _release_answers(reader: _Reader) -> list[Check]:
         return [Check(name, "fail", f"neither {ANSWERS_FILE} nor {DECLARATION} on {branch_model.DEV}: "
                                     "the release module is not installed")]
     try:
-        text = base64.b64decode(str(answer.get("content", "")) if isinstance(answer, dict) else "").decode("utf-8")
-        data = yaml.safe_load(text)
+        data = _yaml_file(answer)
     except (binascii.Error, UnicodeDecodeError, yaml.YAMLError) as error:
         raise ReleaseError(f"cannot parse {ANSWERS_FILE} on {branch_model.DEV}") from error
-    if isinstance(data, dict) and data.get("release_flow") == "branch":
-        return [Check(name, "ok", "release_flow: branch")]
-    return [Check(name, "fail", "the release module still answers release-please: merge the flow pull request into dev")]
+    if not isinstance(data, dict):
+        return [Check(name, "fail", f"{ANSWERS_FILE} on {branch_model.DEV} is not a mapping")]
+    if "release_flow" in data or "release_mode" in data:
+        flow = data.get("release_flow", "release-please")
+        if flow == "branch":
+            return [Check(name, "ok", "release_flow: branch")]
+        return [Check(name, "fail", f"release_flow: {flow} is not supported since ci-kit 5.0.0 (CIK-REL-016): "
+                                    "move to the branch flow with ci-kit v4.6.x first")]
+    declaration = _on_dev(reader, DECLARATION, f"{DECLARATION} on {branch_model.DEV}")
+    try:
+        declared = _yaml_file(declaration) if declaration is not None else None
+    except (binascii.Error, UnicodeDecodeError, yaml.YAMLError):
+        declared = None
+    if isinstance(declared, dict) and declared.get("flow") == "branch":
+        return [Check(name, "ok", f"no release_flow answer; {DECLARATION} says flow: branch")]
+    return [Check(name, "fail", f"{ANSWERS_FILE} has no release_flow answer and {DECLARATION} on {branch_model.DEV} "
+                                "does not say flow: branch")]
+
+
+def _yaml_file(answer: Any) -> Any:
+    """The YAML of a file read through the contents API; anything but a file reads as no document."""
+    if not isinstance(answer, dict):
+        return None
+    return yaml.safe_load(base64.b64decode(str(answer.get("content", ""))).decode("utf-8"))
 
 
 def _release_please_directory(reader: _Reader) -> list[Check]:
