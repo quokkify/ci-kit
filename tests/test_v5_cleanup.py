@@ -14,6 +14,12 @@ FORBIDDEN: dict[str, str] = {
     "_merge_dev": "rollback removed in 5.0.0",
     ".github/scripts/enrich_release_notes.py": "consumer helper removed in 5.0.0",
     "enrichment-script": "Release Please input",
+    "release-please.yml": "reusable workflow removed in 5.0.0",
+    "release_please_17_": "Node harnesses removed in 5.0.0",
+    "release-single.yml": "example removed",
+    "release-components.yml": "example removed",
+    "release-please-components-config": "example removed",
+    "release-please-components-manifest": "example removed",
 }
 
 # History, the frozen goldens of the branch flow and this file itself may still name what was removed.
@@ -27,8 +33,8 @@ EXEMPT = (
     "tests/deletion_only.py",
     "tests/test_deletion_only.py",
     "tests/test_v5_upgrade.py",
-    # Deleted together with this entry by the removal of ci-kit's own Release Please workflow.
-    ".github/workflows/release-please.yml",
+    # Its test name records which release-please version the frozen oracle came from.
+    "tests/test_release_parity.py",
 )
 
 

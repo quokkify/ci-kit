@@ -28,7 +28,6 @@ SUITE_WEIGHTS: dict[str, int] = {
     "test_composite_actions.py": 12,
     "test_modules_render.py": 9,
     "test_release_notes_config.py": 7,
-    "test_release_parity.py": 8,
     "test_release_prepare.py": 30,
     "test_release_flow_cut_refresh.py": 35,
     "test_release_flow_guard_tag.py": 35,

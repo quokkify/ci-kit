@@ -24,7 +24,6 @@ Call supported workflows from a job with an exact release tag: `uses: quokkify/c
 | Node.js CI | [`node-ci.yml`](.github/workflows/node-ci.yml) | Yes | Install with npm, pnpm, or Yarn and run configurable lint, test, and optional build commands. |
 | Java CI | [`java-ci.yml`](.github/workflows/java-ci.yml) | Yes | Build and test Gradle or Maven projects with a selected JDK. |
 | Docker build | [`docker-build.yml`](.github/workflows/docker-build.yml) | Yes | Build without pushing by default; optionally authenticate and push an image. |
-| Release Please | [`release-please.yml`](.github/workflows/release-please.yml) | Yes | Create release PRs and immutable releases in single-package or manifest mode. |
 | PR contract | [`pr-contract.yml`](.github/workflows/pr-contract.yml) | Yes | Check from the PR event alone that the title and `## Release note` / `## Migration` sections can become release notes; warn-only unless `enforce: true`. |
 | Label sync | [`labels-sync.yml`](.github/workflows/labels-sync.yml) | Yes | Sync the organization label manifest plus an optional project `.github/labels.yml`; never deletes unlisted labels by default, but aliases merge old labels into their target. A project file must be a non-empty list and must not reuse a manifest name or alias. |
 | Trusted Allure publisher | [`allure-publisher.yml`](.github/workflows/allure-publisher.yml) | Yes | Validate completed PR-run artifacts, generate an Allure report, and optionally publish a safe comment and Pages preview. |
@@ -56,7 +55,6 @@ my-project/
     ├── pull_request_template.md
     ├── renovate.json            # if the renovate module is installed
     ├── allure/                  # if the allure module is installed
-    ├── release-please/          # if the release module is installed
     ├── scripts/                 # if the release module is installed
     └── workflows/
         ├── validate.yml         # core module

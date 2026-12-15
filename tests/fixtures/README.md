@@ -41,3 +41,7 @@ A release whose published section differs on purpose also carries `divergence.js
 # Fleet release answers
 
 `fleet-release-answers.json` holds the release module answers of the eleven public quokkify repositories that run the branch release flow besides ci-kit, read from each repository's `dev` branch (`.copier-answers.release.yml`) on 2026-12-15, without `_commit`, `_src_path`, `module` and `toolkit_version`. `tests/test_v5_upgrade.py` renders each shape at the last v4 tag and proves that the update to 5.0.0 only deletes. Re-read it only when a repository changes its release answers.
+
+# Release Please parity fixture
+
+`release-parity/release-please-17.6.0.json` holds, for every case of `parity_cases()` in `tests/test_release_parity.py` (1112 cases, sorted by `id`), the next version that the npm package `release-please@17.6.0` computed, or `null` when it released nothing. It was frozen on 2026-12-15, before ci-kit 5.0.0 removed the Node harness that ran the package. `tests/test_release_parity.py` compares `next_version` with it; a change to `parity_cases()` cannot be re-frozen, so the case generator stays as it is.

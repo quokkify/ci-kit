@@ -1915,30 +1915,6 @@ check(
     not is_semver("0.0.0-0." + "--." * 10_000),
     "pathological SemVer input must be rejected without regex backtracking",
 )
-release = yaml.safe_load((ROOT / ".github/workflows/release-please.yml").read_text())
-check(
-    release.get("permissions") == {"contents": "read"},
-    "Reusable Release Please default permissions must be exactly contents:read; jobs declare their own",
-)
-RELEASE_PLEASE_JOB_PERMISSIONS = {
-    "validate": {"contents": "read"},
-    "single": {"contents": "write", "pull-requests": "write"},
-    "manifest": {"contents": "write", "pull-requests": "write"},
-    "sync-component-releases": {"contents": "write"},
-    "enrich": {"contents": "write", "pull-requests": "write"},
-}
-for job_name, job in (release.get("jobs") or {}).items():
-    check(
-        job.get("permissions") == RELEASE_PLEASE_JOB_PERMISSIONS.get(job_name),
-        f"Reusable Release Please job {job_name} must declare exactly "
-        f"{RELEASE_PLEASE_JOB_PERMISSIONS.get(job_name)!r} permissions",
-    )
-    for step in job.get("steps") or []:
-        if str(step.get("uses", "")).startswith("actions/checkout@"):
-            check(
-                (step.get("with") or {}).get("persist-credentials") is False,
-                f"Reusable Release Please job {job_name} must not persist checkout credentials",
-            )
 assert_shared_preset_covers_template_workflows()
 ERRORS.extend(release_workflow_errors(ROOT / ".github/workflows/release.yml"))
 ERRORS.extend(

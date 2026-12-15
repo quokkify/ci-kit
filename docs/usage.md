@@ -217,7 +217,7 @@ When enabled, the action (v0.5.3) writes the pyramid snapshot and advisory gate 
 
 ## Release Please
 
-Use [`examples/release-single.yml`](../examples/release-single.yml) for one product version or [`examples/release-components.yml`](../examples/release-components.yml) with the example [component config](../examples/release-please-components-config.json) and [manifest](../examples/release-please-components-manifest.json) for independent versions. Both rely on Conventional Commits. For the branch flow, use [`examples/release-branch.yml`](../examples/release-branch.yml). A push to `main` runs Release Please and creates or updates a release PR for user-facing `feat`/`fix` commits; merging that release PR creates the tag and GitHub Release. Chore-only commits intentionally do not create a release.
+Use [`examples/release-branch.yml`](../examples/release-branch.yml) for the branch release flow; it relies on Conventional Commits. A push to `main` runs Release Please and creates or updates a release PR for user-facing `feat`/`fix` commits; merging that release PR creates the tag and GitHub Release. Chore-only commits intentionally do not create a release.
 
 ## Renovate
 
