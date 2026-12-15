@@ -122,6 +122,23 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
     def test_release_please_answers_are_refused(self) -> None:
         self.assert_refused(self.consumer({"release": {"release_flow": "release-please"}}))
 
+    def test_release_please_with_core_commits_core_then_refuses(self) -> None:
+        # Documents the observed order: core updates and commits before release is refused.
+        repo = self.consumer({"core": {"project_name": "fixture"}, "release": {"release_flow": "release-please"}})
+        head = git(repo, "rev-parse", "HEAD")
+        release_files = git(repo, "ls-files", ".github/release-please", ".github/workflows/release.yml", HELPER,
+                            RELEASE_ANSWERS, ".ci/modules/release.yml")
+        updates, findings, _ = self.upgrade(repo)
+        self.assertEqual([update.module for update in updates], ["core"])
+        self.assertEqual(len(findings), 1, findings)
+        self.assertEqual(findings[0].code, "CIK-UPDATE-001")
+        self.assertIn("CIK-REL-016", findings[0].message)
+        self.assertEqual(git(repo, "status", "--porcelain"), "")
+        self.assertEqual(git(repo, "log", "--format=%s", f"{head}..HEAD"), "chore(ci-kit): update core to v5.0.0")
+        self.assertEqual(git(repo, "diff", "--name-only", f"{head}..HEAD", "--", *release_files.splitlines()), "")
+        self.assertIn(".github/release-please/config.json", release_files)
+        self.assertEqual(yaml.safe_load((repo / RELEASE_ANSWERS).read_text())["release_flow"], "release-please")
+
     def test_pre_flow_answers_are_refused(self) -> None:
         repo = self.consumer({"release": {"release_flow": "release-please"}})
         answers = repo / RELEASE_ANSWERS

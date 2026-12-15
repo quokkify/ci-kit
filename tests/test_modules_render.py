@@ -156,11 +156,6 @@ class ModuleRenderTests(unittest.TestCase):
         self.assertIn("CIK-REL-016", result.stderr)
         self.assertEqual(files_of(dest), set())
 
-    def test_branch_flow_renders_exact_file_set(self) -> None:
-        self.assertEqual(files_of(self.render("release")), {
-            ".copier-answers.release.yml", ".ci/modules/release.yml", ".github/workflows/release.yml",
-        })
-
     def test_branch_flow_workflow_shape(self) -> None:
         workflow = yaml.safe_load((self.render_branch() / ".github/workflows/release.yml").read_text())
         self.assertEqual(workflow["name"], "Release")

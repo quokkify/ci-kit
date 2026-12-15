@@ -819,8 +819,7 @@ def main(argv: list[str] | None = None) -> int:
     report = migrate(GitHubClient(token), args.repo, options, apply=args.apply)
     if report.settings_before is None and args.report and Path(args.report).is_file():
         try:
-            report.settings_before = _read_settings_file(args.report, args.repo, flag="--report",
-                                                         require_repository=True)
+            report.settings_before = _read_settings_file(args.report, args.repo, require_repository=True)
         except Refusal as exc:
             print(f"NOTE: overwriting --report {args.report}; its settings are not carried over: {exc}",
                   file=sys.stderr)

@@ -752,7 +752,7 @@ class MigrateTest(TestCase):
         switch = next(i for i, c in enumerate(fake.calls) if c[0] == "PATCH" and "default_branch" in (c[2] or {}))
         self.assertLess(dev_post, switch)
 
-    def test_retarget_leaves_the_rollback_merge_pull_request_alone(self) -> None:
+    def test_retarget_leaves_an_own_dev_to_main_pull_request_alone(self) -> None:
         fake = ready_repo()
         fake.add_pull(2, "dev")
         fake.add_pull(3, "dev", head_repo="someone/widgets")
@@ -763,6 +763,27 @@ class MigrateTest(TestCase):
         step = next(s for s in report.steps if s.name == "retarget")
         self.assertIn("#1, #3, #4", step.detail)
         self.assertIn("left #2 (dev \u2192 main) as it is: close it", step.detail)
+
+    def test_enforcement_change_sends_only_the_enforcement(self) -> None:
+        fake = ready_repo()
+        migrate(fake, apply=True)
+        puts = [call[2] for call in fake.calls if call[:2] == ("PUT", f"{PREFIX}/rulesets/7")]
+        self.assertEqual(puts, [{"enforcement": "disabled"}])
+
+    def test_enforcement_readback_with_changed_rules_refuses(self) -> None:
+        fake = ready_repo()
+        original = fake.request
+
+        def reset_rules(method: str, path: str, payload: Any = None) -> Any:
+            result = original(method, path, payload)
+            if method == "PUT" and path == f"{PREFIX}/rulesets/7":
+                fake.rulesets[7]["rules"] = []
+            return result
+
+        fake.request = reset_rules  # type: ignore[method-assign]
+        report = migrate(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "refused"))
+        self.assertIn("rules changed", report.steps[-1].detail)
 
     def test_baseline_tag_created_once_never_moved(self) -> None:
         options = {"baseline_tag": "v0.21.1", "baseline_from": "assets-v0.21.1"}
@@ -864,6 +885,38 @@ class MigrateCliTest(TestCase):
         self.assertIsNone(written["settings_before"])
         self.assertIn(f"overwriting --report {report_path}", err)
         self.assertIn("names no repository", err)
+
+    def assert_report_not_carried_over(self, damage: Any, reason: str) -> None:
+        fake = ready_repo()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            argv = ["--repo", REPO, "--apply", "--report", str(report_path)]
+            self.run_main(fake, argv)
+            report_path.write_text(damage(json.loads(report_path.read_text())))
+            code, _, err = self.run_main(fake, argv)
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(written["repository"], REPO)
+        self.assertIsNone(written["settings_before"])
+        self.assertIn(f"NOTE: overwriting --report {report_path}; its settings are not carried over", err)
+        self.assertIn(reason, err)
+
+    def test_report_that_is_not_json_is_not_carried_over(self) -> None:
+        self.assert_report_not_carried_over(lambda report: "settings_before: yes\n", "is not JSON")
+
+    def test_report_with_a_wrong_type_is_not_carried_over(self) -> None:
+        def damage(report: dict[str, Any]) -> str:
+            report["settings_before"]["allow_rebase_merge"] = "yes"
+            return json.dumps(report)
+
+        self.assert_report_not_carried_over(damage, "settings_before.allow_rebase_merge must be a bool")
+
+    def test_report_with_an_extra_key_is_not_carried_over(self) -> None:
+        def damage(report: dict[str, Any]) -> str:
+            report["settings_before"]["visibility"] = "public"
+            return json.dumps(report)
+
+        self.assert_report_not_carried_over(damage, "unknown: visibility")
 
     def test_refused_run_still_writes_the_report(self) -> None:
         fake = ready_repo()
