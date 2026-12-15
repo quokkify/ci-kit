@@ -1207,6 +1207,18 @@ class LegacyAnswersExitTests(TestCase):
             self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=destination, check=True, capture_output=True, text=True).stdout.strip(), base)
             self.assertEqual(subprocess.run(["git", "--git-dir", str(bare), "branch", "--list"], check=True, capture_output=True, text=True).stdout.split(), ["*", "main"])
 
+    def test_release_please_refusal_says_to_migrate_first(self) -> None:
+        detail = ("ci-kit update failed: CIK-UPDATE-001: copier update failed: jinja2.exceptions.FilterArgumentError: "
+                  "CIK-REL-016: the Release Please flow is not supported since ci-kit 5.0.0")
+        facts = fleet.attention_facts(fleet.Result("quokkify/example", "failed", detail), None)
+        self.assertEqual([fact.bucket for fact in facts], ["failed"])
+        self.assertEqual(facts[0].happened, "Update refused: the release answers still name the Release Please flow (CIK-REL-016); nothing pushed.")
+        self.assertIn("**Migrate** the repository to the branch flow with ci-kit v4.6.x first", facts[0].step)
+        self.assertIn("docs/errors/CIK-REL-016.md", facts[0].step)
+        self.assertNotIn("Re-run", facts[0].step)
+        other = fleet.attention_facts(fleet.Result("quokkify/example", "failed", "boom"), None)
+        self.assertIn("**Re-run**", other[0].step)
+
     def test_refused_legacy_fails_the_run_and_needs_attention(self) -> None:
         result = fleet.Result("quokkify/example", "legacy-refused", "CIK-CORE-030: legacy answers still render files")
         facts = fleet.attention_facts(result, None)

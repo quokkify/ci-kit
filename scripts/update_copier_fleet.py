@@ -707,6 +707,9 @@ def attention_facts(result: Result, pull_request: dict[str, Any] | None) -> tupl
     if status == "failed" and result.detail.startswith(CONFLICT_PREFIX):
         files = ", ".join(name.strip().removesuffix(".rej") for name in result.detail[len(CONFLICT_PREFIX):].split(","))
         facts.append(Fact("conflict", f"Copier conflict in {markdown_text(files)}; nothing pushed.", "**Resolve** the conflicting files on the default branch, then re-run for this repository."))
+    elif status == "failed" and "CIK-REL-016" in result.detail:
+        # The update stops before anything is pushed; only the migration to the branch flow helps.
+        facts.append(Fact("failed", "Update refused: the release answers still name the Release Please flow (CIK-REL-016); nothing pushed.", "**Migrate** the repository to the branch flow with ci-kit v4.6.x first ([CIK-REL-016](https://github.com/quokkify/ci-kit/blob/main/docs/errors/CIK-REL-016.md)), then re-run for this repository."))
     elif status == "failed":
         facts.append(Fact("failed", "Update failed; raw error below.", "**Re-run** for this repository; investigate if it fails again."))
     elif status == "legacy-refused":
