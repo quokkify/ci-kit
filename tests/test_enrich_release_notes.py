@@ -4,7 +4,9 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from unittest import TestCase
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest import TestCase, mock
 
 from jinja2 import Environment, StrictUndefined
 
@@ -441,6 +443,18 @@ class RenderTests(TestCase):
 
 class RegressionTests(TestCase):
     """Regression guards for the failure modes the release-notes redesign must not repeat."""
+
+    def test_regression_fork_contributed_prs_render_from_their_title(self):
+        # --render-release looks its source PRs up this way; a fork's head must not drop the PR's title.
+        for head in ({"repo": {"full_name": "fork/widget"}, "ref": "main"}, {"repo": None, "ref": "x"}):
+            source = {"number": 7, "title": "feat(ui): contributed by a fork", "body": "", "labels": [],
+                      "state": "closed", "merged_at": "2026-12-01T00:00:00Z",
+                      "base": {"repo": {"full_name": REPO}}, "head": head}
+            with self.subTest(head=head), redirect_stdout(StringIO()) as out, \
+                    mock.patch.object(notes, "_gh_json", return_value=source):
+                sources = notes._source_prs(REPO, [7], strict=False, retryable_fails=True)
+            self.assertEqual(sources[7]["title"], "feat(ui): contributed by a fork")
+            self.assertIn("source PR 7 came from a fork; rendering it from its title and body", out.getvalue())
 
     def test_regression_unicode_line_separators_cannot_forge_a_version_heading(self):
         forged = "feat(api): add thing\u2028## 9.9.9 forged"
