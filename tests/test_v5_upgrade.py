@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from deletion_only import deletion_only_violations
-from module_test_support import ROOT, git, mkdtemp, upgrade_template_repo
+from module_test_support import ROOT, git, git_diff, mkdtemp, upgrade_template_repo
 
 from ci_kit.modules import MODULES
 from ci_kit.plan import Finding
@@ -59,11 +59,15 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
     def upgrade(self, repo: Path) -> tuple[list[ModuleUpdate], list[Finding], str]:
         first = git(repo, "rev-list", "--max-parents=0", "HEAD")
         updates, findings = run_update(repo, TARGET, src_override=str(self.template))
-        return updates, findings, git(repo, "diff", f"{first}..HEAD") + "\n"
+        return updates, findings, git_diff(repo, f"{first}..HEAD")
 
-    def assert_deletion_only(self, findings: list[Finding], diff: str) -> None:
+    def assert_deletion_only(self, repo: Path, findings: list[Finding], diff: str) -> None:
         self.assertEqual(findings, [])
         self.assertEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET), [], diff)
+        answers = sorted(repo.glob(".copier-answers.*.yml"))
+        self.assertTrue(answers)
+        for path in answers:
+            self.assertEqual(yaml.safe_load(path.read_text())["_commit"], TARGET, path.name)
 
     def test_fleet_shapes_upgrade_deletion_only(self) -> None:
         fleet = json.loads(FLEET_ANSWERS.read_text())
@@ -72,7 +76,7 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
             with self.subTest(repository=repository):
                 repo = self.consumer({"core": {"project_name": "fixture"}, "release": answers})
                 updates, findings, diff = self.upgrade(repo)
-                self.assert_deletion_only(findings, diff)
+                self.assert_deletion_only(repo, findings, diff)
                 self.assertEqual([update.module for update in updates], ["core", "release"])
                 self.assertFalse((repo / HELPER).exists())
                 self.assertNotIn("release_flow", yaml.safe_load((repo / RELEASE_ANSWERS).read_text()))
@@ -88,8 +92,9 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
         covered: set[str] = set()
         for name, modules in consumers.items():
             with self.subTest(consumer=name):
-                updates, findings, diff = self.upgrade(self.consumer(modules))
-                self.assert_deletion_only(findings, diff)
+                repo = self.consumer(modules)
+                updates, findings, diff = self.upgrade(repo)
+                self.assert_deletion_only(repo, findings, diff)
                 self.assertEqual([update.module for update in updates], update_order(modules))
                 covered.update(update.module for update in updates)
         self.assertEqual(covered, set(MODULES))

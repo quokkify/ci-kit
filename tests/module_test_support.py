@@ -38,6 +38,17 @@ def git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def git_diff(cwd: Path, *args: str) -> str:
+    """`git diff` output as git wrote it: no newline translation, no stripping."""
+    import os
+
+    result = subprocess.run(
+        ["git", "-c", "core.quotePath=true", "diff", *args], cwd=cwd, check=True, capture_output=True,
+        env={**os.environ, **GIT_ENV},
+    )
+    return result.stdout.decode("utf-8", "surrogateescape")
+
+
 def make_template_repo(tmp: Path) -> Path:
     repo = Path(tmp).resolve() / "ci-kit"
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers"))
