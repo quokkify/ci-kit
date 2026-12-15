@@ -20,6 +20,9 @@ FORBIDDEN: dict[str, str] = {
     "release-components.yml": "example removed",
     "release-please-components-config": "example removed",
     "release-please-components-manifest": "example removed",
+    "prepare_release_enrichment": "renderer mode removed",
+    "sync_component_releases": "renderer mode removed",
+    "parse_release_please_notes": "renderer path removed",
 }
 
 # History, the frozen goldens of the branch flow and this file itself may still name what was removed.
@@ -35,6 +38,8 @@ EXEMPT = (
     "tests/test_v5_upgrade.py",
     # Its test name records which release-please version the frozen oracle came from.
     "tests/test_release_parity.py",
+    # Asserts that the renderer no longer defines the removed names.
+    "tests/test_enrich_release_notes.py",
 )
 
 
