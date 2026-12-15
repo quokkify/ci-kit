@@ -33,5 +33,6 @@ CODES: dict[str, str] = {
     "CIK-REL-013": "Back-merge conflicts with dev",
     "CIK-REL-014": "Back-merge did not merge in time",
     "CIK-REL-015": "Back-merge was merged without a merge commit",
+    "CIK-REL-016": "Release Please flow is not supported",
     "CIK-UPDATE-001": "Module update failed or left conflicts",
 }

@@ -24,7 +24,6 @@ Call supported workflows from a job with an exact release tag: `uses: quokkify/c
 | Node.js CI | [`node-ci.yml`](.github/workflows/node-ci.yml) | Yes | Install with npm, pnpm, or Yarn and run configurable lint, test, and optional build commands. |
 | Java CI | [`java-ci.yml`](.github/workflows/java-ci.yml) | Yes | Build and test Gradle or Maven projects with a selected JDK. |
 | Docker build | [`docker-build.yml`](.github/workflows/docker-build.yml) | Yes | Build without pushing by default; optionally authenticate and push an image. |
-| Release Please | [`release-please.yml`](.github/workflows/release-please.yml) | Yes | Create release PRs and immutable releases in single-package or manifest mode. |
 | PR contract | [`pr-contract.yml`](.github/workflows/pr-contract.yml) | Yes | Check from the PR event alone that the title and `## Release note` / `## Migration` sections can become release notes; warn-only unless `enforce: true`. |
 | Label sync | [`labels-sync.yml`](.github/workflows/labels-sync.yml) | Yes | Sync the organization label manifest plus an optional project `.github/labels.yml`; never deletes unlisted labels by default, but aliases merge old labels into their target. A project file must be a non-empty list and must not reuse a manifest name or alias. |
 | Trusted Allure publisher | [`allure-publisher.yml`](.github/workflows/allure-publisher.yml) | Yes | Validate completed PR-run artifacts, generate an Allure report, and optionally publish a safe comment and Pages preview. |
@@ -56,8 +55,6 @@ my-project/
     ├── pull_request_template.md
     ├── renovate.json            # if the renovate module is installed
     ├── allure/                  # if the allure module is installed
-    ├── release-please/          # if the release module is installed
-    ├── scripts/                 # if the release module is installed
     └── workflows/
         ├── validate.yml         # core module
         ├── copier-update.yml
@@ -95,7 +92,7 @@ Use the independent [`Python`](examples/python-ci.yml), [`Node.js`](examples/nod
 
 - **[Human guide: create, update, extend, and roll out projects](docs/human-guide.md)**
 - [Architecture and researched constraints](docs/architecture.md)
-- [Detailed usage, Copier, Release Please, and Renovate](docs/usage.md)
+- [Detailed usage, Copier, releases, and Renovate](docs/usage.md)
 - [Modules](docs/modules.md)
 - [Versioning](docs/versioning.md)
 - [Security model](docs/security.md)
@@ -105,7 +102,7 @@ The root [`copier.yml`](copier.yml) points at `modules/<module>/template`. Keepi
 
 Submodules are intentionally absent: consumers need a stable job API and upgrade PRs, not a second Git history embedded in every project. Production references use exact released versions, never `@main`. Update generated project files with `copier update`; Renovate updates workflow versions in examples and documentation as well as in workflows.
 
-Copier-generated `.github/renovate.json` files extend presets from the central shared repository `quokkify/renovate-presets` by default. Set the `renovate_config_repository` answer to another GitHub `owner/repo` slug to use a different shared preset repository; this answer names the preset repository, not the generated consumer repository. The `renovate_presets` YAML list selects preset names in order: `default` -> `presets/base`, `python` -> `presets/python/default`, `javascript` -> `presets/npm/default`, `java` -> `presets/gradle/default`, `docker` -> `presets/docker/default`, and `github-actions` -> `presets/github-actions/default`. New projects infer `default`, `github-actions`, plus language and Docker presets from Copier answers. Generated configs explicitly use `deps(<manager>)` semantic commit titles, with the manager scope supplied by `quokkify/renovate-presets`, so dependency updates are grouped under the `📦 Dependencies` Release Please section. Generated extends intentionally follow the preset repository's default branch; projects with stricter stability requirements can manually pin entries later.
+Copier-generated `.github/renovate.json` files extend presets from the central shared repository `quokkify/renovate-presets` by default. Set the `renovate_config_repository` answer to another GitHub `owner/repo` slug to use a different shared preset repository; this answer names the preset repository, not the generated consumer repository. The `renovate_presets` YAML list selects preset names in order: `default` -> `presets/base`, `python` -> `presets/python/default`, `javascript` -> `presets/npm/default`, `java` -> `presets/gradle/default`, `docker` -> `presets/docker/default`, and `github-actions` -> `presets/github-actions/default`. New projects infer `default`, `github-actions`, plus language and Docker presets from Copier answers. Generated configs explicitly use `deps(<manager>)` semantic commit titles, with the manager scope supplied by `quokkify/renovate-presets`, so the release notes group dependency updates per package in their collapsed internal changes. Generated extends intentionally follow the preset repository's default branch; projects with stricter stability requirements can manually pin entries later.
 
 ## Scope
 

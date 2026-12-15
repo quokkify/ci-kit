@@ -72,7 +72,7 @@ ci-kit update --repo . --to <release>
 - `codeql.yml` analyzes GitHub Actions plus the languages of the installed language modules (or `codeql_languages`) when the `security` module is installed with `codeql`;
 - `gitleaks.yml` scans both Git history and the current tree with a checksum-verified binary when the `security` module is installed with `gitleaks`;
 - `labels.yml` (present when the `labels` module is installed with `ci-kit add --module labels`) syncs the organization label manifest and an optional project `.github/labels.yml` on label edits, weekly, and on demand, without deleting unlisted labels (aliases still merge old labels into their target); a project `.github/labels.yml` must be a non-empty list and must not reuse a manifest name or alias;
-- `release.yml` calls the shared Release Please workflow with `release_flow: release-please`, and the branch-flow caller with `release_flow: branch`, when the `release` module is installed;
+- `release.yml` is the caller of the branch release flow (`dev` → `release/X.Y.Z` → `main`) when the `release` module is installed;
 - `allure-report.yml` securely consumes source-run `allure-results-*` artifacts and comments an Allure 3 report when the `allure` module is installed;
 - `.github/renovate.json` extends the selected organization presets when the `renovate` module is installed.
 
@@ -215,9 +215,9 @@ Both source modes use thin generated callers. These core/Pages endpoints must ex
 
 When enabled, the action (v0.5.3) writes the pyramid snapshot and advisory gate files, emits a `Test pyramid (advisory)` warning annotation per tripped gate, appends the gate table to the job summary, and uploads the files as the `pyramid-snapshot` artifact. The gate check always exits zero, so it never fails the job. `pyramid-source-run-id` and `pyramid-head-sha` are derived from the verified source workflow run when left empty; set them only to override. `pyramid-policy-path` links a caller-repository policy file. No permissions beyond the existing report contract are added. See `examples/allure-pyramid.yml`.
 
-## Release Please
+## Releases
 
-Use [`examples/release-single.yml`](../examples/release-single.yml) for one product version or [`examples/release-components.yml`](../examples/release-components.yml) with the example [component config](../examples/release-please-components-config.json) and [manifest](../examples/release-please-components-manifest.json) for independent versions. Both rely on Conventional Commits. For the branch flow, use [`examples/release-branch.yml`](../examples/release-branch.yml). A push to `main` runs Release Please and creates or updates a release PR for user-facing `feat`/`fix` commits; merging that release PR creates the tag and GitHub Release. Chore-only commits intentionally do not create a release.
+Use [`examples/release-branch.yml`](../examples/release-branch.yml) for the branch release flow; it relies on Conventional Commits. A manual `Release` run on `dev` cuts `release/X.Y.Z` and opens the pull request `Release X.Y.Z` into `main` with the notes; merging it with a merge commit tags the release, creates the GitHub Release and back-merges the release into `dev`. The generated `docs/ci-kit.md` describes each step.
 
 ## Renovate
 

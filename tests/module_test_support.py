@@ -38,6 +38,17 @@ def git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def git_diff(cwd: Path, *args: str) -> str:
+    """`git diff` output as git wrote it: no newline translation, no stripping."""
+    import os
+
+    result = subprocess.run(
+        ["git", "-c", "core.quotePath=true", "diff", *args], cwd=cwd, check=True, capture_output=True,
+        env={**os.environ, **GIT_ENV},
+    )
+    return result.stdout.decode("utf-8", "surrogateescape")
+
+
 def make_template_repo(tmp: Path) -> Path:
     repo = Path(tmp).resolve() / "ci-kit"
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers"))
@@ -47,6 +58,37 @@ def make_template_repo(tmp: Path) -> Path:
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "snapshot")
     git(repo, "tag", "v99.0.0")
+    return repo
+
+
+def upgrade_template_repo(base: str) -> Path:
+    """A template repository whose first commit is this checkout's ``base`` tag and whose second is the current tree.
+
+    The commits are tagged ``base`` and ``v5.0.0``, so a consumer copied at ``base`` updates to the tree under test.
+    """
+    if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{base}"], cwd=ROOT,
+                      capture_output=True, text=True).returncode:
+        raise AssertionError(f"tag {base} is missing: fetch tags")
+    repo = mkdtemp("ci-kit-upgrade-") / "ci-kit"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "maintenance.auto", "false")
+    archive = subprocess.run(["git", "archive", base], cwd=ROOT, check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(repo)], input=archive, check=True, capture_output=True)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", base)
+    git(repo, "tag", base)
+    for entry in repo.iterdir():
+        if entry.name == ".git":
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers"), dirs_exist_ok=True)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "snapshot")
+    git(repo, "tag", "v5.0.0")
     return repo
 
 

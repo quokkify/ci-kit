@@ -8,7 +8,7 @@ An exact release tag is immutable by project policy but Git itself permits tag d
 
 ## Permissions and secrets
 
-Language and Docker workflows request only `contents: read`. Release Please needs `contents: write` and `pull-requests: write`. Docker login is skipped unless `push: true`; a caller pushing to GitHub Packages must explicitly grant `packages: write`, because the called workflow cannot elevate the caller token.
+Language and Docker workflows request only `contents: read`. The release flow's callers grant only `contents: read` too: its jobs write with a GitHub App installation token minted from the `RELEASE_APP_PRIVATE_KEY` secret, and the optional publish job gets the permissions named in `release_publish_permissions`. Docker login is skipped unless `push: true`; a caller pushing to GitHub Packages must explicitly grant `packages: write`, because the called workflow cannot elevate the caller token.
 
 Only Docker push accepts secrets (`registry-username` and `registry-password`). They are passed directly to the pinned login Action and are never echoed. Build arguments are not secret-safe. Reusable workflows cannot elevate permissions granted by their caller, and secrets are not automatically forwarded through nested workflows unless explicitly passed or inherited.
 
@@ -100,26 +100,31 @@ ruleset. `--revision` is needed only when a required check must be preflighted.
 
 `scripts/migrate_release_flow.py --repo OWNER/REPOSITORY` moves a repository to
 the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
-every change back, and `--rollback` reverses it. Keep the `--report` file of the
-forward run: it records the merge settings found before the migration changed
-them, the squash commit title and message among them, which the rollback restores
-together (`null` when it changed none). A later run, forward or rollback, that writes
-to the same `--report` path and records no settings of its own keeps the recorded
-value when the file names the same repository. The file is the input of
-`--settings-from` on rollback, which refuses another repository's report and a
-report without `settings_before`. A `null` `settings_before` is accepted only
-from a report whose `repository` field names the same repository; it means the
-run that wrote the report changed no setting, so the rollback's `settings` step
-is `done` without restoring anything. Pass the report of the `--apply` run that
-changed the settings, or a later report written to the same `--report` path,
-which carries its value over: a report of a dry run, of a rollback, or of a
-later `--apply` run written to another path records no settings of its own and
-can hold `null`, and passing it leaves the flow's settings in place. The
-migration refuses rather than weaken protection: it stops while the old ruleset
-requires approvals, code-owner review, last-push approval, review thread
-resolution, checks bound to an App, or rule types the flow rulesets lack, and
-while it also protects branches other than `main`. It closes an open Release
-Please pull request only when `--close-release-please` is passed.
+every change back. Since ci-kit 5.0.0 there is no rollback: `--rollback` is
+refused, and a release problem is fixed forward with a hotfix. Keep the `--report`
+file of the forward run: it records the merge settings found before the migration
+changed them, the squash commit title and message among them (`null` when it
+changed none). A later run that writes to the same `--report` path and records no
+settings of its own keeps the recorded value when the file names the same
+repository; a file of another repository, without a `repository` field, or with
+other keys or types is overwritten with a note instead. The migration refuses
+rather than weaken protection: it stops while the old ruleset requires approvals,
+code-owner review, last-push approval, review thread resolution, checks bound to
+an App, or rule types the flow rulesets lack, and while it also protects branches
+other than `main`. It refuses a repository whose release answers still name the
+Release Please flow ([CIK-REL-016](errors/CIK-REL-016.md)) before it changes
+anything.
+
+The forward run disables the hand-made ruleset on `main` and keeps it.
+`--delete-legacy-ruleset` deletes it later, and only while all four
+`ci-kit/flow/*` rulesets are active and `dev` is the default branch. The ruleset
+must be disabled and must pass the same check the forward run made before it
+disabled it; a repository with several candidates needs `--legacy-ruleset ID`,
+and a flow ruleset is never a candidate. The mode is a dry run unless `--apply`
+is passed: read the planned `delete ruleset <id> (<name>)` first. After the
+`DELETE` it reads the ruleset back until GitHub answers 404 and refuses when the
+ruleset is still present. A repository without a legacy ruleset reports the step
+done and changes nothing.
 
 ## Private workflow repositories
 

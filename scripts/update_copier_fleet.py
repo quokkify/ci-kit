@@ -707,6 +707,9 @@ def attention_facts(result: Result, pull_request: dict[str, Any] | None) -> tupl
     if status == "failed" and result.detail.startswith(CONFLICT_PREFIX):
         files = ", ".join(name.strip().removesuffix(".rej") for name in result.detail[len(CONFLICT_PREFIX):].split(","))
         facts.append(Fact("conflict", f"Copier conflict in {markdown_text(files)}; nothing pushed.", "**Resolve** the conflicting files on the default branch, then re-run for this repository."))
+    elif status == "failed" and "CIK-REL-016" in result.detail:
+        # The update stops before anything is pushed; only the migration to the branch flow helps.
+        facts.append(Fact("failed", "Update refused: the release answers still name the Release Please flow (CIK-REL-016); nothing pushed.", "**Migrate** the repository to the branch flow with ci-kit v4.6.x first ([CIK-REL-016](https://github.com/quokkify/ci-kit/blob/main/docs/errors/CIK-REL-016.md)), then re-run for this repository."))
     elif status == "failed":
         facts.append(Fact("failed", "Update failed; raw error below.", "**Re-run** for this repository; investigate if it fails again."))
     elif status == "legacy-refused":
@@ -1252,13 +1255,15 @@ def run_ci_kit_update(repository_path: Path, template_ref: str, *, env: dict[str
         except (OSError, ValueError):
             report = {}
     findings = report.get("findings") if isinstance(report, dict) else None
-    codes = [
-        finding["code"]
+    reasons = [
+        " ".join(f"{finding['code']}: {finding['message']}".split())
+        if isinstance(finding.get("message"), str) and finding["message"].strip()
+        else finding["code"]
         for finding in findings or []
         if isinstance(finding, dict) and isinstance(finding.get("code"), str)
     ]
     if completed.returncode:
-        reason = ", ".join(codes) or f"exit {completed.returncode}"
+        reason = "; ".join(reasons) or f"exit {completed.returncode}"
         raise FleetUpdateError(f"ci-kit update failed: {reason}")
     return [
         {

@@ -489,55 +489,25 @@ class CopierUpdateWorkflowTests(unittest.TestCase):
         self.assertEqual(ast.literal_eval(match.group(1)), PLAN_AREAS)
         self.assertEqual(LEGACY_AREAS, PLAN_AREAS)
 
-    def test_release_module_requires_helper(self) -> None:
+    def test_generated_workflow_has_no_helper_refresh(self) -> None:
+        workflow = json.dumps(rendered_workflow())
+        self.assertNotIn("enrich_release_notes", workflow)
+        self.assertNotIn("FETCH_HEAD", workflow)
+
+    def test_release_module_updates_without_a_helper(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             temporary = Path(raw)
-            checkout, _ = self.make_checkout(temporary)
+            checkout, bare = self.make_checkout(temporary)
             (checkout / ".copier-answers.release.yml").write_text("module: release\n", encoding="utf-8")
             run_git("add", ".", cwd=checkout)
             run_git("commit", "-m", "release module", cwd=checkout)
+            run_git("push", "origin", "HEAD:refs/heads/main", cwd=checkout)
             result = self.execute(checkout, temporary, STABLE)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("missing while the release module is installed", result.stderr)
-
-    def test_generated_workflow_checks_helper_drift_even_for_same_ref(self) -> None:
-        check = self.script.index("Verify the executable release helper")
-        update = self.script.index('ci-kit update --repo . --to "$ref"')
-        no_op = self.script.index("git diff --cached --quiet\nthen") if "git diff --cached --quiet\nthen" in self.script else self.script.rindex("git diff --cached --quiet")
-        self.assertLess(update, check)
-        self.assertLess(check, no_op)
-        self.assertIn('cmp -s "$template_helper" "$helper"', self.script)
-        self.assertIn("FETCH_HEAD:modules/release/template/.github/scripts/enrich_release_notes.py.jinja", self.script)
-
-    def test_same_ref_stale_helper_fails_before_noop_but_healthy_helper_is_noop(self) -> None:
-        canonical = "canonical helper from template\\n"
-        for helper_content, expected_status in (("stale helper\\n", 1), (canonical, 0)):
-            with self.subTest(helper_content=helper_content), tempfile.TemporaryDirectory() as raw:
-                temporary = Path(raw)
-                checkout, template_bare = self.make_checkout(temporary)
-                template_work = temporary / "template"
-                run_git("clone", str(template_bare), str(template_work), cwd=temporary)
-                run_git("config", "user.name", "fixture", cwd=template_work)
-                run_git("config", "user.email", "fixture@example.com", cwd=template_work)
-                template_helper = template_work / "modules/release/template/.github/scripts/enrich_release_notes.py.jinja"
-                template_helper.parent.mkdir(parents=True)
-                template_helper.write_text(canonical, encoding="utf-8")
-                run_git("add", ".", cwd=template_work)
-                run_git("commit", "-m", "template helper", cwd=template_work)
-                run_git("tag", "v2.21.5", cwd=template_work)
-                run_git("push", "origin", "refs/tags/v2.21.5:refs/tags/v2.21.5", cwd=template_work)
-                run_git("config", "url." + str(template_bare) + ".insteadOf", "https://github.com/quokkify/ci-kit.git", cwd=checkout)
-                (checkout / ".copier-answers.release.yml").write_text("module: release\n", encoding="utf-8")
-                helper = checkout / ".github/scripts/enrich_release_notes.py"
-                helper.parent.mkdir(parents=True)
-                helper.write_text(helper_content, encoding="utf-8")
-                run_git("add", ".", cwd=checkout)
-                run_git("commit", "-m", "release helper", cwd=checkout)
-                run_git("push", "origin", "HEAD:refs/heads/main", cwd=checkout)
-                result = self.execute(checkout, temporary, STABLE)
-                self.assertEqual(result.returncode, expected_status, result.stderr)
-                if expected_status:
-                    self.assertIn("differs from ci-kit", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((temporary / "ci-kit.log").read_text(encoding="utf-8"), "update --repo . --to v2.21.5\n")
+            commits = run_git("--git-dir", str(bare), "log", "--format=%s", "main..automation/copier-template-update",
+                              cwd=temporary).splitlines()
+            self.assertEqual(commits, ["chore(template): update shared project template"])
 
     def test_module_update_step_is_guarded_and_ordered(self) -> None:
         script = self.script

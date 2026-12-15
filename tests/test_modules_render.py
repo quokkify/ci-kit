@@ -22,15 +22,10 @@ from ci_kit.inputs import load_inputs, module_fields
 from ci_kit.release.config import VersionFile, load_config
 
 MODULE_FILES = {
-    "release": (
-        ".github/workflows/release.yml", ".github/release-please/config.json",
-        ".github/release-please/manifest.json", ".github/scripts/enrich_release_notes.py",
-    ),
     "allure": (".github/workflows/allure-report.yml", ".github/allure/allurerc.mjs", ".github/allure/safe_extract.py"),
     "renovate": (".github/renovate.json",),
 }
 DEFAULT_COMPONENT = {"id": "app-java", "name": "Application Java", "path": ".", "java_version": "21"}
-RELEASE_GOLDEN = ROOT / "tests/fixtures/release-module/release-please-release.yml"
 STUB_PUBLISH = """name: Publish
 on:
   workflow_call:
@@ -134,48 +129,32 @@ class ModuleRenderTests(unittest.TestCase):
     def test_java_renders_exact_file_set(self) -> None:
         self.assertEqual(self.rendered_files("java"), {".copier-answers.java.yml", ".ci/modules/java.yml"})
 
-    def test_release_module_renders_area_files(self) -> None:
-        self.assertEqual(self.rendered_files("release"), {
-            ".copier-answers.release.yml", ".ci/modules/release.yml",
-            *MODULE_FILES["release"],
-        })
-        dest = self.render("release", "release_mode=manifest", "toolkit_version=v99.0.0")
-        answers = yaml.safe_load((dest / ".copier-answers.release.yml").read_text())
-        self.assertEqual(
-            {key: answers[key] for key in ("module", "release_mode", "toolkit_version")},
-            {"module": "release", "release_mode": "manifest", "toolkit_version": "v99.0.0"},
-        )
-        self.assertNotIn("project_name", answers)
-        workflow = (dest / ".github/workflows/release.yml").read_text()
-        self.assertIn("mode: manifest", workflow)
-        self.assertIn("release-please.yml@v99.0.0", workflow)
-
     def render_branch(self, **answers: object) -> Path:
         data_file = mkdtemp("release-branch-") / "data.yml"
-        data_file.write_text(yaml.safe_dump({"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch", **answers}))
+        data_file.write_text(yaml.safe_dump({"module": "release", "toolkit_version": "v99.0.0", **answers}))
         return render(self.repo, data_file)
 
     def branch_jobs(self, **answers: object) -> dict:
         return yaml.safe_load((self.render_branch(**answers) / ".github/workflows/release.yml").read_text())["jobs"]
 
-    def test_release_please_flow_renders_todays_workflow(self) -> None:
-        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})
-        self.assertEqual(tree[".github/workflows/release.yml"], RELEASE_GOLDEN.read_bytes())
-        self.assertEqual(tree[".ci/modules/release.yml"], b"schema_version: 1\n")
+    def test_release_answers_have_no_flow_question(self) -> None:
+        answers = yaml.safe_load((self.render("release") / ".copier-answers.release.yml").read_text())
+        self.assertEqual(answers["module"], "release")
+        self.assertNotIn("release_flow", answers)
+        self.assertNotIn("release_mode", answers)
 
-    def test_existing_answers_without_release_flow_do_not_drift(self) -> None:
-        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0"}})
-        answers_path = dest / ".copier-answers.release.yml"
-        answers = yaml.safe_load(answers_path.read_text())
-        self.assertEqual(answers.pop("release_flow"), "release-please")
-        answers_path.write_text(yaml.safe_dump(answers, sort_keys=False))
-        self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
-
-    def test_branch_flow_renders_exact_file_set(self) -> None:
-        self.assertEqual(files_of(self.render("release", "release_flow=branch")), {
-            ".copier-answers.release.yml", ".ci/modules/release.yml",
-            ".github/workflows/release.yml", ".github/scripts/enrich_release_notes.py",
+    def test_default_release_render_is_the_branch_flow(self) -> None:
+        dest = self.render("release", "toolkit_version=v99.0.0")
+        self.assertEqual(files_of(dest), {
+            ".ci/modules/release.yml", ".github/workflows/release.yml", ".copier-answers.release.yml",
         })
+        self.assertEqual(yaml.safe_load((dest / ".ci/modules/release.yml").read_text())["flow"], "branch")
+
+    def test_release_please_answers_refuse_to_render(self) -> None:
+        result, dest = self.copy("release", "release_flow=release-please")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CIK-REL-016", result.stderr)
+        self.assertEqual(files_of(dest), set())
 
     def test_branch_flow_workflow_shape(self) -> None:
         workflow = yaml.safe_load((self.render_branch() / ".github/workflows/release.yml").read_text())
@@ -302,25 +281,20 @@ class ModuleRenderTests(unittest.TestCase):
         jsonschema.validate(yaml.safe_load(text), self.load_schema("release", 1))
 
     def test_branch_flow_declaration_does_not_drift(self) -> None:
-        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0", "release_flow": "branch"}})
+        dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": {"toolkit_version": "v99.0.0"}})
         self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
 
     def test_branch_flow_declaration_with_version_files_does_not_drift(self) -> None:
         # Regression guard: a JSON-rendered version file had its keys in answer order in the
         # project and in sorted order in the drift render, so `ci / plan` failed on a fresh render.
         release = {
-            "toolkit_version": "v99.0.0", "release_flow": "branch",
+            "toolkit_version": "v99.0.0",
             "release_version_files": [{"path": "version.txt", "kind": "plain"}],
             "release_publish_workflow": ".github/workflows/publish.yml",
             "release_publish_permissions": {"packages": "write", "contents": "read"},
         }
         dest = self.render_modules({"core": {"toolkit_version": "v99.0.0"}, "release": release})
         self.assertEqual(build_plan(dest, drift=True, src_override=str(self.repo)).findings, [])
-
-    def test_branch_flow_answers_drop_release_mode(self) -> None:
-        answers = yaml.safe_load((self.render("release", "release_flow=branch") / ".copier-answers.release.yml").read_text())
-        self.assertEqual(answers["release_flow"], "branch")
-        self.assertNotIn("release_mode", answers)
 
     def test_branch_caller_passes_only_declared_inputs(self) -> None:
         table = load_inputs()
@@ -679,10 +653,10 @@ class ModuleOptionsTests(unittest.TestCase):
                 self.assertIn(message, render_failure(data))
 
     def test_release_option_validators(self) -> None:
-        branch = {"module": "release", "release_flow": "branch"}
+        branch = {"module": "release"}
         workflow = {**branch, "release_publish_workflow": ".github/workflows/p.yml"}
         cases = (
-            ({"module": "release", "release_flow": "trunk"}, "trunk"),
+            ({"module": "release", "release_flow": "trunk"}, "CIK-REL-016"),
             ({**branch, "release_types": []}, "release_types"),
             ({**branch, "release_types": ["feat", "feat"]}, "release_types"),
             ({**branch, "release_types": ["Feat"]}, "release_types"),
@@ -714,7 +688,6 @@ class ModuleOptionsTests(unittest.TestCase):
         self.assertLess(workflow.index("git rm -q .copier-answers.yml"), workflow.index('ci-kit update --repo . --to "$ref"\n'))
         self.assertNotIn("copier update", workflow)
         self.assertNotIn("update_args", workflow)
-        self.assertIn("FETCH_HEAD:modules/release/template/.github/scripts/enrich_release_notes.py.jinja", workflow)
 
 
 if __name__ == "__main__":

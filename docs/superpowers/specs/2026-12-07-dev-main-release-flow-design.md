@@ -1248,3 +1248,13 @@ Follow-ups left out of Plan 3:
 | `release_workflow_errors` checks each fixture's own message; `invalid-mode.yml` is gone; `invalid-job-set.yml`, `invalid-gate-shape.yml` and `invalid-secret-target.yml` are added; `release.yml` names the App secret only on local calls to the three token workflows | 5.1 Validator changes; 5.2 | every rule has a fixture, and a fixture cannot pass by failing for another reason |
 | ci-kit's declaration is the default branch render of the release module | 5.2 | ci-kit runs the declaration a default consumer gets |
 | The rollback's `manual` step stays pending while `main`'s declaration says `flow: branch` | 5.8 Rollback | ci-kit has a declaration and no answers, so its rollback read done before its trunk change was reverted |
+
+## Amendments after planning phase 8 (2026-12-15)
+
+| What changed | Section | Why |
+|---|---|---|
+| The template refuses an update for answers that say `release-please` or carry `release_mode` without `release_flow` (`CIK-REL-016`) | 5.1; 5.8 | Copier renders with a removed question's answer, so such a repository would be switched to the branch flow without a decision |
+| An absent `release_flow` answer means the branch flow in `doctor`, fleet health and the migration | 5.7; 5.8 | the answer no longer exists |
+| `--rollback` is refused and its code removed; `--delete-legacy-ruleset` deletes a disabled legacy ruleset while the four flow rulesets are active and `dev` is the default branch | 5.8 Rollback | the roadmap ends rollback at v5.0.0 |
+| The parity test compares with a frozen output of `release-please@17.6.0` | 5.9 | the Node harnesses go, the parity layer stays |
+| Deletion-only means the helper deleted, answers bookkeeping, tag pins, and removed lines only in `copier-update.yml` and `docs/ci-kit.md` | 5.8 Phasing | dropping the helper refresh removes lines inside a rendered file |
