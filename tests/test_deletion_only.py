@@ -9,9 +9,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from module_test_support import git, git_diff, mkdtemp
 
+import deletion_only
 from deletion_only import deletion_only_violations
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import update_copier_fleet as fleet  # noqa: E402
+
 SCRIPT = Path(__file__).resolve().parent / "deletion_only.py"
+OLD_SHA = "7c066d65" + "0" * 32
+NEW_SHA = "dcd8cfa3" + "1" * 32
+BUILD = ".github/workflows/build.yml"
+DIGEST = "      uses: quokkify/ci-kit/{}@{} # {}\n"
 ANSWERS = ".copier-answers.release.yml"
 
 
@@ -202,6 +210,61 @@ class DeletionOnlyTests(unittest.TestCase):
         diff = diff_of(before, after)
         self.assertGreaterEqual(diff.count("\n@@ "), 4)
         self.assertEqual(deletion_only_violations(diff, from_ref="v4.6.1", to_ref="v5.0.0"), [])
+
+    def digest_violations(self, before: str, after: str, **options: str) -> list[str]:
+        diff = diff_of({BUILD: "jobs:\n" + before}, {BUILD: "jobs:\n" + after})
+        return deletion_only_violations(diff, from_ref="v4.6.1", to_ref="v5.0.0", **options)
+
+    def test_fleet_digest_pin_bump_passes(self) -> None:
+        before = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v4.6.1") + DIGEST.format(
+            ".github/workflows/python-ci.yml", OLD_SHA, "v4.6.1")
+        fleet_bumped = fleet.TOOLKIT_DIGEST_REFERENCE.sub(rf"\g<1>{NEW_SHA}\g<2>v5.0.0", before)
+        self.assertNotEqual(fleet_bumped, before)
+        self.assertEqual(self.digest_violations(before, fleet_bumped), [])
+        self.assertEqual(self.digest_violations(before, fleet_bumped, to_sha=NEW_SHA), [])
+
+    def test_digest_pin_to_another_commit_is_a_violation_with_to_sha(self) -> None:
+        before = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v4.6.1")
+        after = DIGEST.format("actions/setup-java-gradle", "2" * 40, "v5.0.0")
+        self.assertEqual(self.digest_violations(before, after), [])
+        found = self.digest_violations(before, after, to_sha=NEW_SHA)
+        self.assertEqual(found, [f"{BUILD}: digest pin {'2' * 40} is not {NEW_SHA} (v5.0.0)"])
+        unmoved = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v5.0.0")
+        self.assertEqual(self.digest_violations(before, unmoved, to_sha=NEW_SHA),
+                         [f"{BUILD}: digest pin {OLD_SHA} is not {NEW_SHA} (v5.0.0)"])
+
+    def test_digest_pins_that_are_not_the_release_bump_are_violations(self) -> None:
+        before = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v4.6.1")
+        cases = {
+            "another version": DIGEST.format("actions/setup-java-gradle", NEW_SHA, "v5.0.1"),
+            "sha without its tag": DIGEST.format("actions/setup-java-gradle", NEW_SHA, "v4.6.1"),
+            "another repository": DIGEST.format("actions/setup-java-gradle", NEW_SHA, "v5.0.0").replace(
+                "quokkify/ci-kit/", "quokkify/evil/"),
+            "another path": DIGEST.format("actions/setup-node", NEW_SHA, "v5.0.0"),
+            "outside workflows and actions": DIGEST.format("scripts/x.yml", NEW_SHA, "v5.0.0"),
+        }
+        for name, after in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(self.digest_violations(before, after), [], after)
+        other = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v4.6.0")
+        self.assertNotEqual(
+            self.digest_violations(other, DIGEST.format("actions/setup-java-gradle", NEW_SHA, "v5.0.0")), [])
+
+    def test_digest_grammar_matches_the_fleet(self) -> None:
+        # Regression guard: the checker mirrors the fleet's pin grammar; the two must not drift apart.
+        self.assertEqual(deletion_only.TOOLKIT_REFERENCE_PREFIX, fleet.TOOLKIT_REFERENCE_PREFIX)
+
+    def test_cli_checks_to_sha(self) -> None:
+        before = DIGEST.format("actions/setup-java-gradle", OLD_SHA, "v4.6.1")
+        diff = diff_of({BUILD: before}, {BUILD: DIGEST.format("actions/setup-java-gradle", NEW_SHA, "v5.0.0")})
+        command = [sys.executable, str(SCRIPT), "--from", "v4.6.1", "--to", "v5.0.0"]
+        result = subprocess.run([*command, "--to-sha", NEW_SHA], input=diff, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        result = subprocess.run([*command, "--to-sha", "3" * 40], input=diff, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is not " + "3" * 40, result.stdout)
+        result = subprocess.run([*command, "--to-sha", "v5.0.0"], input=diff, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
 
     def test_cli_exit_codes(self) -> None:
         clean = diff_of({"docs/ci-kit.md": "a\nb\n"}, {"docs/ci-kit.md": "a\n"})

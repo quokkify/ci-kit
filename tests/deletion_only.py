@@ -1,7 +1,11 @@
 """Check that a template update diff only deletes what the 5.0.0 cleanup removes.
 
-Usage: git diff <before>..<after> | python tests/deletion_only.py --from v4.6.1 --to v5.0.0
+Usage: git diff <before>..<after> | python tests/deletion_only.py --from v4.6.1 --to v5.0.0 [--to-sha SHA]
 Prints one violation per line and exits 1 when there is any, including for empty input.
+
+A ci-kit digest pin whose release comment names --from on the old side and --to on the new side
+(`quokkify/ci-kit/actions/x@<sha> # v4.6.1`), the shape the fleet update rewrites in project-owned
+workflows, counts as a pin change. With --to-sha every such new pin must name that commit.
 """
 
 from __future__ import annotations
@@ -19,6 +23,10 @@ ANSWERS_PATTERN = ".copier-answers.*.yml"
 ANSWERS_IGNORED = ("_commit:", "toolkit_version:")
 ANSWERS_REMOVABLE = "release_flow: branch"
 _PLACEHOLDER = "\x00REF\x00"
+_DIGEST_PLACEHOLDER = "\x00SHA\x00"
+# Mirrors TOOLKIT_REFERENCE_PREFIX of scripts/update_copier_fleet.py; tests/test_deletion_only.py fails if they drift.
+TOOLKIT_REFERENCE_PREFIX = r"quokkify/ci-kit/(?:\.github/workflows|actions)/[^@\s]+@"
+_SHA = re.compile(r"[0-9a-f]{40}")
 _NO_NEWLINE = "\x00EOF\x00"
 _HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _EXTENDED_HEADERS = (
@@ -195,13 +203,14 @@ def _differences(old: list[str], new: list[str], removal_only: bool) -> list[tup
 
 
 def _hunk_violations(path: str, hunk: list[_Line], normalise, answers: bool) -> list[str]:
-    old = [line.text for line in hunk if line.sign in " -" and not (answers and _answers_allowed(line))]
-    new = [line.text for line in hunk if line.sign in " +" and not (answers and _answers_allowed(line))]
+    kept = [line for line in hunk if not (answers and _answers_allowed(line))]
+    old = [line for line in kept if line.sign in " -"]
+    new = [line for line in kept if line.sign in " +"]
     sides = {"-": old, "+": new}
     return [
-        f"{path}: {'removed' if sign == '-' else 'added'} {_show(sides[sign][position])}"
+        f"{path}: {'removed' if sign == '-' else 'added'} {_show(sides[sign][position].text)}"
         for sign, position in _differences(
-            [normalise(text) for text in old], [normalise(text) for text in new], path in REMOVAL_ONLY_FILES
+            [normalise(line) for line in old], [normalise(line) for line in new], path in REMOVAL_ONLY_FILES
         )
     ]
 
@@ -212,11 +221,26 @@ def _answers_allowed(line: _Line) -> bool:
     return line.sign == "-" and line.text == ANSWERS_REMOVABLE
 
 
-def deletion_only_violations(diff: str, *, from_ref: str, to_ref: str) -> list[str]:
-    refs = re.compile(rf"(?:{re.escape(from_ref)}|{re.escape(to_ref)})(?![0-9A-Za-z_-]|\.[0-9A-Za-z])")
+def deletion_only_violations(diff: str, *, from_ref: str, to_ref: str, to_sha: str | None = None) -> list[str]:
+    end = r"(?![0-9A-Za-z_-]|\.[0-9A-Za-z])"
+    refs = re.compile(rf"(?:{re.escape(from_ref)}|{re.escape(to_ref)}){end}")
 
-    def normalise(text: str) -> str:
-        return refs.sub(_PLACEHOLDER, text)
+    def digest(tags: tuple[str, ...]) -> re.Pattern[str]:
+        alternatives = "|".join(re.escape(tag) for tag in tags)
+        return re.compile(rf"({TOOLKIT_REFERENCE_PREFIX})([0-9a-f]{{40}})([ \t]+#[ \t]*)(?:{alternatives}){end}")
+
+    # A removed line may carry only the old release's digest pin, an added line only the new one's;
+    # a context line is the same on both sides, so either tag normalises there.
+    digests = {"-": digest((from_ref,)), "+": digest((to_ref,)), " ": digest((from_ref, to_ref))}
+    wrong_pins: list[str] = []
+
+    def normalise(line: _Line) -> str:
+        def pin(match: re.Match[str]) -> str:
+            if line.sign == "+" and to_sha is not None and match.group(2) != to_sha:
+                wrong_pins.append(f"digest pin {match.group(2)} is not {to_sha} ({to_ref})")
+            return match.group(1) + _DIGEST_PLACEHOLDER + match.group(3) + _PLACEHOLDER
+
+        return refs.sub(_PLACEHOLDER, digests[line.sign].sub(pin, line.text))
 
     if not diff.strip():
         return ["empty diff: the update changed nothing"]
@@ -243,6 +267,8 @@ def deletion_only_violations(diff: str, *, from_ref: str, to_ref: str) -> list[s
         answers = fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], ANSWERS_PATTERN)
         for hunk in file.hunks:
             violations.extend(_hunk_violations(path, hunk, normalise, answers))
+            violations.extend(f"{path}: {pin}" for pin in dict.fromkeys(wrong_pins))
+            wrong_pins.clear()
     return violations
 
 
@@ -250,9 +276,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--from", dest="from_ref", required=True, help="the tag the consumer pins before the update")
     parser.add_argument("--to", dest="to_ref", required=True, help="the tag the consumer pins after the update")
+    parser.add_argument("--to-sha", help="the commit of --to; every new ci-kit digest pin must name it")
     args = parser.parse_args(argv)
+    if args.to_sha is not None and not _SHA.fullmatch(args.to_sha):
+        parser.error("--to-sha must be a full 40-character commit SHA")
     diff = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    violations = deletion_only_violations(diff, from_ref=args.from_ref, to_ref=args.to_ref)
+    violations = deletion_only_violations(diff, from_ref=args.from_ref, to_ref=args.to_ref, to_sha=args.to_sha)
     for violation in violations:
         print(violation.encode("utf-8", "backslashreplace").decode("utf-8"))
     return 1 if violations else 0

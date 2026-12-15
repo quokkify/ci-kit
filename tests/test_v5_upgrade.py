@@ -13,6 +13,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from deletion_only import deletion_only_violations
 from module_test_support import ROOT, git, git_diff, mkdtemp, upgrade_template_repo
@@ -20,6 +21,8 @@ from module_test_support import ROOT, git, git_diff, mkdtemp, upgrade_template_r
 from ci_kit.modules import MODULES
 from ci_kit.plan import Finding
 from ci_kit.update import ModuleUpdate, run_update, update_order
+
+import update_copier_fleet as fleet  # noqa: E402
 
 FLEET_BASE = "v4.6.1"
 TARGET = "v5.0.0"
@@ -80,6 +83,32 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
                 self.assertEqual([update.module for update in updates], ["core", "release"])
                 self.assertFalse((repo / HELPER).exists())
                 self.assertNotIn("release_flow", yaml.safe_load((repo / RELEASE_ANSWERS).read_text()))
+
+    def test_project_owned_digest_pins_follow_the_fleet_bump(self) -> None:
+        # Regression guard: the fleet also moves digest pins in project-owned workflows; the checker accepts that.
+        answers = json.loads(FLEET_ANSWERS.read_text())["q4j"]
+        repo = self.consumer({"core": {"project_name": "fixture"}, "release": answers})
+        old_sha = git(self.template, "rev-parse", f"{FLEET_BASE}^{{commit}}")
+        new_sha = git(self.template, "rev-parse", f"{TARGET}^{{commit}}")
+        build = repo / ".github/workflows/build.yml"
+        build.write_text(
+            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - uses: quokkify/ci-kit/actions/setup-java-gradle@{old_sha} # {FLEET_BASE}\n"
+            "      - run: ./gradlew build\n"
+            f"  python:\n    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@{old_sha} # {FLEET_BASE}\n"
+        )
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "project-owned workflow")
+        base = git(repo, "rev-parse", "HEAD")
+        _, findings = run_update(repo, TARGET, src_override=str(self.template))
+        self.assertEqual(findings, [])
+        changed = fleet.bump_project_owned_toolkit_refs(repo, TARGET, resolve_commit=lambda: new_sha)
+        self.assertIn(".github/workflows/build.yml", changed)
+        git(repo, "commit", "-q", "-am", "bump project-owned refs")
+        self.assertEqual(build.read_text().count(f"@{new_sha} # {TARGET}"), 2)
+        diff = git_diff(repo, f"{base}..HEAD")
+        self.assertEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET, to_sha=new_sha), [], diff)
+        self.assertNotEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET, to_sha=old_sha), [])
 
     def test_other_modules_upgrade_deletion_only(self) -> None:
         consumers = {}
