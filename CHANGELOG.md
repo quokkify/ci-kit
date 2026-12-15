@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.6.1](https://github.com/quokkify/ci-kit/compare/v4.6.0...v4.6.1) (2026-12-15)
+
+<!-- project-toolkit:release-notes v2 source=978d3dda3d17cb0f2d9646d0536320ab03ee2593 -->
+**At a glance:** 3 internal
+
+<details><summary>Internal changes (3 PRs)</summary>
+
+**Dependencies**
+
+- quokkify/gh-pages-subdir-action v0.1.3 → v0.1.4 ([#654](https://github.com/quokkify/ci-kit/pull/654))
+- renovate 45.32.2 → 45.32.5 ([#657](https://github.com/quokkify/ci-kit/pull/657))
+
+**Maintenance**
+
+- update quokkify/ci-kit to v4.6.0 ([#658](https://github.com/quokkify/ci-kit/pull/658))
+
+</details>
+
 ## [4.6.0](https://github.com/quokkify/ci-kit/compare/v4.5.3...v4.6.0) (2026-12-14)
 
 <!-- project-toolkit:release-notes v2 source=75ff3ae03f1c21e127acd6c22d88dbe8504b5974 -->
