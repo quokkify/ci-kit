@@ -67,7 +67,7 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
 
     def test_fleet_shapes_upgrade_deletion_only(self) -> None:
         fleet = json.loads(FLEET_ANSWERS.read_text())
-        self.assertEqual(len(fleet), 11)
+        self.assertEqual(len(fleet), 12)
         for repository, answers in fleet.items():
             with self.subTest(repository=repository):
                 repo = self.consumer({"core": {"project_name": "fixture"}, "release": answers})

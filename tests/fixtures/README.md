@@ -36,7 +36,7 @@ A release whose published section differs on purpose also carries `divergence.js
 
 # Fleet release answers
 
-`fleet-release-answers.json` holds the release module answers of the eleven public quokkify repositories that run the branch release flow besides ci-kit, read from each repository's `dev` branch (`.copier-answers.release.yml`) on 2026-12-15, without `_commit`, `_src_path`, `module` and `toolkit_version`. `tests/test_v5_upgrade.py` renders each shape at the last v4 tag and proves that the update to 5.0.0 only deletes. Re-read it only when a repository changes its release answers.
+`fleet-release-answers.json` holds the release module answers of the twelve public quokkify repositories that run the branch release flow besides ci-kit, read from each repository's `dev` branch (`.copier-answers.release.yml`) on 2026-12-15, without `_commit`, `_src_path`, `module` and `toolkit_version`. `tests/test_v5_upgrade.py` renders each shape at the last v4 tag and proves that the update to 5.0.0 only deletes. Re-read it only when a repository changes its release answers.
 
 # Release Please parity fixture
 
