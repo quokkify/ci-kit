@@ -21,11 +21,10 @@ ci-kit's notes come from `enrich_release_notes.py --render-release`, which build
 section of the new version from the commits since the last tag, the merged PRs' titles,
 labels and `## Release note` / `## Usage example` / `## Migration` sections. The `Release`
 workflow writes the same text to the release pull request body, the top section of
-`CHANGELOG.md` and the GitHub Release. The description of Release Please enrichment below
-applies to consumers still on `release_flow: release-please` until v5.0.0.
+`CHANGELOG.md` and the GitHub Release.
 
-For consumers on `release_flow: release-please`, the rendered notes are: the Release
-Please version heading, a marker comment, an `At a glance` count line, `⚠️ Breaking changes` (each in a warning box with its
+The rendered notes are: the version heading with its compare link, a marker comment, an
+`At a glance` count line, `⚠️ Breaking changes` (each in a warning box with its
 migration steps, never repeated below), `✨ New`, `🐛 Fixed`, `🚀 Faster`, `⬆️ Updated`
 (dependency updates in a user-facing type) and `↩️ Reverted`, then a collapsed
 `Internal changes (N PRs)` list with one line per dependency (`from → to`, `· major` on a
@@ -33,29 +32,8 @@ major bump; packages with a shared prefix and the same change share a line) and 
 per maintenance subject. PR runs are compressed as `#535–#541`; more than five references
 become a count and the first and last PR, such as `(15 PRs, #772–#799)`.
 Commit hashes are not shown; the heading's compare link covers the range. Types that
-the config hides (`docs`, `ci`, `test`, ...) are recovered from `git log` between the
-previous tag and the release PR's base commit and listed only inside the collapsed list,
-so they still never cause a release. A PR without the new sections renders from its
-title. A version marker makes reruns a no-op; lines the helper cannot attribute are kept
-visible.
+the config hides (`docs`, `ci`, `test`, ...) are listed only inside the collapsed list.
+A PR without the new sections renders from its title.
 
-Release Please updates an open release PR only when its own generated body differs from
-the PR's current body. A rendered body always differs, so every push to the default
-branch, including one with only hidden-type commits, regenerates and re-renders the PR
-through the normal path. The fallback matters only for an open release PR that was never
-rendered (for example right after a toolkit update): when Release Please reports no PR,
-the workflow renders the single open `autorelease: pending` PR anyway. In a
-multi-component repository Release Please flattens the nested list in each component's
-GitHub release; the manifest job resets every new component release to its `CHANGELOG.md`
-section afterwards.
-
-Renovate dependency updates use `deps(<manager>)` Conventional Commits (for example `deps(github-actions)`); Release Please
-lists them in the `📦 Dependencies` section and the helper groups them per package inside
-the collapsed list.
-The reusable Release Please workflow fails before releasing when a config-backed
-package has no visible `deps` changelog section: without one, Release Please
-falls back to its default sections and silently drops every `deps(...)` commit.
-The check reads only the config, so a release without dependency updates passes.
-The config is project-owned, so the fleet update repairs it after `copier update`:
-a package without sections gets the template sections, and a missing or hidden
-`deps` section is added or unhidden.
+Renovate dependency updates use `deps(<manager>)` Conventional Commits (for example
+`deps(github-actions)`); the notes group them per package inside the collapsed list.

@@ -23,6 +23,9 @@ FORBIDDEN: dict[str, str] = {
     "prepare_release_enrichment": "renderer mode removed",
     "sync_component_releases": "renderer mode removed",
     "parse_release_please_notes": "renderer path removed",
+    "--close-release-please": "flag removed in 5.0.0",
+    "--settings-from": "flag removed in 5.0.0",
+    "autorelease: pending": "Release Please label",
 }
 
 # History, the frozen goldens of the branch flow and this file itself may still name what was removed.
@@ -40,6 +43,8 @@ EXEMPT = (
     "tests/test_release_parity.py",
     # Asserts that the renderer no longer defines the removed names.
     "tests/test_enrich_release_notes.py",
+    # Asserts that the removed migration flags are refused.
+    "tests/test_migrate_release_flow.py",
 )
 
 
