@@ -47,7 +47,7 @@ class OwnDeclarationTests(unittest.TestCase):
         rendered = render_tree(
             shared_template_repo(),
             None,
-            {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"},
+            {"module": "release", "toolkit_version": "v99.0.0"},
         )
         self.assertEqual(rendered[".ci/modules/release.yml"], (ROOT / ".ci/modules/release.yml").read_bytes())
 
@@ -91,7 +91,7 @@ class OwnReleaseWorkflowTests(unittest.TestCase):
         tree = render_tree(
             shared_template_repo(),
             None,
-            {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"},
+            {"module": "release", "toolkit_version": "v99.0.0"},
         )
         cls.template = yaml.safe_load(tree[".github/workflows/release.yml"])
         cls.own = load_workflow(OWN_RELEASE)

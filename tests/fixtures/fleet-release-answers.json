@@ -1,0 +1,225 @@
+{
+  "allure-report-action": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [
+      {
+        "path": "version.txt",
+        "kind": "plain"
+      }
+    ],
+    "release_publish_workflow": ""
+  },
+  "archgate": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "perf",
+      "refactor",
+      "revert",
+      "chore"
+    ],
+    "release_version_files": [
+      {
+        "path": "version.txt",
+        "kind": "plain"
+      },
+      {
+        "path": "README.md",
+        "kind": "annotated"
+      },
+      {
+        "path": "docs/configuration.md",
+        "kind": "annotated"
+      }
+    ],
+    "release_publish_workflow": ".github/workflows/publish.yml",
+    "release_publish_permissions": {
+      "contents": "read"
+    }
+  },
+  "car-service-platform": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ""
+  },
+  "compose-health-check-action": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ""
+  },
+  "gh-pages-subdir-action": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": false,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "perf",
+      "refactor",
+      "revert",
+      "chore"
+    ],
+    "release_version_files": [
+      {
+        "path": "version.txt",
+        "kind": "plain"
+      }
+    ],
+    "release_publish_workflow": ""
+  },
+  "java-test-automation-template": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "perf",
+      "refactor",
+      "revert",
+      "chore"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ""
+  },
+  "marketdesk": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [
+      {
+        "path": ".github/project-status.yml",
+        "kind": "annotated"
+      }
+    ],
+    "release_publish_workflow": ".github/workflows/container-images.yml",
+    "release_publish_permissions": {
+      "contents": "read",
+      "packages": "write"
+    }
+  },
+  "path-of-exile-starter": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ".github/workflows/images.yml",
+    "release_publish_permissions": {
+      "contents": "read",
+      "packages": "write"
+    }
+  },
+  "q4j": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor"
+    ],
+    "release_version_files": [
+      {
+        "path": "common-utils/**/README.md",
+        "kind": "annotated"
+      },
+      {
+        "path": "data-utils/**/README.md",
+        "kind": "annotated"
+      },
+      {
+        "path": "integrations/**/README.md",
+        "kind": "annotated"
+      },
+      {
+        "path": "testng-extensions/README.md",
+        "kind": "annotated"
+      }
+    ],
+    "release_publish_workflow": ".github/workflows/publish-maven-central.yml",
+    "release_publish_permissions": {
+      "contents": "read"
+    }
+  },
+  "renovate-presets": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": true,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "docs",
+      "perf",
+      "refactor",
+      "revert"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ""
+  },
+  "skills": {
+    "release_flow": "branch",
+    "release_bump_minor_pre_major": false,
+    "release_types": [
+      "feat",
+      "fix",
+      "deps",
+      "perf",
+      "refactor",
+      "revert",
+      "chore"
+    ],
+    "release_version_files": [],
+    "release_publish_workflow": ""
+  }
+}

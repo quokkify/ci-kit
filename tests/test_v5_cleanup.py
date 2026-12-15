@@ -12,6 +12,8 @@ FORBIDDEN: dict[str, str] = {
     "close_release_please": "flag removed in 5.0.0",
     "settings_from": "rollback removed in 5.0.0",
     "_merge_dev": "rollback removed in 5.0.0",
+    ".github/scripts/enrich_release_notes.py": "consumer helper removed in 5.0.0",
+    "enrichment-script": "Release Please input",
 }
 
 # History, the frozen goldens of the branch flow and this file itself may still name what was removed.
@@ -22,6 +24,11 @@ EXEMPT = (
     "tests/fixtures/release-notes-replay/",
     "tests/fixtures/release-version-files/",
     "tests/test_v5_cleanup.py",
+    "tests/deletion_only.py",
+    "tests/test_deletion_only.py",
+    "tests/test_v5_upgrade.py",
+    # Deleted together with this entry by the removal of ci-kit's own Release Please workflow.
+    ".github/workflows/release-please.yml",
 )
 
 

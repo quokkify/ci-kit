@@ -286,16 +286,6 @@ class ReleasePleaseLeastPrivilegeTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name].get("permissions"), permissions)
 
-    def test_callers_grant_everything_the_jobs_request(self) -> None:
-        tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0"})
-        caller = yaml.safe_load(tree[".github/workflows/release.yml"])
-        granted = caller["permissions"]
-        ranks = {"none": 0, "read": 1, "write": 2}
-        for name, permissions in self.EXPECTED.items():
-            for scope, level in permissions.items():
-                with self.subTest(job=name, scope=scope):
-                    self.assertGreaterEqual(ranks[granted.get(scope, "none")], ranks[level])
-
     def test_branch_callers_grant_what_each_called_job_requests(self) -> None:
         tree = render_tree(shared_template_repo(), None, {"module": "release", "toolkit_version": "v99.0.0", "release_flow": "branch"})
         caller = yaml.safe_load(tree[".github/workflows/release.yml"])

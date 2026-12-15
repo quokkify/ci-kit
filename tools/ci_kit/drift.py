@@ -17,10 +17,7 @@ TRUSTED_SRC_RE = re.compile(r"^(https://github\.com/|gh:|git@github\.com:)quokki
 RENDER_TIMEOUT = 300
 DIFF_LINES = 40
 # copier.yml _skip_if_exists: rendered once, then owned by the project.
-STARTER_PATHS = frozenset({
-    "README.md", ".github/pull_request_template.md", ".github/renovate.json",
-    ".github/release-please/config.json", ".github/release-please/manifest.json",
-})
+STARTER_PATHS = frozenset({"README.md", ".github/pull_request_template.md", ".github/renovate.json"})
 
 
 class RenderError(Exception):

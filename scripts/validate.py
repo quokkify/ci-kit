@@ -2649,9 +2649,8 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
         ("non-string-entry", ["actions", 1]),
     ):
         invalid_cases.append(("security", f"codeql_languages {invalid_label}", {"codeql": True, "codeql_languages": invalid_value}))
-    invalid_cases.append(("release", "release_mode components", {"release_mode": "components"}))
-    invalid_cases.append(("release", "release_flow trunk", {"release_flow": "trunk"}))
-    invalid_cases.append(("release", "release_types empty", {"release_flow": "branch", "release_types": []}))
+    invalid_cases.append(("release", "release_flow release-please", {"release_flow": "release-please"}))
+    invalid_cases.append(("release", "release_types empty", {"release_types": []}))
     for invalid_label, invalid_url in (
         ("http", "http://owner.github.io/repository"),
         ("trailing-slash", "https://owner.github.io/repository/"),
