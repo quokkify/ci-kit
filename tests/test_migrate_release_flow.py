@@ -1025,6 +1025,23 @@ class DeleteLegacyRulesetTest(TestCase):
         self.assertGreaterEqual(clock.now, module.READBACK_WAIT_SECONDS)
         self.assertEqual(deletes(fake), [f"{PREFIX}/rulesets/7"])
 
+    def test_delete_says_it_was_sent_when_the_readback_fails(self) -> None:
+        fake, _ = converged()
+        original = fake.request
+
+        def failing_readback(method: str, path: str, payload: Any = None) -> Any:
+            if method == "GET" and path == f"{PREFIX}/rulesets/7" and deletes(fake):
+                fake.calls.append((method, path, None))
+                raise module.ReconcileError(f"GitHub API GET {path} failed with HTTP 500", status=500)
+            return original(method, path, payload)
+
+        fake.request = failing_readback  # type: ignore[method-assign]
+        report = delete_legacy(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "refused"))
+        self.assertIn("DELETE of ruleset 7 (main) was sent; its read-back failed: ", report.steps[-1].detail)
+        self.assertIn("HTTP 500", report.steps[-1].detail)
+        self.assertNotIn(7, fake.rulesets)
+
     def test_delete_waits_out_a_lagging_readback(self) -> None:
         fake, _ = converged()
         original = fake.request

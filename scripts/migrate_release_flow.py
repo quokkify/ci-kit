@@ -694,7 +694,11 @@ def _delete_legacy(run: _Run) -> Step:
     if run.apply:
         identifier = _number(legacy.get("id"), "ruleset id")
         run.send("DELETE", f"/rulesets/{identifier}")
-        readback = _read_back(run, lambda: run.get_optional(f"/rulesets/{identifier}"), lambda found: found is None)
+        try:
+            readback = _read_back(run, lambda: run.get_optional(f"/rulesets/{identifier}"), lambda found: found is None)
+        except ReconcileError as exc:
+            raise Refusal(f"DELETE of ruleset {label} was sent; its read-back failed: {exc}. "
+                          "Re-run the dry run to see whether it is gone") from exc
         if readback is not None:
             raise Refusal(f"ruleset {label} is still present after DELETE")
     return Step("legacy-ruleset", _outcome(run, True), f"delete ruleset {label}")
