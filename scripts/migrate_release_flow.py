@@ -4,6 +4,8 @@
 Runbook: check the workflow branch filters; protect main, create and protect dev, apply
 the merge settings and make dev the default branch; create the release and tags rulesets
 and disable the hand-made one; retarget open PRs to dev; check the flow PR.
+--delete-legacy-ruleset instead deletes the disabled hand-made ruleset once the four flow
+rulesets are active and dev is the default branch.
 Dry-run by default; --apply mutates; every step reads its result back.
 Exit status: 0 every step done (or a dry-run plan without refusal), 2 refusal or
 API error, 3 a manual step is pending.
@@ -135,6 +137,7 @@ class Options:
     baseline_tag: str | None = None
     baseline_from: str | None = None
     report: str | None = None
+    delete_legacy: bool = False
 
 
 _RELEASE_ANSWERS = branch_model.RELEASE_ANSWERS
@@ -652,6 +655,64 @@ def _flow_pr(run: _Run) -> Step:
     return Step("flow-pr", "done", f"{ref} runs the branch flow")
 
 
+def _flow_rulesets(run: _Run) -> Step:
+    names, problems = [], []
+    for profile in branch_model.PROFILES:
+        name = branch_model.PROFILES[profile].name
+        names.append(name)
+        ruleset = run.flow_ruleset(profile)
+        if ruleset is None:
+            problems.append(f"{name} is missing")
+        elif ruleset.get("enforcement") != "active":
+            problems.append(f"{name} is {ruleset.get('enforcement')}")
+    if problems:
+        raise Refusal(f"{'; '.join(problems)}: the legacy ruleset is deleted only while every flow ruleset is "
+                      "active; finish the migration first")
+    return Step("flow-rulesets", "done", f"{', '.join(names)} are active")
+
+
+def _default_is_dev(run: _Run) -> Step:
+    default = _mapping(run.get(""), "repository").get("default_branch")
+    if default != branch_model.DEV:
+        raise Refusal(f"default branch is {default}, not {branch_model.DEV}")
+    return Step("default-branch", "done", f"default branch is {branch_model.DEV}")
+
+
+def _delete_legacy(run: _Run) -> Step:
+    candidates, _ = _legacy_candidates(run)
+    if not candidates:
+        return Step("legacy-ruleset", "done", f"no legacy ruleset covers {branch_model.MAIN}")
+    if len(candidates) > 1:
+        raise Refusal(f"several hand-made rulesets protect {branch_model.MAIN}: "
+                      f"{', '.join(_label(item) for item in candidates)}; pass --legacy-ruleset ID")
+    legacy = candidates[0]
+    label = _label(legacy)
+    enforcement = legacy.get("enforcement")
+    if enforcement != "disabled":
+        raise Refusal(f"ruleset {label} is {enforcement}: only a disabled legacy ruleset is deleted")
+    _guard_legacy(legacy)
+    if run.apply:
+        identifier = _number(legacy.get("id"), "ruleset id")
+        run.send("DELETE", f"/rulesets/{identifier}")
+        readback = _read_back(run, lambda: run.get_optional(f"/rulesets/{identifier}"), lambda found: found is None)
+        if readback is not None:
+            raise Refusal(f"ruleset {label} is still present after DELETE")
+    return Step("legacy-ruleset", _outcome(run, True), f"delete ruleset {label}")
+
+
+def delete_legacy_ruleset(client: GitHubClient, repo: str, options: Options, *, apply: bool,
+                          clock: Callable[[], float] = time.monotonic,
+                          sleep: Callable[[float], None] = time.sleep) -> Report:
+    """Delete the disabled hand-made ruleset on main of a migrated repository; the first refusal stops the run."""
+    run = _Run(client, repo, options, apply, clock=clock, sleep=sleep)
+    _run_steps(run, [
+        ("flow-rulesets", _flow_rulesets),
+        ("default-branch", _default_is_dev),
+        ("legacy-ruleset", _delete_legacy),
+    ])
+    return run.report
+
+
 def _peeled_tag(run: _Run, tag: str) -> str | None:
     """Return the commit a tag points at, peeling annotated tags; ``None`` when the tag is absent."""
     data = run.get_optional(f"/git/ref/tags/{_segments(tag)}")
@@ -785,7 +846,9 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--check", action="append", default=[], dest="checks",
                          help="Required check context of the dev and main rulesets; repeatable")
     command.add_argument("--checks-revision", help="Commit SHA used to preflight the published check contexts")
-    command.add_argument("--legacy-ruleset", type=int, help="ID of the hand-made ruleset to disable")
+    command.add_argument("--legacy-ruleset", type=int, help="ID of the hand-made ruleset to disable or delete")
+    command.add_argument("--delete-legacy-ruleset", action="store_true",
+                         help="Delete the disabled hand-made ruleset of a migrated repository instead of migrating")
     command.add_argument("--keep-main", action="append", default=[],
                          help="Workflow path that legitimately filters on main only; repeatable")
     command.add_argument("--baseline-tag", help="Baseline tag vX.Y.Z to create (with --baseline-from)")
@@ -803,6 +866,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.rollback:
         command.error("--rollback was removed in ci-kit 5.0.0: the Release Please flow no longer exists; "
                       "fix a release forward with a hotfix (docs/ci-kit.md, Releasing)")
+    if args.delete_legacy_ruleset:
+        for flag, value in (("--check", args.checks), ("--checks-revision", args.checks_revision),
+                            ("--keep-main", args.keep_main), ("--baseline-tag", args.baseline_tag),
+                            ("--baseline-from", args.baseline_from)):
+            if value:
+                command.error(f"{flag} does not go with --delete-legacy-ruleset")
     if (args.baseline_tag is None) != (args.baseline_from is None):
         command.error("--baseline-tag and --baseline-from go together")
     if args.baseline_tag is not None and not _VERSION_TAG.fullmatch(args.baseline_tag):
@@ -814,9 +883,10 @@ def main(argv: list[str] | None = None) -> int:
     options = Options(
         checks=tuple(args.checks), checks_revision=args.checks_revision, legacy_ruleset=args.legacy_ruleset,
         keep_main=tuple(args.keep_main), baseline_tag=args.baseline_tag, baseline_from=args.baseline_from,
-        report=args.report,
+        report=args.report, delete_legacy=args.delete_legacy_ruleset,
     )
-    report = migrate(GitHubClient(token), args.repo, options, apply=args.apply)
+    operation = delete_legacy_ruleset if options.delete_legacy else migrate
+    report = operation(GitHubClient(token), args.repo, options, apply=args.apply)
     if report.settings_before is None and args.report and Path(args.report).is_file():
         try:
             report.settings_before = _read_settings_file(args.report, args.repo, require_repository=True)

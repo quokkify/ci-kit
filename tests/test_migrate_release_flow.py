@@ -220,6 +220,7 @@ class FakeGitHub:
         self.read_lag: dict[str, int] = {}
         self.stale: dict[str, list[Any]] = {}
         self.patch_ignores: set[str] = set()
+        self.delete_ignored = False
 
     def add_pull(self, number: int, head: str, base: str = "main", *, head_repo: str = REPO) -> None:
         self.pulls[number] = {"number": number, "state": "open", "head": {"ref": head, "repo": {"full_name": head_repo}},
@@ -360,6 +361,10 @@ class FakeGitHub:
                 self.rulesets[identifier].update(copy.deepcopy(payload))
             if method in ("GET", "PUT"):
                 return copy.deepcopy(self.rulesets[identifier])
+            if method == "DELETE":
+                if not self.delete_ignored:
+                    del self.rulesets[identifier]
+                return None
         raise AssertionError(f"unexpected request {method} {path}")
 
     def _contents(self, name: str, ref: str, path: str) -> Any:
@@ -954,6 +959,173 @@ class MigrateCliTest(TestCase):
         self.assertEqual((last["name"], last["status"]), ("ruleset-main", "refused"))
         self.assertIn("boom", last["detail"])
         self.assertIn("ERROR: ruleset-main", err)
+
+
+def converged() -> tuple[FakeGitHub, Any]:
+    """A repository after a forward --apply, with dev ahead of main."""
+    fake = ready_repo()
+    report = migrate(fake, apply=True)
+    assert module.exit_code(report) == 0, report
+    fake.refs["heads/dev"] = {"sha": "9" * 40, "type": "commit"}
+    fake.add_pull(50, "feat/after", base="dev")
+    fake.add_pull(51, "back-merge/v1.2.0", base="dev")
+    fake.calls.clear()
+    return fake, report
+
+
+def delete_legacy(fake: FakeGitHub, *, apply: bool, clock: FakeClock | None = None, **options: Any) -> Any:
+    return module.delete_legacy_ruleset(fake, REPO, module.Options(delete_legacy=True, **options), apply=apply,
+                                        **_timing(clock))
+
+
+def deletes(fake: FakeGitHub) -> list[str]:
+    return [call[1] for call in fake.calls if call[0] == "DELETE"]
+
+
+class DeleteLegacyRulesetTest(TestCase):
+    def assert_refused(self, fake: FakeGitHub, report: Any, step: str, text: str) -> None:
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), (step, "refused"))
+        self.assertIn(text, report.steps[-1].detail)
+        self.assertEqual(module.exit_code(report), 2)
+        self.assertEqual(fake.mutations(), [])
+
+    def test_delete_dry_run_names_the_ruleset(self) -> None:
+        fake, _ = converged()
+        report = delete_legacy(fake, apply=False)
+        self.assertEqual([(step.name, step.status) for step in report.steps],
+                         [("flow-rulesets", "done"), ("default-branch", "done"), ("legacy-ruleset", "would-change")])
+        self.assertEqual(report.steps[0].detail,
+                         "ci-kit/flow/dev, ci-kit/flow/main, ci-kit/flow/release, ci-kit/flow/tags are active")
+        self.assertEqual(report.steps[2].detail, "delete ruleset 7 (main)")
+        self.assertEqual(fake.mutations(), [])
+        self.assertEqual(module.exit_code(report), 0)
+
+    def test_delete_reads_the_ruleset_back_as_gone(self) -> None:
+        fake, _ = converged()
+        report = delete_legacy(fake, apply=True)
+        self.assertEqual(fake.mutations(), [("DELETE", f"{PREFIX}/rulesets/7", None)])
+        after = fake.calls.index(("DELETE", f"{PREFIX}/rulesets/7", None))
+        self.assertIn(("GET", f"{PREFIX}/rulesets/7", None), fake.calls[after + 1:])
+        self.assertNotIn(7, fake.rulesets)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "changed"))
+        self.assertEqual(module.exit_code(report), 0)
+        fake.calls.clear()
+        report = delete_legacy(fake, apply=True)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "done"))
+        self.assertEqual(report.steps[-1].detail, "no legacy ruleset covers main")
+        self.assertEqual(fake.mutations(), [])
+
+    def test_delete_refuses_when_the_ruleset_survives(self) -> None:
+        fake, _ = converged()
+        fake.delete_ignored = True
+        clock = FakeClock()
+        report = delete_legacy(fake, apply=True, clock=clock)
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "refused"))
+        self.assertIn("ruleset 7 (main) is still present after DELETE", report.steps[-1].detail)
+        self.assertGreaterEqual(clock.now, module.READBACK_WAIT_SECONDS)
+        self.assertEqual(deletes(fake), [f"{PREFIX}/rulesets/7"])
+
+    def test_delete_waits_out_a_lagging_readback(self) -> None:
+        fake, _ = converged()
+        original = fake.request
+        reads = {"after": 0}
+
+        def lagging(method: str, path: str, payload: Any = None) -> Any:
+            if method == "GET" and path == f"{PREFIX}/rulesets/7" and deletes(fake) and reads["after"] < 2:
+                reads["after"] += 1
+                fake.calls.append((method, path, None))
+                return copy.deepcopy(legacy_ruleset(7))
+            return original(method, path, payload)
+
+        fake.request = lagging  # type: ignore[method-assign]
+        report = delete_legacy(fake, apply=True, clock=FakeClock())
+        self.assertEqual((report.steps[-1].name, report.steps[-1].status), ("legacy-ruleset", "changed"))
+        self.assertEqual(reads["after"], 2)
+
+    def test_delete_refuses_an_active_legacy_ruleset(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[7]["enforcement"] = "active"
+        report = delete_legacy(fake, apply=True)
+        self.assert_refused(fake, report, "legacy-ruleset",
+                            "ruleset 7 (main) is active: only a disabled legacy ruleset is deleted")
+
+    def test_delete_refuses_without_four_active_flow_rulesets(self) -> None:
+        for name, damage in (("ci-kit/flow/tags", "missing"), ("ci-kit/flow/main", "disabled")):
+            with self.subTest(name=name):
+                fake, _ = converged()
+                (ruleset,) = fake.ruleset_named(name)
+                if damage == "missing":
+                    del fake.rulesets[ruleset["id"]]
+                else:
+                    ruleset["enforcement"] = "disabled"
+                report = delete_legacy(fake, apply=True)
+                self.assertEqual([step.name for step in report.steps], ["flow-rulesets"])
+                self.assert_refused(fake, report, "flow-rulesets", f"{name} is {damage}")
+
+    def test_delete_refuses_when_default_branch_is_not_dev(self) -> None:
+        fake, _ = converged()
+        fake.repo["default_branch"] = "main"
+        report = delete_legacy(fake, apply=True)
+        self.assertEqual([step.name for step in report.steps], ["flow-rulesets", "default-branch"])
+        self.assert_refused(fake, report, "default-branch", "default branch is main, not dev")
+
+    def test_delete_refuses_several_candidates_and_accepts_an_id(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[8] = {**legacy_ruleset(8, "protect main"), "enforcement": "disabled"}
+        report = delete_legacy(fake, apply=True)
+        self.assert_refused(fake, report, "legacy-ruleset", "--legacy-ruleset ID")
+        self.assertIn("7 (main), 8 (protect main)", report.steps[-1].detail)
+        report = delete_legacy(fake, apply=False, legacy_ruleset=8)
+        self.assertEqual((report.steps[-1].status, report.steps[-1].detail),
+                         ("would-change", "delete ruleset 8 (protect main)"))
+        self.assertEqual(fake.mutations(), [])
+
+    def test_delete_never_touches_a_flow_ruleset(self) -> None:
+        fake, _ = converged()
+        (main_flow,) = fake.ruleset_named("ci-kit/flow/main")
+        report = delete_legacy(fake, apply=True, legacy_ruleset=main_flow["id"])
+        self.assert_refused(fake, report, "legacy-ruleset", "does not cover main")
+
+    def test_delete_refuses_a_ruleset_the_migration_would_not_have_disabled(self) -> None:
+        fake, _ = converged()
+        fake.rulesets[7] = {**legacy_ruleset(7, approvals=2), "enforcement": "disabled"}
+        report = delete_legacy(fake, apply=True)
+        self.assert_refused(fake, report, "legacy-ruleset", "requires 2 approvals")
+
+    def test_delete_without_a_legacy_ruleset_is_done(self) -> None:
+        # A repository that never had a hand-made ruleset on main: nothing to delete.
+        fake = ready_repo()
+        fake.rulesets.clear()
+        self.assertEqual(module.exit_code(migrate(fake, apply=True, checks=("Validate",))), 0)
+        fake.calls.clear()
+        report = delete_legacy(fake, apply=True)
+        self.assertEqual([(step.name, step.status) for step in report.steps],
+                         [("flow-rulesets", "done"), ("default-branch", "done"), ("legacy-ruleset", "done")])
+        self.assertEqual(report.steps[-1].detail, "no legacy ruleset covers main")
+        self.assertEqual(fake.mutations(), [])
+        self.assertEqual(module.exit_code(report), 0)
+
+    def test_delete_cli_flags(self) -> None:
+        for flag in (["--check", "x"], ["--checks-revision", "0" * 40], ["--keep-main", "a.yml"],
+                     ["--baseline-tag", "v1.0.0", "--baseline-from", "x"]):
+            with self.subTest(flag=flag), patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                    self.assertRaises(SystemExit) as raised:
+                module.main(["--repo", "o/r", "--delete-legacy-ruleset", *flag])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn(flag[0], stderr.getvalue())
+        fake, _ = converged()
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            with patch.object(module, "GitHubClient", lambda token: fake), \
+                    patch.dict(os.environ, {"GH_TOKEN": "secret-token"}, clear=True), \
+                    patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO):
+                code = module.main(["--repo", REPO, "--delete-legacy-ruleset", "--report", str(report_path)])
+            written = json.loads(report_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual([step["name"] for step in written["steps"]],
+                         ["flow-rulesets", "default-branch", "legacy-ruleset"])
+        self.assertEqual(written["steps"][-1]["status"], "would-change")
+        self.assertEqual(fake.mutations(), [])
 
 
 def repo_patches(fake: FakeGitHub) -> list[dict[str, Any]]:
