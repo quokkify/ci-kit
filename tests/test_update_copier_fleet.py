@@ -1537,8 +1537,19 @@ class ModuleUpdateRunnerTests(TestCase):
     def test_nonzero_exit_reports_finding_codes(self) -> None:
         payload = {"ref": "v3.1.0", "modules": [], "findings": [{"code": "CIK-UPDATE-001", "module": "core", "message": "x", "path": None}, {"code": "CIK-DRIFT-001", "module": "java", "message": "y", "path": None}]}
         with mock.patch.object(fleet, "run", side_effect=self.fake(1, payload)):
-            with self.assertRaisesRegex(fleet.FleetUpdateError, "CIK-UPDATE-001, CIK-DRIFT-001"):
+            with self.assertRaises(fleet.FleetUpdateError) as raised:
                 fleet.run_ci_kit_update(Path("/repo"), "v3.1.0", env={})
+        self.assertEqual(str(raised.exception), "ci-kit update failed: CIK-UPDATE-001: x; CIK-DRIFT-001: y")
+
+    def test_nonzero_exit_reason_carries_the_refusal_message(self) -> None:
+        message = "copier update failed: CIK-REL-016: release_flow: release-please is not supported in ci-kit 5"
+        payload = {"ref": "v5.0.0", "modules": [{"module": "core"}],
+                   "findings": [{"code": "CIK-UPDATE-001", "module": "release", "message": message + "\n  ",
+                                 "path": ".copier-answers.release.yml"}, {"message": "no code"}]}
+        with mock.patch.object(fleet, "run", side_effect=self.fake(1, payload)):
+            with self.assertRaises(fleet.FleetUpdateError) as raised:
+                fleet.run_ci_kit_update(Path("/repo"), "v5.0.0", env={})
+        self.assertEqual(str(raised.exception), f"ci-kit update failed: CIK-UPDATE-001: {message}")
 
     def test_nonzero_exit_without_report_is_still_an_error(self) -> None:
         completed = subprocess.CompletedProcess([], 2, "", "boom")

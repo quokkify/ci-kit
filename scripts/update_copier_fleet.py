@@ -1252,13 +1252,15 @@ def run_ci_kit_update(repository_path: Path, template_ref: str, *, env: dict[str
         except (OSError, ValueError):
             report = {}
     findings = report.get("findings") if isinstance(report, dict) else None
-    codes = [
-        finding["code"]
+    reasons = [
+        " ".join(f"{finding['code']}: {finding['message']}".split())
+        if isinstance(finding.get("message"), str) and finding["message"].strip()
+        else finding["code"]
         for finding in findings or []
         if isinstance(finding, dict) and isinstance(finding.get("code"), str)
     ]
     if completed.returncode:
-        reason = ", ".join(codes) or f"exit {completed.returncode}"
+        reason = "; ".join(reasons) or f"exit {completed.returncode}"
         raise FleetUpdateError(f"ci-kit update failed: {reason}")
     return [
         {
