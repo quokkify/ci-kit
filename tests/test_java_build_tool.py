@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from java_build_tool_shadow import CASES, ROOT, fixture
 
 
