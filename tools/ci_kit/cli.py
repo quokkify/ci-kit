@@ -5,6 +5,7 @@ import importlib
 import json
 import os
 import sys
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,36 +53,44 @@ def _plan(args: argparse.Namespace) -> int:
     languages = ["actions", *(language for module, language in CODEQL_LANGUAGES.items() if module in discovered)]
     outputs["codeql"] = _compact(languages)
     codes = list(dict.fromkeys(finding.code for finding in plan.findings))
-    if args.snapshot is not None:
-        snapshot = {
-            "schema_version": 1,
-            "modules": plan.modules,
-            "discovered_modules": sorted(discovered),
-            "matrices": {module: plan.matrices.get(module, []) for module in WORKFLOWS},
-            "codes": codes,
-            "codeql": languages,
-        }
-        try:
-            path = args.snapshot
-            if args.github_output and path.resolve() == Path(args.github_output).resolve():
-                raise ValueError("snapshot and GitHub output must be separate files")
-            # Matrix entries may contain user-supplied commands. Never overwrite an
-            # existing file or expose the snapshot via workflow output or logs.
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n")
-        except (OSError, ValueError) as error:
-            print(f"ci-kit plan: cannot create snapshot: {escape_data(str(error))}", file=sys.stderr)
-            return 2
-    if args.github_output:
-        outputs["codes"] = _compact(codes)
-        outputs["commits"] = _compact(_template_commits(Path(args.repo)))
-        with open(args.github_output, "a", encoding="utf-8") as handle:
+    with ExitStack() as files:
+        github = None
+        if args.snapshot is not None:
+            snapshot = {
+                "schema_version": 1,
+                "modules": plan.modules,
+                "discovered_modules": sorted(discovered),
+                "matrices": {module: plan.matrices.get(module, []) for module in WORKFLOWS},
+                "codes": codes,
+                "codeql": languages,
+            }
+            try:
+                path = args.snapshot
+                collision = "snapshot and GitHub output must be separate files"
+                if args.github_output and path.resolve() == Path(args.github_output).resolve():
+                    raise ValueError(collision)
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    if args.github_output:
+                        # Different names can alias after creation. Check the actual
+                        # destinations before writing either one and retain the output fd.
+                        github = files.enter_context(open(args.github_output, "a", encoding="utf-8"))
+                        if os.path.sameopenfile(handle.fileno(), github.fileno()):
+                            raise ValueError(collision)
+                    handle.write(json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n")
+            except (OSError, ValueError) as error:
+                print(f"ci-kit plan: cannot create snapshot: {escape_data(str(error))}", file=sys.stderr)
+                return 2
+        if args.github_output:
+            outputs["codes"] = _compact(codes)
+            outputs["commits"] = _compact(_template_commits(Path(args.repo)))
+            if github is None:
+                github = files.enter_context(open(args.github_output, "a", encoding="utf-8"))
             for key, value in outputs.items():
-                handle.write(f"{key}={value}\n")
-    else:
-        for key, value in outputs.items():
-            print(f"{key}={value}")
+                github.write(f"{key}={value}\n")
+        else:
+            for key, value in outputs.items():
+                print(f"{key}={value}")
     for finding in plan.findings:
         print(format_finding(finding), file=None if annotations() else sys.stderr)
     return 1 if plan.findings else 0

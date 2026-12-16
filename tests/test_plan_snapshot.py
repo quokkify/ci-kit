@@ -4,9 +4,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import jsonschema
 
@@ -81,3 +83,38 @@ class SnapshotTests(unittest.TestCase):
         other = target.parent / "collision"
         self.assertEqual(invoke(repo, "--snapshot", other, "--github-output", other)[0], 2)
         self.assertFalse(other.exists())
+
+    def test_hard_link_created_after_exclusive_open_is_rejected_before_writing(self):
+        repo = modules_repo({})
+        folder = mkdtemp("linked-")
+        target, output = folder / "snapshot", folder / "output"
+        real_open = os.open
+
+        def link_after_open(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if path == target and flags & os.O_EXCL:
+                os.link(target, output)
+            return fd
+
+        with patch("ci_kit.cli.os.open", side_effect=link_after_open):
+            code, _, error = invoke(repo, "--snapshot", target, "--github-output", output)
+        self.assertEqual(code, 2)
+        self.assertIn("must be separate files", error)
+        self.assertTrue(target.samefile(output))
+        self.assertEqual(output.read_bytes(), b"")
+
+    def test_case_variants_follow_the_destination_filesystem(self):
+        repo = modules_repo({})
+        folder = mkdtemp("case-")
+        (folder / "Probe").touch()
+        target, output = folder / "Plan.out", folder / "plan.out"
+        code, _, error = invoke(repo, "--snapshot", target, "--github-output", output)
+        if (folder / "probe").exists():
+            self.assertEqual(code, 2)
+            self.assertIn("must be separate files", error)
+            if output.exists():
+                self.assertEqual(output.read_bytes(), b"")
+        else:
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(target.read_text())["schema_version"], 1)
+            self.assertTrue(output.read_text().startswith("modules="))
