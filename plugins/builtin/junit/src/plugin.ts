@@ -1,5 +1,5 @@
 import type { Plugin, Reporter } from "@quokkify/ci-plugin-api";
-import { collectViaPython, CollectorError, MISSING_WARNING, type JUnitInput } from "./bridge.js";
+import { collectJUnit, CollectorError, MISSING_WARNING, type JUnitInput } from "./collector.js";
 import { renderConsole, renderJson, renderMarkdown, renderOutputs } from "./render.js";
 import type { JUnitSummary } from "./summary.js";
 
@@ -17,7 +17,7 @@ export function junitPlugin(input: JUnitInput): Plugin {
         type: "command", path: "junit summary", produces: kind,
         async execute() {
           try {
-            const payload = await collectViaPython(input);
+            const payload = await collectJUnit(input);
             return { ok: true, kind, payload, warnings: payload.files === "0" ? [MISSING_WARNING] : [] };
           } catch (error) {
             if (!(error instanceof CollectorError)) throw error;

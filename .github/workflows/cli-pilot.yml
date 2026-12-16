@@ -71,7 +71,15 @@ jobs:
           consumer=$(mktemp -d "$RUNNER_TEMP/ci-reporter.XXXXXXXX")
           sh tests/cli/pack-reporter.sh "$consumer"
           node packages/cli/acceptance/external-reporter.mjs "$consumer/failure-share.mjs"
-      - name: Compare JUnit results and record bridge overhead
+      - name: Verify repeatable standalone ESM without child processes
+        run: |
+          isolated=$(mktemp -d "$RUNNER_TEMP/ci-bundle.XXXXXXXX")
+          pnpm bundle
+          cp dist/ci-kit.mjs "$isolated/"
+          pnpm bundle
+          cmp "$isolated/ci-kit.mjs" dist/ci-kit.mjs
+          python tests/cli/compare_junit.py --bundle "$isolated/ci-kit.mjs"
+      - name: Compare workspace JUnit results and process timings
         run: |
           pnpm parity
           python tests/cli/compare_junit.py --measure

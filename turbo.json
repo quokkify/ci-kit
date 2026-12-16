@@ -2,6 +2,6 @@
   "globalDependencies": ["tsconfig.base.json"],
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
-    "test": { "dependsOn": ["build"], "cache": false, "passThroughEnv": ["pythonLocation"] }
+    "test": { "dependsOn": ["build"], "cache": false }
   }
 }
