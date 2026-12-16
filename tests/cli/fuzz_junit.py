@@ -295,17 +295,57 @@ def generate(seed: int, count: int) -> list[Case]:
 # Run
 
 
+def fffd_in_name(data: bytes) -> bool:
+    """A genuine U+FFFD inside an element or attribute name.
+
+    Decodes UTF-8 strictly: a broken byte sequence that ``errors="replace"``
+    would turn into U+FFFD does not count. Comments, CDATA, processing
+    instructions and doctypes are skipped; only opening and closing tags are
+    searched, and only in their element and attribute name tokens.
+    """
+    try:
+        decoded = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if FFFD_NAME.decode() not in decoded:
+        return False
+    body = decoded
+    for kind, end in (
+        ("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"), ("<!DOCTYPE", ">"),
+    ):
+        while True:
+            begin = body.find(kind)
+            if begin < 0:
+                break
+            stop = body.find(end, begin)
+            stop = len(body) if stop < 0 else stop + len(end)
+            body = body[:begin] + body[stop:]
+    replacement = FFFD_NAME.decode()
+    for tag in body.split("<")[1:]:
+        tokens = tag.split(">")[0].split()
+        if not tokens:
+            continue
+        # Opening tag: every token holds an element or attribute name.
+        # Closing tag: the single token is the element name.
+        if any(replacement in token.split("=")[0] for token in tokens):
+            return True
+    return False
+
+
 def known_difference(case: Case, reference: "Result", actual: "Result") -> bool:
     """Whether a mismatch matches a difference documented in known-differences.md.
 
     Signatures (each cites the file):
-    - declared encoding outside the collector's allowlist: one side rejects
-      with `unsupported encoding` — "XML" section, lines 19-21;
-    - U+FFFD inside an element or attribute name: the reference rejects the
-      document as invalid XML while the candidate accepts it — "XML" section,
-      lines 16-17 (Saxes fifth-edition name ranges vs Expat's older tables).
+    - declared encoding outside the collector's allowlist: the reference
+      accepts (status 0) while the candidate rejects with
+      `unsupported encoding` (status 2) — "XML" section, lines 19-21;
+    - a genuine U+FFFD inside an element or attribute name: the reference
+      rejects the document as invalid XML (status 2) while the candidate
+      accepts (status 0) — "XML" section, lines 16-17 (Saxes fifth-edition
+      name ranges vs Expat's older name tables).
+    Only these directions are documented; anything else is a new mismatch.
     """
-    if b"unsupported encoding" in reference.stderr or b"unsupported encoding" in actual.stderr:
+    if reference.status == 0 and actual.status == 2 and b"unsupported encoding" in actual.stderr:
         for data in case.files.values():
             head = data[:256].decode("latin-1", errors="replace")
             marker = 'encoding="'
@@ -314,16 +354,8 @@ def known_difference(case: Case, reference: "Result", actual: "Result") -> bool:
                 if name.lower() in UNSUPPORTED_ENCODINGS:
                     return True
     if reference.status == 2 and actual.status == 0 and b"invalid XML" in reference.stderr:
-        replacement = FFFD_NAME.decode()
-        for data in case.files.values():
-            decoded = data.decode("utf-8", errors="replace")
-            if replacement not in decoded:
-                continue
-            for tag in decoded.split("<")[1:]:
-                # Any token of the opening tag: element and attribute names.
-                tokens = tag.split(">")[0].split()
-                if any(replacement in token.split("=")[0] for token in tokens):
-                    return True
+        if any(fffd_in_name(data) for data in case.files.values()):
+            return True
     return False
 
 
@@ -359,7 +391,10 @@ def run_case(case: Case) -> tuple[str, str] | tuple[None, None]:
         return None, None
     except AssertionError as mismatch:
         reason = mismatch.args[0] if mismatch.args else str(mismatch)
-        return ("known" if known_difference(case, reference, actual) else "new"), reason
+        if known_difference(case, reference, actual):
+            signature = "known-encoding" if reference.status == 0 else "known-name"
+            return signature, reason
+        return "new", reason
 
 
 def describe_invoke(case: Case, command: list[str]) -> str:
@@ -387,7 +422,7 @@ def main() -> int:
             print(case.name)
         return 0
 
-    counts = {"known": 0, "new": 0, "failure": 0}
+    counts = {"known-encoding": 0, "known-name": 0, "new": 0, "failure": 0}
     checked = 0
     for case in cases:
         label, reason = run_case(case)
@@ -396,9 +431,11 @@ def main() -> int:
             counts[label] += 1
             stream = sys.stderr if label in ("new", "failure") else sys.stdout
             print(f"{label.upper()} {case.name}: {reason}", file=stream)
-    print(f"fuzz: {checked} cases, known: {counts['known']}, new: {counts['new']}, "
-          f"failures: {counts['failure']} (seed={args.seed})")
-    return 1 if counts["new"] or counts["failure"] or (args.strict and counts["known"]) else 0
+    known = counts["known-encoding"] + counts["known-name"]
+    print(f"fuzz: {checked} cases, known: {known} "
+          f"(encoding: {counts['known-encoding']}, name: {counts['known-name']}), "
+          f"new: {counts['new']}, failures: {counts['failure']} (seed={args.seed})")
+    return 1 if counts["new"] or counts["failure"] or (args.strict and known) else 0
 
 
 if __name__ == "__main__":
