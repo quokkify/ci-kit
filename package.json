@@ -7,7 +7,8 @@
   },
   "scripts": {
     "build": "turbo run build",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "parity": "python3 tests/cli/compare_junit.py"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

@@ -13,3 +13,17 @@ Use the Python implementation unchanged for XML handling. The preview independen
 The read-only [pilot workflow](../../.github/workflows/cli-pilot.yml) runs the Python reference against fresh paired workspaces, including mutations that must fail comparison. Check that the corpus count is positive and mismatch count zero. The [driver](../../tests/cli/compare_junit.py) never prints raw XML or captured process diagnostics on mismatch.
 
 No consumer upgrade, replacement Action, package release or command-name handover follows from a green comparison. Record the PR revision, exact job URL and platform, versions, mismatch counts and measurements before deciding Gate A. Runtime evidence is pending.
+
+## Private preview
+
+The workspace is intentionally private. Build in a dedicated checkout with Node 24, pnpm 10.32.1 and Python 3.12. The adapter uses the interpreter under the absolute setup-python `pythonLocation` or the system Python at `/usr/bin/python3`. Set `pythonLocation` to a trusted Python installation prefix if needed. Keep this checkout separate from the Python static-validation tree because its scans include installed dependencies.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+node packages/cli/dist/main.js junit summary --paths 'test-results/**/*.xml' --format json
+```
+
+The example scans the current workspace, honoring GITHUB_WORKSPACE when set. Select console for human output. Only explicit GitHub mode appends to GITHUB_OUTPUT and GITHUB_STEP_SUMMARY. Exit 0 reports successful aggregation even for failed test cases, 2 rejects inputs and 1 signals a runtime failure. Use `--fail-on-missing` to reject empty matches. No global command is installed.
+
+For each CI matrix entry retain the installed size, install time and process timings from the job log. The timing comparison alternates the order of the Python and bridge processes on fresh trees containing 100 reports with 100 passing cases each. First and median of five subsequent measurements exclude fixture creation. The first run of this corpus follows the compatibility suite, so it does not measure a completely cold machine. Peak memory remains a separate measurement before promotion.

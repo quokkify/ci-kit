@@ -2,7 +2,9 @@
 
 import argparse
 import os
+import statistics
 import subprocess
+import time
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -171,6 +173,7 @@ class Result:
     summary: bytes
     stdout: bytes
     stderr: bytes
+    elapsed_ms: float
 
 
 def invoke(case: Case, command: list[str]) -> Result:
@@ -202,11 +205,13 @@ def invoke(case: Case, command: list[str]) -> Result:
         if "pythonLocation" in os.environ:
             env["pythonLocation"] = os.environ["pythonLocation"]
         try:
+            started = time.monotonic_ns()
             proc = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=30)
+            elapsed_ms = (time.monotonic_ns() - started) / 1_000_000
             prefix = os.fsencode(root) + b"/"
             return Result(
                 proc.returncode, output.read_bytes(), summary.read_bytes(),
-                proc.stdout.replace(prefix, b"<root>/"), proc.stderr.replace(prefix, b"<root>/"),
+                proc.stdout.replace(prefix, b"<root>/"), proc.stderr.replace(prefix, b"<root>/"), elapsed_ms,
             )
         except (OSError, subprocess.TimeoutExpired):
             raise AssertionError(f"{case.name}: invocation") from None
@@ -263,10 +268,31 @@ def compare_case(case: Case, candidate: list[str]) -> None:
         require(case, not actual.stderr and actual.stdout in (b"", reference.stdout), "diagnostics")
 
 
+def measure() -> int:
+    xml = b"<testsuite>" + b"<testcase/>" * 100 + b"</testsuite>"
+    corpus = Case("timing", {f"test-results/{i}.xml": xml for i in range(100)})
+    commands = [("reference", REFERENCE), ("bridge", CLI)]
+    timings: dict[str, list[float]] = {name: [] for name, _ in commands}
+    for _ in range(6):
+        for name, command in commands:
+            result = invoke(corpus, command)
+            require(corpus, result.status == 0, "timed process failed")
+            require(corpus, parse_output(corpus, result.output)["passed"] == b"10000", "timed count")
+            timings[name].append(result.elapsed_ms)
+        commands.reverse()
+    for name, samples in timings.items():
+        print(f"{name}: first={samples[0]:.1f}ms warm median={statistics.median(samples[1:]):.1f}ms")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--self-check", action="store_true", help="use Python as both commands")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--measure", action="store_true", help="compare process timings")
+    mode.add_argument("--self-check", action="store_true", help="use Python as both commands")
     args = parser.parse_args()
+    if args.measure:
+        return measure()
     candidate = REFERENCE if args.self_check else CLI
     failures = 0
     count = 0

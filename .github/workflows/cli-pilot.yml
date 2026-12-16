@@ -66,3 +66,9 @@ jobs:
           pnpm build
       - name: Check contracts
         run: pnpm test
+      - name: Compare JUnit results and record bridge overhead
+        run: |
+          pnpm parity
+          python tests/cli/compare_junit.py --measure
+          du -sk node_modules
+          git diff --exit-code
