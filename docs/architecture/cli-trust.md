@@ -9,19 +9,17 @@ the [existing security rules](../security.md) and [Allure split](../architecture
 
 | Context | Permitted input and execution | Boundary to enforce |
 | --- | --- | --- |
-| Local inspection of an unfamiliar checkout | Read bounded YAML as data, validate a closed schema and inspect file names. Identify TS configuration without importing it. | No installs, hooks, wrappers, plugin imports or network. Report unresolved steps explicitly. |
-| Adaptive local run | After explicit user trust, execute repository TS and selected installed plugins. Detect available tools and explain any fallback. | Show the effective plan. Mark omitted optional work as skipped. Fail missing required work. Never publish by inference. |
-| Strict PR validation | Run builds and tests on disposable runners. Treat TS, plugins, Maven and Gradle wrappers, build files and test processes as arbitrary code. | Read-only checkout without persisted credentials. No secrets, write grants, OIDC or shared privileged caches. Enforce required checks outside PR control. |
+| Local inspection of an unfamiliar checkout | Read bounded YAML or JSON, validate a closed schema and inspect file names. Reject executable configuration. | No installs, hooks, wrappers, plugin imports or network. Report unresolved steps explicitly. |
+| Adaptive local run | After explicit user trust, execute selected installed plugins and build commands. Detect available tools and explain any fallback. | Show the effective plan. Mark omitted optional work as skipped. Fail missing required work. Never publish by inference. |
+| Strict PR validation | Run builds and tests on disposable runners. Treat plugins, Maven and Gradle wrappers, build files and test processes as arbitrary code. | Read-only checkout without persisted credentials. No secrets, write grants, OIDC or shared privileged caches. Enforce required checks outside PR control. |
 | Trusted report generation | Run pinned tooling with trusted configuration and validated result data in a separate read-only job. | Never check out the PR, import its configuration or restore its dependency cache. |
 | Comment, Pages or package publication | Separate clean jobs consume only the verified artifact for that operation. | Grant only that job's required write permission or publishing identity. No project build, plugin loading or PR commands. |
 
 Strict mode fixes versions, required tasks and allowed providers in reviewed
-policy. A PR changing its own YAML, TS or workflow cannot establish that policy.
+policy. A PR changing its own YAML, JSON or workflow cannot establish that policy.
 Use a protected workflow or external required check for enforcement. Reject
 unknown keys, conflicting configuration sources, missing pins and attempts to
-switch to adaptive mode before executing tasks. Validate TS output against the
-same schema as YAML. Importing TS already runs code, so validation cannot make
-it safe for a privileged job.
+switch to adaptive mode before executing tasks. Validate YAML and JSON against the same schema.
 
 ## Build and runtime
 
@@ -33,8 +31,7 @@ it safe for a privileged job.
   [dependency build exceptions](https://pnpm.io/settings/build).
   A frozen install still executes code when a module is imported.
 - Ship compiled JavaScript with runtime dependencies available at the pinned
-  release. Keep compilers and bundlers in the build. If TS configuration needs
-  a loader, ship and pin it as a runtime dependency of that execution path.
+  release. Keep compilers and bundlers in the build.
   Keep [Actions Toolkit](https://github.com/actions/toolkit) input, output,
   masking and failure handling in the GitHub adapter. Pass validated arguments
   directly to processes and keep secrets out of plans, logs and artifacts.
@@ -70,7 +67,7 @@ the verified tarball with lifecycle scripts disabled and no fallback token.
 
 | Injected condition | Required observation |
 | --- | --- |
-| TS or a plugin writes a marker on import | Inspection and publication leave the marker absent. |
+| An unsupported config module or a plugin writes a marker on import | Inspection and publication leave the marker absent. |
 | Optional local tool absent, then the same tool required in CI | Local plan records a skip. CI exits nonzero without downloading it. |
 | PR requests adaptive mode or substitutes a plugin with different integrity | Trusted gate rejects the plan before plugin import. |
 | PR artifact contains a traversal entry or a newer run supersedes it | No extraction outside staging, comment or deployment. |

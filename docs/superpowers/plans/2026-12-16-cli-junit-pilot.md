@@ -8,7 +8,7 @@
 
 **Tech stack:** Node 24, TypeScript strict ESM, pnpm workspaces, Turborepo, Commander, Node test runner and the existing Python 3.12 test environment with PyYAML. See [tool research](../../research/cli-toolchain.md).
 
-**Spec:** [CLI platform design](../specs/2026-12-16-cli-platform-design.md). Follow [the roadmap](../../roadmap/cli-platform.md) after the two gates below. Proposed work only.
+**Spec:** [CLI platform design](../specs/2026-12-16-cli-platform-design.md). See the [decision record](../../decisions/cli-platform.md) for the scope of each gate. Proposed work only.
 
 ## Global constraints
 
@@ -60,13 +60,13 @@ Use package-local build scripts, emitted JavaScript and tests under each package
 
 ## PR 3 · Bridge one real command
 
-- [ ] First run the driver against `node packages/cli/dist/main.js junit summary --format github` with absolute entry path and the fixture as workspace. Confirm failure before registering the command. Add `--format json|console|github` with console default. Unknown format or flag exits 2. Keep parity env inputs exactly as mapped by the composite Action. Add local `--paths` and `--fail-on-missing` overrides. Use process cwd locally when no workspace was supplied. The private pilot takes explicit command arguments and Action environment inputs only. Project configuration and the strict plan loader arrive in P3.
+- [ ] First run the driver against `node packages/cli/dist/main.js junit summary --format github` with absolute entry path and the fixture as workspace. Confirm failure before registering the command. Add `--format json|console|github` with console default. Unknown format or flag exits 2. Keep parity env inputs exactly as mapped by the composite Action. Add local `--paths` and `--fail-on-missing` overrides. Use process cwd locally when no workspace was supplied. The private pilot takes explicit command arguments and Action environment inputs only. Configuration is outside the pilot.
 - [ ] Implement `collectViaPython(input: JUnitInput): Promise<JUnitSummary>` in `bridge.ts`. Resolve the reviewed script from the built package location, never the fixture. Invoke the trusted interpreter directly with isolated Python mode, explicit arguments and a minimal allowlist of input variables. Give the child a fresh private output file outside the scanned tree. Omit the summary destination and runner credentials. Bound subprocess output and runtime, remove temp data on every exit. Keep collector escaping intact. Map optional missing output to one fixed warning on stderr. Reject malformed, truncated or oversized output before any renderer is called. Missing interpreter or timeout exits 1. An input rejection exits 2. A valid summary with failed test cases exits 0.
 - [ ] In `summary.ts`, parse exactly one of each of the eight outputs. Reject duplicates, missing keys, inconsistent totals and invalid booleans. Keep counts and plain decimal duration as strings through serialization. Use arbitrary precision for validation. Map `has-failures` to a boolean in payload `junit.summary/v1`. Recompute the table from the payload in `render.ts`. Never reuse generated Markdown from Python.
 - [ ] In `files.ts`, append the eight ordered output lines and table only to host-provided GitHub destinations after validation. Missing destinations follow the Python behavior. Test appending to prefilled files. JSON mode emits a single parseable document, diagnostics go to stderr, neither JSON nor console writes runner files. Add assertions for escaping, exact title suffix and warning handling.
 - [ ] Run `pnpm build`, `pnpm test`, `pnpm parity` on the P0 matrix in isolated jobs. Keep required legacy checks green on the same SHA. Commit and attach a sanitized result table with tool versions, case count, mismatches and median elapsed time over five warm repeats per implementation. The bridge measures integration overhead only.
 
-**Gate A.** Require zero unexplained differences, zero changes to Core to add the real JUnit plugin and a test-only third-party renderer, and no mutations outside declared output paths. Record any interface revisions and repeat the extension check on a frozen API. If it fails, simplify the contract before adding features. A passing bridge proves composition only.
+**Gate A.** Follow the [external reporter contract](../specs/2026-12-16-cli-platform-design.md#gate-a). Require zero unexplained differences, zero changes to Core to add the real JUnit plugin and a test-only third-party renderer, and no mutations outside declared output paths. Record any interface revisions and repeat the extension check on a frozen API. If it fails, simplify the contract before adding features. A passing bridge proves composition only.
 
 ## PR 4 · Decide whether the Node port is safe
 
@@ -75,7 +75,7 @@ Use package-local build scripts, emitted JavaScript and tests under each package
 - [ ] Otherwise implement `collectNative(input: JUnitInput): Promise<JUnitSummary>` behind the same contract with separate `scan.ts`, `xml.ts` and `decimal.ts`. Qualify the parser against malformed encodings, DTD rejection, bounded nesting and total precedence before adoption. Match the collector's actual decimal policy. Add deterministic differential cases with recorded seeds. No automatic fallback to Python.
 - [ ] Repeat all three checks with both collectors and run the compiled candidate alone in a Node-only environment against captured expected results. Include a clean packed-artifact import test outside the workspace. Confirm the old metadata test still requires Python for the shipped Action. Commit only the bounded candidate or the documented decision to stop.
 
-**Gate B.** Require a clean Node-only run, parity for every fixture and no weaker containment, then compare setup cost, cold start, five warm runs, memory and installed bytes on the same runner. Record regressions and their justification. Stop promotion for any safety regression or an unexplained doubling of median execution time on a representative corpus. The timing threshold is a proposed investigation trigger. No automatic release follows.
+**Gate B for a proposed Action replacement only.** Require a clean Node-only run, parity for every fixture and no weaker containment, then compare setup cost, cold start, five warm runs, memory and installed bytes on the same runner. Record regressions and their justification. Stop promotion for any safety regression or an unexplained doubling of median execution time on a representative corpus. The timing threshold is a proposed investigation trigger. No automatic release follows.
 
 ## Pilot evidence sheet
 
