@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from ci_kit.cli import main
 from ci_kit.codeql import select_languages
-from module_test_support import ROOT, mkdtemp, modules_repo
+from module_test_support import ROOT, git, mkdtemp, modules_repo
 from test_codeql_module import DECLARED, pull_request_repo, run_step
 
 SCHEMA = json.loads((ROOT / "tools/ci_kit/schemas/plan.v1.json").read_text())
@@ -99,8 +99,13 @@ class SnapshotTests(unittest.TestCase):
         ):
             repo, _ = pull_request_repo(list(DECLARED), {}, [], files)
             self.compare(repo, [], snapshot(repo), True, base, absent, expected)
-        repo = modules_repo({"java": [{"id": "bad"}]})
+        # The base-only language check inspects the Git index even when
+        # the remaining Java declaration has validation findings.
+        repo, _ = pull_request_repo(list(DECLARED), {}, ["java"], {})
+        (repo / ".ci/modules/java.yml").write_text("schema_version: 1\ncomponents: [{id: bad}]\n")
+        git(repo, "add", ".ci/modules/java.yml")
         head = snapshot(repo)
+        self.assertIn("CIK-CORE-004", head["codes"])
         self.compare(repo, [], head, False, None, [], ["actions", "java-kotlin"])
         self.compare(repo, [], head, True, base, ["python", "javascript-typescript"], ["actions", "java-kotlin"])
         self.compare(repo, ["ruby", "actions"], None, True, None, [], ["ruby", "actions"])
