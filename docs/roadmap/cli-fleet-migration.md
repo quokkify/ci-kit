@@ -10,13 +10,15 @@ Proposed operator playbook. The commands in [fleet health](../fleet-health.md) d
 
 ## Assign one writer per path
 
-A repository can mix the following modes. Keep Copier responsible for untouched modules until their handoff. Store each transferred path's mode, source preset revision and last accepted generated digest in version control. Review the initial baseline before accepting any digest.
+A repository can mix the following modes. Keep Copier responsible for untouched modules until their handoff. Retain the mode, preset revision and a reproducible copy of the previous render for each transferred path. A digest can verify the baseline. The merge needs its contents. See [ADR 05](../decisions/cli-platform.md#current-decisions).
 
 | Mode | First adoption | Next update |
 | --- | --- | --- |
-| `managed` | Create a missing output or explicitly adopt a reviewed match. | Replace only if the previous digest matches. Report edits or unexpected removal as conflicts. |
+| `managed` | Create a missing output or explicitly adopt a reviewed match. | Three-way merge the previous render, current file and proposed render. Preserve independent edits. Report overlapping edits or unexpected removal. |
 | `scaffold` | Seed an absent file once. Preserve an existing file. | The repository owns it, including later deletion. |
 | `disabled` | Leave all paths untouched. | Never create, rewrite or prune. |
+
+**Scaffold deletion differs today.** The proposed mode above honors later deletion. In S4, Copier recreated a deleted README on update because [`_skip_if_exists`](../../copier.yml) protects an existing file only. The control without that rule kept it deleted. The same skip list includes `.github/renovate.json` and the PR template. S4 tested README deletion only.
 
 Start with repository-owned component declarations for Java, Python, Node and Docker. Preserve component IDs, build commands and artifact paths. Scaffold README and PR text. Consider managing thin core callers and labels first. Review security check names, Allure assets and release permissions separately before transferring those modules. Preserve custom workflows as repository-owned. A mode change alone never authorizes deletion.
 

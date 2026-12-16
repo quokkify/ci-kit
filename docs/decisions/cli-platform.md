@@ -8,7 +8,7 @@
 - **ADR 02 · Compose commands and reporters.** Keep typed capabilities. Defer named scripts, parallel groups and lifecycle hooks until two real use cases demonstrate the need. Synthetic fixtures do not qualify.
 - **ADR 03 · Use data-only configuration.** Accept schema-validated YAML or JSON. Exclude executable TypeScript configuration. Allow local discovery and require explicit reproducible inputs in strict CI.
 - **ADR 04 · Keep packages private.** Retain pnpm workspaces and Turborepo. If packages ship, version the platform and built-ins together and optional plugins and presets independently. No installer or public SDK commitment.
-- **ADR 05 · Preserve file ownership.** Before P6, review the separate projen versus Copier comparison, including automatic merging of independent edits. Keep Copier until a reviewed handoff preserves required behavior. Retain managed, scaffold and disabled modes.
+- **ADR 05 · Preserve file ownership.** Keep Copier. Before any P6 handoff, require a three-way merge for editable `managed` files that preserves independent changes automatically and reports overlapping edits. In [S2a](https://github.com/quokkify/ci-kit/blob/efbc8cdc944c3aa1add0c15adb4a96ae5e2c947d/docs/research/projen-vs-copier.md#observations), Copier kept the local rename and applied the upstream changes. A digest check alone raised a false conflict. The tested projen workflow blocked direct writes and silently overwrote edits made by replacing the file. See the [scaffold deletion caveat](../roadmap/cli-fleet-migration.md#assign-one-writer-per-path).
 
 ## ADR 06 · Decide each experiment separately
 
