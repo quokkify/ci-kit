@@ -1,5 +1,33 @@
 # Changelog
 
+## [5.0.0](https://github.com/quokkify/ci-kit/compare/v4.6.1...v5.0.0) (2026-12-16)
+
+<!-- project-toolkit:release-notes v2 source=8ced6d23b44a2cfa02677e94c271965740f5c2da -->
+**At a glance:** ⚠️ 1 breaking · 7 internal
+
+### ⚠️ Breaking changes
+
+> [!WARNING]
+> **release:** remove the Release Please release flow — ci-kit 5 supports only the branch release flow (dev → release/X.Y.Z → main). The Release Please workflow, the release_flow and release_mode answers and the copied notes helper are gone; a repository on the branch flow changes no behaviour. ([#663](https://github.com/quokkify/ci-kit/pull/663))
+>
+> 1. Merge the template update pull request; it deletes `.github/scripts/enrich_release_notes.py`, drops `release_flow` from `.copier-answers.release.yml` and moves the pins to `v5.0.0`.
+> 2. Do not reach 5.0.0 with the repository's own "Update project template" workflow from 4.x: it refuses once the helper is gone; use the template update pull request or `ci-kit update --repo . --to v5.0.0`.
+> 3. A repository that still answers `release_flow: release-please` stops with `CIK-REL-016`; move it to the branch flow with ci-kit 4.6.x first.
+
+<details><summary>Internal changes (7 PRs)</summary>
+
+**Dependencies**
+
+- poetry 2.5.2 → 2.5.3 ([#666](https://github.com/quokkify/ci-kit/pull/666))
+- quokkify/allure-report-action v0.5.5 → v0.5.6 ([#660](https://github.com/quokkify/ci-kit/pull/660))
+- renovate 45.32.5 → 45.35.2 ([#661](https://github.com/quokkify/ci-kit/pull/661), [#664](https://github.com/quokkify/ci-kit/pull/664), [#667](https://github.com/quokkify/ci-kit/pull/667), [#668](https://github.com/quokkify/ci-kit/pull/668))
+
+**Maintenance**
+
+- update quokkify/ci-kit to v4.6.1 ([#665](https://github.com/quokkify/ci-kit/pull/665))
+
+</details>
+
 ## [4.6.1](https://github.com/quokkify/ci-kit/compare/v4.6.0...v4.6.1) (2026-12-15)
 
 <!-- project-toolkit:release-notes v2 source=978d3dda3d17cb0f2d9646d0536320ab03ee2593 -->
