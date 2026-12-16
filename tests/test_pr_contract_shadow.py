@@ -14,6 +14,7 @@ class ShadowTests(TestCase):
     def test_only_a_fixed_warning_escapes_the_comparison(self):
         for command, code in (
             (None, 127),
+            ("""echo 'private' >&2; echo '{"verdict":"pass","findings":[],"skipped":null}'""", 0),
             ("echo '::error::private' >&2; exit 9", 9),
             ("""echo '{"verdict":"fail","findings":[],"skipped":null}'""", 0),
         ):

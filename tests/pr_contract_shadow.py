@@ -23,10 +23,10 @@ def expected(code, output):
 def compare(reference, payload, case, enforce):
     mode = "enforce" if enforce else "warn"
     try:
-        code, output, _ = reference.run_check(payload, enforce=enforce)
-        if code not in (0, 1):
+        code, stdout, stderr, _ = reference.run_check_streams(payload, enforce=enforce)
+        if stderr or code not in (0, 1):
             raise ValueError
-        wanted = expected(code, output)
+        wanted = expected(code, stdout)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "event.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
@@ -37,7 +37,7 @@ def compare(reference, payload, case, enforce):
                 command, cwd=directory, env={"PATH": os.environ["PATH"]}, capture_output=True, timeout=5,
             )
         status = result.returncode
-        if status == code and json.loads(result.stdout) == wanted:
+        if not result.stderr and status == code and json.loads(result.stdout) == wanted:
             return True
     except subprocess.TimeoutExpired:
         status = 124

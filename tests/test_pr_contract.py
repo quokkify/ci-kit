@@ -41,6 +41,10 @@ class PrContractTests(TestCase):
         cls.step = workflow["jobs"]["contract"]["steps"][0]
 
     def run_check(self, payload: dict[str, Any], *, enforce: bool = False) -> tuple[int, str, str]:
+        code, stdout, stderr, summary = self.run_check_streams(payload, enforce=enforce)
+        return code, stdout + stderr, summary
+
+    def run_check_streams(self, payload: dict[str, Any], *, enforce: bool) -> tuple[int, str, str, str]:
         self.assertEqual(self.step["shell"], "python")
         with tempfile.TemporaryDirectory(prefix="pr-contract-") as temporary:
             event_path = Path(temporary) / "event.json"
@@ -53,10 +57,17 @@ class PrContractTests(TestCase):
                     "GITHUB_STEP_SUMMARY": str(summary_path),
                     "ENFORCE": "true" if enforce else "false",
                 },
-                cwd=temporary, capture_output=True, text=True, check=False, timeout=5,
+                cwd=temporary, capture_output=True, check=False, timeout=5,
             )
             summary = summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
-        return result.returncode, result.stdout, summary
+        # Decode without universal newline translation so raw CRs remain detectable.
+        return result.returncode, result.stdout.decode(), result.stderr.decode(), summary
+
+    def test_harness_keeps_stderr_and_raw_carriage_returns(self):
+        self.step = {**self.step, "run": "import sys; print('ok'); sys.stderr.write('::error::x\\ry')"}
+        code, output, _ = self.run_check(event("chore(core): check streams"))
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "ok\n::error::x\ry")
 
     def assert_contract(self, payload: dict[str, Any], *, errors: tuple[str, ...] = (), warnings: tuple[str, ...] = (),
                         notices: tuple[str, ...] = ()) -> str:
@@ -171,7 +182,7 @@ class PrContractTests(TestCase):
         _, output, summary = self.run_check(event("feat(core): add x"), enforce=True)
         line = next(line for line in output.splitlines() if line.startswith("::error title=Release note missing::"))
         self.assertIn("%0A%0A## Release note%0A%0A<one paragraph", line)
-        self.assertNotIn("\r", line)
+        self.assertNotIn("\r", output)
         self.assertIn("## Release note\n\n<one paragraph, at most 300 characters", summary)
         self.assertIn('label "release-notes: title-only"', summary)
 
