@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,16 +50,47 @@ def _plan(args: argparse.Namespace) -> int:
     # Every discovered module counts, loaded or not: a broken declaration must
     # not silently drop its language from security scanning.
     discovered = set().union(*discover(Path(args.repo)))
-    outputs["codeql"] = _compact(["actions", *(language for module, language in CODEQL_LANGUAGES.items() if module in discovered)])
-    if args.github_output:
-        outputs["codes"] = _compact(list(dict.fromkeys(finding.code for finding in plan.findings)))
-        outputs["commits"] = _compact(_template_commits(Path(args.repo)))
-        with open(args.github_output, "a", encoding="utf-8") as handle:
+    languages = ["actions", *(language for module, language in CODEQL_LANGUAGES.items() if module in discovered)]
+    outputs["codeql"] = _compact(languages)
+    codes = list(dict.fromkeys(finding.code for finding in plan.findings))
+    with ExitStack() as files:
+        github = None
+        if args.snapshot is not None:
+            snapshot = {
+                "schema_version": 1,
+                "modules": plan.modules,
+                "discovered_modules": sorted(discovered),
+                "matrices": {module: plan.matrices.get(module, []) for module in WORKFLOWS},
+                "codes": codes,
+                "codeql": languages,
+            }
+            try:
+                path = args.snapshot
+                collision = "snapshot and GitHub output must be separate files"
+                if args.github_output and path.resolve() == Path(args.github_output).resolve():
+                    raise ValueError(collision)
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    if args.github_output:
+                        # Different names can alias after creation. Check the actual
+                        # destinations before writing either one and retain the output fd.
+                        github = files.enter_context(open(args.github_output, "a", encoding="utf-8"))
+                        if os.path.sameopenfile(handle.fileno(), github.fileno()):
+                            raise ValueError(collision)
+                    handle.write(json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n")
+            except (OSError, ValueError) as error:
+                print(f"ci-kit plan: cannot create snapshot: {escape_data(str(error))}", file=sys.stderr)
+                return 2
+        if args.github_output:
+            outputs["codes"] = _compact(codes)
+            outputs["commits"] = _compact(_template_commits(Path(args.repo)))
+            if github is None:
+                github = files.enter_context(open(args.github_output, "a", encoding="utf-8"))
             for key, value in outputs.items():
-                handle.write(f"{key}={value}\n")
-    else:
-        for key, value in outputs.items():
-            print(f"{key}={value}")
+                github.write(f"{key}={value}\n")
+        else:
+            for key, value in outputs.items():
+                print(f"{key}={value}")
     for finding in plan.findings:
         print(format_finding(finding), file=None if annotations() else sys.stderr)
     return 1 if plan.findings else 0
@@ -277,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     plan = sub.add_parser("plan")
     plan.add_argument("--repo", required=True)
     plan.add_argument("--github-output")
+    plan.add_argument("--snapshot", type=Path, help="write a plan v1 JSON snapshot to a new file")
     plan.add_argument("--template-src")
     plan.add_argument("--no-drift", action="store_true")
     plan.set_defaults(func=_plan)
