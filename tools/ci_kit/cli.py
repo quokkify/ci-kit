@@ -3,17 +3,16 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .annotations import annotations, escape_data, escape_property
+from .codeql import planned_languages
 from .gate import evaluate, render_summary
 from .inputs import WORKFLOWS
 from .plan import Finding, build_plan, discover
-
-# Ordered python, node, then java: the order the CodeQL language list has always used.
-CODEQL_LANGUAGES = {"python": "python", "node": "javascript-typescript", "java": "java-kotlin"}
 
 
 def _compact(value: object) -> str:
@@ -48,9 +47,32 @@ def _plan(args: argparse.Namespace) -> int:
     # Every discovered module counts, loaded or not: a broken declaration must
     # not silently drop its language from security scanning.
     discovered = set().union(*discover(Path(args.repo)))
-    outputs["codeql"] = _compact(["actions", *(language for module, language in CODEQL_LANGUAGES.items() if module in discovered)])
+    languages = planned_languages(discovered)
+    outputs["codeql"] = _compact(languages)
+    codes = list(dict.fromkeys(finding.code for finding in plan.findings))
+    if args.snapshot is not None:
+        snapshot = {
+            "schema_version": 1,
+            "modules": plan.modules,
+            "discovered_modules": sorted(discovered),
+            "matrices": {module: plan.matrices.get(module, []) for module in WORKFLOWS},
+            "codes": codes,
+            "codeql": languages,
+        }
+        try:
+            path = args.snapshot
+            if args.github_output and path.resolve() == Path(args.github_output).resolve():
+                raise ValueError("snapshot and GitHub output must be separate files")
+            # Matrix entries may contain user-supplied commands. Never overwrite an
+            # existing file or expose the snapshot via workflow output or logs.
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n")
+        except (OSError, ValueError) as error:
+            print(f"ci-kit plan: cannot create snapshot: {escape_data(str(error))}", file=sys.stderr)
+            return 2
     if args.github_output:
-        outputs["codes"] = _compact(list(dict.fromkeys(finding.code for finding in plan.findings)))
+        outputs["codes"] = _compact(codes)
         outputs["commits"] = _compact(_template_commits(Path(args.repo)))
         with open(args.github_output, "a", encoding="utf-8") as handle:
             for key, value in outputs.items():
@@ -277,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     plan = sub.add_parser("plan")
     plan.add_argument("--repo", required=True)
     plan.add_argument("--github-output")
+    plan.add_argument("--snapshot", type=Path, help="write a plan v1 JSON snapshot to a new file")
     plan.add_argument("--template-src")
     plan.add_argument("--no-drift", action="store_true")
     plan.set_defaults(func=_plan)
