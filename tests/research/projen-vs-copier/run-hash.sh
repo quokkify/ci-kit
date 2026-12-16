@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -eu
+# shellcheck source=./tests/research/projen-vs-copier/lib.sh
 . "$(dirname "$0")/lib.sh"
 approach="hash"
 mkdir -p "$LOGS/hash"
