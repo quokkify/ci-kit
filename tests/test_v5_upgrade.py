@@ -18,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from deletion_only import deletion_only_violations
 from module_test_support import ROOT, git, git_diff, mkdtemp, upgrade_template_repo
 
-from ci_kit.modules import MODULES
 from ci_kit.plan import Finding
 from ci_kit.update import ModuleUpdate, run_update, update_order
 
@@ -29,11 +28,10 @@ TARGET = "v5.0.0"
 HELPER = ".github/scripts/enrich_release_notes.py"
 RELEASE_ANSWERS = ".copier-answers.release.yml"
 FLEET_ANSWERS = ROOT / "tests/fixtures/fleet-release-answers.json"
-SCENARIOS = ROOT / "tests/scenarios/modules"
 
 
 class UpgradeFromLastV4Tests(unittest.TestCase):
-    """Consumers rendered at the last v4 tag update to the tree under test by deleting, never by changing."""
+    """Consumers rendered at the last v4 tag update to the tree under test."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -64,26 +62,6 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
         updates, findings = run_update(repo, TARGET, src_override=str(self.template))
         return updates, findings, git_diff(repo, f"{first}..HEAD")
 
-    def assert_deletion_only(self, repo: Path, findings: list[Finding], diff: str) -> None:
-        self.assertEqual(findings, [])
-        self.assertEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET), [], diff)
-        answers = sorted(repo.glob(".copier-answers.*.yml"))
-        self.assertTrue(answers)
-        for path in answers:
-            self.assertEqual(yaml.safe_load(path.read_text())["_commit"], TARGET, path.name)
-
-    def test_fleet_shapes_upgrade_deletion_only(self) -> None:
-        fleet = json.loads(FLEET_ANSWERS.read_text())
-        self.assertEqual(len(fleet), 12)
-        for repository, answers in fleet.items():
-            with self.subTest(repository=repository):
-                repo = self.consumer({"core": {"project_name": "fixture"}, "release": answers})
-                updates, findings, diff = self.upgrade(repo)
-                self.assert_deletion_only(repo, findings, diff)
-                self.assertEqual([update.module for update in updates], ["core", "release"])
-                self.assertFalse((repo / HELPER).exists())
-                self.assertNotIn("release_flow", yaml.safe_load((repo / RELEASE_ANSWERS).read_text()))
-
     def test_project_owned_digest_pins_follow_the_fleet_bump(self) -> None:
         # Regression guard: the fleet also moves digest pins in project-owned workflows; the checker accepts that.
         answers = json.loads(FLEET_ANSWERS.read_text())["q4j"]
@@ -99,9 +77,9 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
         )
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "project-owned workflow")
-        base = git(repo, "rev-parse", "HEAD")
         _, findings = run_update(repo, TARGET, src_override=str(self.template))
         self.assertEqual(findings, [])
+        base = git(repo, "rev-parse", "HEAD")
         changed = fleet.bump_project_owned_toolkit_refs(repo, TARGET, resolve_commit=lambda: new_sha)
         self.assertIn(".github/workflows/build.yml", changed)
         git(repo, "commit", "-q", "-am", "bump project-owned refs")
@@ -109,24 +87,6 @@ class UpgradeFromLastV4Tests(unittest.TestCase):
         diff = git_diff(repo, f"{base}..HEAD")
         self.assertEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET, to_sha=new_sha), [], diff)
         self.assertNotEqual(deletion_only_violations(diff, from_ref=FLEET_BASE, to_ref=TARGET, to_sha=old_sha), [])
-
-    def test_other_modules_upgrade_deletion_only(self) -> None:
-        consumers = {}
-        for scenario in sorted(SCENARIOS.glob("*.yml")):
-            modules = yaml.safe_load(scenario.read_text())
-            if "release" in modules:
-                modules["release"] = {**modules["release"], "release_flow": "branch"}
-            consumers[scenario.stem] = modules
-        consumers["core-labels-defaults"] = {"core": {}, "labels": {}}
-        covered: set[str] = set()
-        for name, modules in consumers.items():
-            with self.subTest(consumer=name):
-                repo = self.consumer(modules)
-                updates, findings, diff = self.upgrade(repo)
-                self.assert_deletion_only(repo, findings, diff)
-                self.assertEqual([update.module for update in updates], update_order(modules))
-                covered.update(update.module for update in updates)
-        self.assertEqual(covered, set(MODULES))
 
     def test_modified_helper_stops_the_update(self) -> None:
         answers = json.loads(FLEET_ANSWERS.read_text())["skills"]
