@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .annotations import annotations, escape_data, escape_property
-from .codeql import planned_languages
 from .gate import evaluate, render_summary
 from .inputs import WORKFLOWS
 from .plan import Finding, build_plan, discover
+
+# Ordered python, node, then java: the order the CodeQL language list has always used.
+CODEQL_LANGUAGES = {"python": "python", "node": "javascript-typescript", "java": "java-kotlin"}
 
 
 def _compact(value: object) -> str:
@@ -47,7 +49,7 @@ def _plan(args: argparse.Namespace) -> int:
     # Every discovered module counts, loaded or not: a broken declaration must
     # not silently drop its language from security scanning.
     discovered = set().union(*discover(Path(args.repo)))
-    languages = planned_languages(discovered)
+    languages = ["actions", *(language for module, language in CODEQL_LANGUAGES.items() if module in discovered)]
     outputs["codeql"] = _compact(languages)
     codes = list(dict.fromkeys(finding.code for finding in plan.findings))
     if args.snapshot is not None:
