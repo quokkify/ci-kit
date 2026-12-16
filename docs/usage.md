@@ -139,6 +139,16 @@ Supported names are `actions`, `c-cpp`, `csharp`, `go`, `java-kotlin`, `javascri
 
 On pull requests the derived list is the union of the modules declared by the pull request and by its base commit, so deleting a module's `.copier-answers.<module>.yml` in a pull request does not stop CodeQL from analyzing that language. The base commit's module files are read with git and planned by the pinned ci-kit; if the base commit cannot be read, the `plan` job fails instead of planning from the pull request alone. A language that only the base commit declares is skipped, with a notice, only when the pull request leaves no file that CodeQL would read for it: any file type its extractor accepts (for example `.cjs`, `.mts`, `.pyw` or `.jsp`) or an extension-less `node`/`python` script counts as source. The skip exists only so that removing a module together with all of its code stays mergeable, since CodeQL fails a language without source; when in doubt the language is analyzed. The planning scripts run with Python's isolated mode outside the checkout, so modules committed in the pull request cannot replace the ones they import. Pushes, schedules and manual runs plan from the checked-out commit only. An explicit `codeql_languages` list is used as is.
 
+With ci-kit installed, preview the ordered JSON array from a checkout using the same command as the automatic comparison step.
+
+```sh
+ci-kit codeql-languages --repo .
+```
+
+For a pull request append `--base FULL_BASE_SHA` using the exact base commit available locally. The command inspects module filenames and the current Git index. It does not fetch the base. An invalid or missing requested commit returns 2 without a decision. For local replay of an explicit list, use `--override '["actions","go"]'`.
+
+The reusable workflow still selects the matrix inline. Automatic runs compare its output with the CLI from the installed toolkit. A difference, a timeout or an older toolkit without this command produces a warning. The comparison never supplies the matrix. Explicit overrides skip the comparison, checkout and installation.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.
