@@ -3,17 +3,16 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .annotations import annotations, escape_data, escape_property
+from .codeql import CODEQL_LANGUAGES, checkout_languages
 from .gate import evaluate, render_summary
 from .inputs import WORKFLOWS
 from .plan import Finding, build_plan, discover
-
-# Ordered python, node, then java: the order the CodeQL language list has always used.
-CODEQL_LANGUAGES = {"python": "python", "node": "javascript-typescript", "java": "java-kotlin"}
 
 
 def _compact(value: object) -> str:
@@ -61,6 +60,17 @@ def _plan(args: argparse.Namespace) -> int:
     for finding in plan.findings:
         print(format_finding(finding), file=None if annotations() else sys.stderr)
     return 1 if plan.findings else 0
+
+
+def _codeql_languages(args: argparse.Namespace) -> int:
+    try:
+        override = json.loads(args.override)
+        languages = checkout_languages(Path(args.repo), args.base, override)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        print("ci-kit codeql-languages: check the override, checkout and local base commit", file=sys.stderr)
+        return 2
+    print(_compact(languages))
+    return 0
 
 
 def _doctor(args: argparse.Namespace) -> int:
@@ -280,6 +290,11 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--template-src")
     plan.add_argument("--no-drift", action="store_true")
     plan.set_defaults(func=_plan)
+    languages = sub.add_parser("codeql-languages", help="print the CodeQL language array for a checkout")
+    languages.add_argument("--repo", default=".")
+    languages.add_argument("--base", help="full pull request base SHA available locally")
+    languages.add_argument("--override", default="[]", help="explicit JSON array for local replay")
+    languages.set_defaults(func=_codeql_languages)
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--repo", required=True)
     doctor.add_argument("--template-src")

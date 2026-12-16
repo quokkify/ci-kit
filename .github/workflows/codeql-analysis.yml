@@ -266,6 +266,27 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
               handle.write(f"languages={json.dumps(languages, separators=(',', ':'))}\n")
           PY
+      - name: Compare automatic CodeQL languages with ci-kit
+        id: shadow
+        if: steps.override.outputs.plan == 'true'
+        working-directory: ${{ runner.temp }}
+        env:
+          EXPECTED: ${{ steps.languages.outputs.languages }}
+          BASE_NEEDED: ${{ steps.base-plan.outputs.needed }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -- ci-kit codeql-languages --repo "$GITHUB_WORKSPACE"
+          if [ "$BASE_NEEDED" = true ]; then
+            set -- "$@" --base "$BASE_SHA"
+          fi
+          if command -v timeout >/dev/null 2>&1; then
+            set -- timeout 30 "$@"
+          fi
+          if ! actual=$("$@" 2>/dev/null); then
+            echo "::warning title=CodeQL shadow::CLI comparison unavailable. Using the workflow selection."
+          elif [ "$actual" != "$EXPECTED" ]; then
+            echo "::warning title=CodeQL shadow::CLI languages differ. Using the workflow selection."
+          fi
 
   analyze:
     name: Analyze (${{ matrix.language }})
