@@ -4,11 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --emitDeclarationOnly && esbuild src/index.ts src/summary.ts --bundle --platform=node --format=esm --target=node24 --outdir=dist",
     "test": "node --test test/*.test.mjs"
   },
   "exports": "./dist/index.js",
   "dependencies": {
     "@quokkify/ci-plugin-api": "workspace:*"
+  },
+  "devDependencies": {
+    "decimal.js": "10.6.0",
+    "saxes": "6.0.0"
   }
 }

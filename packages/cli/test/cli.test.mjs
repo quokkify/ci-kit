@@ -18,7 +18,6 @@ async function setup(t) {
   await writeFile(summary, "previous\n");
   await writeFile(join(cwd, "unit.xml"), '<testsuite tests="2" failures="1"/>');
   const env = { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
-  if (process.env.pythonLocation) env.pythonLocation = process.env.pythonLocation;
   const invoke = (...args) => promisify(execFile)(process.execPath, [cli, "junit", "summary", ...args], { cwd, env });
   return { invoke, output, summary };
 }

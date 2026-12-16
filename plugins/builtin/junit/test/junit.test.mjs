@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  collectViaPython, renderJson, renderMarkdown, renderOutputs, renderConsole,
+  collectJUnit, renderJson, renderMarkdown, renderOutputs, renderConsole,
 } from "../dist/index.js";
 import { parseSummary } from "../dist/summary.js";
 
@@ -44,16 +44,16 @@ test("collector uses only explicit inputs and ignores runner destinations", asyn
     GITHUB_STEP_SUMMARY: join(workspace, "forbidden"),
     GITHUB_WORKSPACE: "/missing", TITLE: "Custom", JUNIT_PATHS: "*.xml",
   };
-  const missing = await collectViaPython({ workspace, env });
+  const missing = await collectJUnit({ workspace, env });
   assert.equal(missing.files, "0");
   assert.ok(renderMarkdown(missing).startsWith("### Custom\n"));
-  await assert.rejects(collectViaPython({
+  await assert.rejects(collectJUnit({
     workspace, env: { ...env, FAIL_ON_MISSING: "true" },
   }), { code: 2 });
   await writeFile(join(workspace, "results.xml"), '<testsuite tests="1" failures="1"/>');
-  assert.equal((await collectViaPython({ workspace, env })).hasFailures, true);
+  assert.equal((await collectJUnit({ workspace, env })).hasFailures, true);
   assert.deepEqual(await readdir(workspace), ["results.xml"]);
-  await assert.rejects(collectViaPython({
+  await assert.rejects(collectJUnit({
     workspace, env: { LEGACY_CWD: ".", LEGACY_VARIANT: "a\n::error::100%" },
   }), { code: 2, message: /a%0A::error::100%25$/ });
 });
@@ -61,7 +61,74 @@ test("collector uses only explicit inputs and ignores runner destinations", asyn
 test("missing workspace is an input failure", async t => {
   const root = await mkdtemp(join(tmpdir(), "missing-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await assert.rejects(collectViaPython({
+  await assert.rejects(collectJUnit({
     workspace: join(root, "absent"), env: {},
   }), { code: 2, message: /No such file or directory/ });
+});
+
+test("rejects a switched directory on entry and ascent and restores cwd", async t => {
+  const { mkdirSync, renameSync } = await import("node:fs");
+  const original = process.cwd();
+  const chdir = process.chdir.bind(process);
+  for (const phase of ["entry", "ascent"]) {
+    const workspace = await mkdtemp(join(tmpdir(), "junit-swap-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const reports = join(workspace, "reports");
+    const moved = join(workspace, "moved");
+    mkdirSync(reports);
+    mkdirSync(moved);
+    await writeFile(join(reports, "unit.xml"), '<testsuite tests="1"/>');
+    let switched = false;
+    const mock = t.mock.method(process, "chdir", name => {
+      if (!switched && name === (phase === "entry" ? "reports" : "..")) {
+        switched = true;
+        renameSync(reports, join(moved, "reports"));
+        mkdirSync(reports);
+      }
+      chdir(name);
+    });
+    try {
+      await assert.rejects(collectJUnit({ workspace, env: { JUNIT_PATHS: "reports/*.xml" } }),
+        { code: 2, message: /Directory changed/ });
+      assert.ok(switched);
+      assert.equal(process.cwd(), original);
+    } finally {
+      mock.mock.restore();
+    }
+  }
+});
+
+test("rejects a symlink root, workdir or literal prefix", async t => {
+  const { symlink } = await import("node:fs/promises");
+  const workspace = await mkdtemp(join(tmpdir(), "junit-links-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const link = join(workspace, "link");
+  await symlink(workspace, link);
+  const original = process.cwd();
+  for (const input of [
+    { workspace: link, env: {} },
+    { workspace, env: { WORKING_DIRECTORY: "link" } },
+    { workspace, env: { JUNIT_PATHS: "link/*.xml" } },
+  ]) {
+    await assert.rejects(collectJUnit(input), { code: 2 });
+    assert.equal(process.cwd(), original);
+  }
+});
+
+test("worker threads cannot change the collector cwd", async () => {
+  const { Worker } = await import("node:worker_threads");
+  const { once } = await import("node:events");
+  const source = `
+    import { parentPort } from "node:worker_threads";
+    import { collectJUnit } from "${new URL("../dist/index.js", import.meta.url).href}";
+    try {
+      await collectJUnit({ workspace: ".", env: {} });
+      parentPort.postMessage("unexpected success");
+    } catch (error) {
+      parentPort.postMessage(error.message);
+    }
+  `;
+  const worker = new Worker(new URL("data:text/javascript," + encodeURIComponent(source)));
+  const [message] = await once(worker, "message");
+  assert.match(message, /requires a POSIX main thread/);
 });

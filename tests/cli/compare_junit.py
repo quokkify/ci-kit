@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import statistics
 import subprocess
 import time
@@ -14,7 +15,7 @@ from typing import Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = [sys.executable, "-I", str(ROOT / "actions/junit-step-summary/junit_step_summary.py")]
-CLI = ["node", str(ROOT / "packages/cli/dist/main.js"), "junit", "summary", "--format", "github"]
+CLI = [shutil.which("node") or "node", str(ROOT / "packages/cli/dist/main.js"), "junit", "summary", "--format", "github"]
 DEFAULTS = {
     "FAIL_ON_MISSING": "false",
     "JUNIT_PATHS": "test-results/**/*.xml",
@@ -95,8 +96,57 @@ def cases() -> Iterator[Case]:
         {FILE: b"<testsuites>" + huge + fractions + b"</testsuites>"},
         ("1", total, total, "0", "0", "0", "0.300000000000000001", "false"),
     )
+    yield from collector_cases()
     yield from scan_cases()
     yield from legacy_cases()
+
+
+def collector_cases() -> Iterator[Case]:
+    for name, xml, error in (
+        ("wrong-root", '<testcase/>', b"root element"),
+        ("empty-suite", '<testsuites/>', b"no testcase"),
+        ("duplicate", '<testsuite tests="1" tests="2"/>', b"duplicate attribute"),
+        ("trailing-text", '<testsuite tests="1"/>junk', b"junk after document"),
+        ("two-roots", '<testsuite tests="1"/><testsuite/>', b"junk after document"),
+        ("namespace", '<x:testsuite/>', b"unbound prefix"),
+        ("empty-document", '', b"no element"),
+        ("mismatched", '<testsuite></suite>', b"mismatched tag"),
+        ("unbound-entity", '<testsuite>&external;</testsuite>', b"undefined entity"),
+        ("entity-declaration", '<!ENTITY x "x"><testsuite/>', b"DTD and entity"),
+        ("disabled-excess", '<testsuite tests="1" disabled="1" skipped="1"/>', b"exceeds tests"),
+        ("large-count", '<testsuite tests="1000000000000"/>', b"non-negative integer"),
+        ("non-ascii-count", '<testsuite tests="١"/>', b"non-negative integer"),
+        ("case-time", '<testsuite><testcase time="bad"/></testsuite>', b"testcase time"),
+    ):
+        yield Case(name, {FILE: xml.encode()}, error=error)
+    yield Case("decimal-digits", {FILE: '<testsuite tests="1" time="١.٥"/>'.encode()},
+               ("1", "1", "1", "0", "0", "0", "1.5", "false"))
+    for i, value in enumerate(("-1", "NaN", "Infinity", "315576001", "0e10", "1e-19", "0" * 65, "1.2.3",
+                               "1e9999999999999999999", "-1e-9999999999999999999")):
+        yield Case(f"time-{i}", {FILE: f'<testsuite tests="1" time="{value}"/>'.encode()}, error=b"time")
+    xml = """<j:testsuite xmlns:j="urn:junit">
+        <testcase status="disabled" time="1e-2"><failure/><error/></testcase>
+        <group><testcase status="NotRun" time=".2"/></group>
+        <testcase status="skipped"><failure/></testcase>
+        <testcase><system-out><![CDATA[<failure/>]]></system-out></testcase>
+    </j:testsuite>"""
+    yield Case("case-priority", {FILE: xml.encode("utf-16")}, ("1", "4", "1", "1", "1", "1", "0.21", "true"))
+    yield Case("canonical-priority", {FILE: b'<testsuite tests="1"><testcase time="bad"/></testsuite>'}, ONE)
+    yield Case("child-priority", {FILE: b'<testsuites><testcase time="bad"/>' + REPORT + b'</testsuites>'}, ONE)
+    yield Case("rounding", {FILE: b'<testsuites>' + b'<testsuite tests="1" time="315576000.000000000000000000"/>' * 32
+               + b'<testsuite tests="0" time="1.5e-17"/></testsuites>'},
+               ("1", "32", "32", "0", "0", "0", "10098432000.00000000000000002", "false"))
+    for name, value in (("MAX_DEPTH", "257"), ("MAX_FILES", "0"), ("MAX_TOTAL_BYTES", "1e2"),
+                        ("MAX_FILE_BYTES", "-1"), ("MAX_SCAN_ENTRIES", "1000001"),
+                        ("TITLE", "bad\nline"), ("FAIL_ON_MISSING", "yes")):
+        yield Case("invalid-" + name, {FILE: REPORT}, inputs={name: value},
+                   error=name.lower().replace("_", "-").encode())
+    yield Case("unicode-question", {"test-results/🦆.xml": REPORT}, ONE, {"JUNIT_PATHS": "test-results/?.xml"})
+    yield Case("terminal-globstar", {FILE: REPORT}, ONE, {"JUNIT_PATHS": "test-results/**"})
+    yield Case("multiple-plans", {**PAIR, "test-results/a/b.xml": REPORT},
+               ("3", "3", "3", "0", "0", "0", "0", "false"),
+               {"JUNIT_PATHS": "test-results/*.xml\ntest-results/a/**/*.xml"})
+    yield Case("missing-prefix", {FILE: REPORT}, ONE, {"JUNIT_PATHS": "missing/*.xml\n" + FILE})
 
 
 def scan_cases() -> Iterator[Case]:
@@ -104,6 +154,12 @@ def scan_cases() -> Iterator[Case]:
     yield Case("traversal", {}, inputs={"JUNIT_PATHS": "../outside.xml"}, error=b"traversal")
     yield Case("cwd-traversal", {}, inputs={"WORKING_DIRECTORY": ".."}, error=b"traversal")
     yield Case("symlinks", single, ONE, links=True)
+    yield Case("linked-prefix", single, inputs={"JUNIT_PATHS": "test-results/linked-dir/*.xml"},
+               error=b"Not a directory", links=True)
+    yield Case("linked-workdir", single, inputs={"WORKING_DIRECTORY": "test-results/linked-dir"},
+               error=b"Not a directory", links=True)
+    yield Case("missing-workdir", {}, inputs={"WORKING_DIRECTORY": "absent"}, error=b"No such file")
+    yield Case("file-prefix", single, inputs={"JUNIT_PATHS": FILE + "/*.xml"}, error=b"Not a directory")
     yield Case("working-directory", {"app/" + FILE: REPORT}, ONE, {"WORKING_DIRECTORY": "app"})
     limits = {
         "MAX_FILES": 2,
@@ -202,8 +258,8 @@ def invoke(case: Case, command: list[str]) -> Result:
             "GITHUB_OUTPUT": str(output),
             "GITHUB_STEP_SUMMARY": str(summary),
         }
-        if "pythonLocation" in os.environ:
-            env["pythonLocation"] = os.environ["pythonLocation"]
+        if command == CLI:
+            env["PATH"] = ""  # Node is absolute. No interpreter lookup in the candidate.
         try:
             started = time.monotonic_ns()
             proc = subprocess.run(command, cwd=workspace, env=env, capture_output=True, timeout=30)
@@ -271,7 +327,7 @@ def compare_case(case: Case, candidate: list[str]) -> None:
 def measure() -> int:
     xml = b"<testsuite>" + b"<testcase/>" * 100 + b"</testsuite>"
     corpus = Case("timing", {f"test-results/{i}.xml": xml for i in range(100)})
-    commands = [("reference", REFERENCE), ("bridge", CLI)]
+    commands = [("reference", REFERENCE), ("node", CLI)]
     timings: dict[str, list[float]] = {name: [] for name, _ in commands}
     for _ in range(6):
         for name, command in commands:
@@ -290,7 +346,11 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--measure", action="store_true", help="compare process timings")
     mode.add_argument("--self-check", action="store_true", help="use Python as both commands")
+    mode.add_argument("--bundle", type=Path, help="run a standalone ESM file instead of the workspace CLI")
     args = parser.parse_args()
+    if args.bundle:
+        # Deny child processes even by absolute path, including /usr/bin/python3.
+        CLI[1:2] = ["--permission", "--allow-fs-read=*", "--allow-fs-write=*", str(args.bundle.resolve(strict=True))]
     if args.measure:
         return measure()
     candidate = REFERENCE if args.self_check else CLI

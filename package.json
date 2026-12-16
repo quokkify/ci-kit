@@ -8,11 +8,13 @@
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
-    "parity": "python3 tests/cli/compare_junit.py"
+    "parity": "python3 tests/cli/compare_junit.py",
+    "bundle": "node packages/cli/build.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
     "turbo": "2.8.20",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "esbuild": "0.28.2"
   }
 }
