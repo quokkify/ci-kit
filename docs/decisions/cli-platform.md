@@ -1,6 +1,6 @@
 # CI Kit CLI decisions
 
-**Paused · 16 December 2026.** Continue moving workflow logic from YAML into the Python CLI. Keep the existing JUnit Action and its filesystem guarantees. The [pilot specification](../superpowers/specs/2026-12-16-cli-platform-design.md) remains a record of the experiment.
+**Resumed · 16 December 2026.** The resumed scope is to port the JUnit collector to Node inside the pilot, so a single ESM file runs without Python. The shipped JUnit Action and its README stay unchanged. Nothing is published and releases do not change. Continue moving other workflow logic from YAML into the Python CLI. The [pilot specification](../superpowers/specs/2026-12-16-cli-platform-design.md) remains a record of the experiment.
 
 ## When to resume
 
@@ -8,7 +8,7 @@ Revisit the TypeScript track when any one of these conditions holds.
 
 - The owner explicitly accepts limiting the JUnit guarantee to Linux runners.
 - A real consumer can drop a delivery step by using TypeScript, for example a JavaScript Action that removes a release job's pip installation.
-- Node provides a documented way to open a child relative to a held directory descriptor on both target platforms.
+- Node can walk a directory tree with the published containment on both target platforms. The [`chdir` method with `dev:ino` checks](../research/node-dirfd.md) meets this condition.
 
 Reopening the track does not authorize an Action replacement, a release change or publication.
 
@@ -26,6 +26,6 @@ Reopening the track does not authorize an Action replacement, a release change o
 
 **P5 favors a single ESM file for Java consumers.** If the TypeScript CLI ships, use the [tested bundle](https://github.com/quokkify/ci-kit/pull/685). It needs fewer installation steps and fewer bytes than the npm archives. Consumers can run it without npm. Both TypeScript delivery paths still require Python for JUnit.
 
-**Gate B is blocked for pure Node.** The [directory descriptor study](../research/node-dirfd.md) found a Linux procfs route. On macOS, descriptor paths cannot serve as parent directories and the public Node 24 API offers no equivalent operation. A drop-in replacement cannot meet the [published contract](../../actions/README.md) on both systems with those primitives.
+**Gate B containment is achievable in pure Node.** The [directory walk study](../research/node-dirfd.md) corrects an earlier finding that only a descriptor-relative open could meet the [published contract](../../actions/README.md). A walk that changes the working directory one level at a time, checking `dev:ino` after every descent and ascent, meets it on Linux and macOS. Two independent probes read no decoy file outside the root, while controls without the checks did. The remaining Gate B comparisons still apply to any proposed replacement.
 
 [P3–P8](../roadmap/cli-platform.md) are paused. Each direction requires separate justification and approval.
