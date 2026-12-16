@@ -32,4 +32,14 @@ For each CI matrix entry retain the installed size, install time and process tim
 
 The [consumer](../../tests/cli/reporter/failure-share.mts) compiles in a fresh directory outside the workspace against [two locally packed packages](../../tests/cli/pack-reporter.sh). Strict compilation succeeded with API major 1 and the unchanged JUnit types from 34335b0. The public types describe the result, but the reporter still needs its own runtime decoder because the payload arrives as unknown.
 
-The [host check](../../packages/cli/acceptance/external-reporter.mjs) requests JSON and the external report together. It checks a single collection per request, frozen results, exact counts, empty denominators, untouched runner files and rejection of incompatible data. Hosted results for this check are pending.
+The [host check](../../packages/cli/acceptance/external-reporter.mjs) requests JSON and the external report together. It checks a single collection per request, frozen results, exact counts, empty denominators, untouched runner files and rejection of incompatible data.
+
+**Gate A closed for composition at [bf27b39](https://github.com/quokkify/ci-kit/commit/bf27b39ba59290e4851e76eeb0bfc4595c1872e0).** Core, Plugin API and the built-in JUnit package are unchanged from 34335b0. Each job compiled the external consumer against packed public types with pnpm 10.32.1, passed both host checks against the real command and negative controls, and reported zero mismatches against the [reference](https://github.com/quokkify/ci-kit/actions/runs/49825607934/job/153519597944).
+
+| Job | Node | Python | Cases matched | Python median | Bridge median |
+| --- | --- | --- | --- | --- | --- |
+| [Ubuntu](https://github.com/quokkify/ci-kit/actions/runs/49825607934/job/153519816475) | 24.22.3 | 3.12.16 | 48/48 | 77.2 ms | 132.2 ms |
+| [Ubuntu](https://github.com/quokkify/ci-kit/actions/runs/49825607934/job/153519816515) | 26.13.1 | 3.12.16 | 48/48 | 69.6 ms | 121.8 ms |
+| [macOS 15](https://github.com/quokkify/ci-kit/actions/runs/49825607934/job/153519816427) | 24.23.0 | 3.12.10 | 48/48 | 54.6 ms | 102.8 ms |
+
+The bridge still runs Python and took longer in every job. Gate B remains open. This result authorizes no change to the shipped Action or distribution model.
