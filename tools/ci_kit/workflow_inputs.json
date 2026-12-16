@@ -219,7 +219,7 @@
       "type": "string"
     },
     "poetry-version": {
-      "default": "2.5.2",
+      "default": "2.5.3",
       "type": "string"
     },
     "python-version": {
