@@ -559,9 +559,10 @@ class ModuleOptionsTests(unittest.TestCase):
         for heading in ("## Releasing", "### Normal release", "### Fix before release", "### Cancel", "### Hotfix",
                         "### Roll forward", "### When a job fails"):
             self.assertIn(f"\n{heading}\n", guide)
-        for text in ("release_flow: branch", "git cherry-pick -x", "RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY",
+        for text in ("git cherry-pick -x", "RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY",
                      f"blob/{PIN}/docs/errors/CIK-REL-013.md"):
             self.assertIn(text, guide)
+        self.assertNotIn("release_flow:", guide)
         self.assertLess(guide.index("## Releasing"), guide.index("## Check the installation"))
         # Regression guard: the recovery table failed `prettier --check` in consumers; its cells
         # hold version-dependent links, so no fixed column alignment survives a template update.
@@ -571,7 +572,7 @@ class ModuleOptionsTests(unittest.TestCase):
         for start in tables:
             self.assertEqual(lines[start - 2:start], ["", "<!-- prettier-ignore -->"], lines[start])
         setup = guide[guide.index("\n### One-time setup\n"):guide.index("\n### Normal release\n")]
-        for text in ("`release_flow: branch`", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
+        for text in ("Before a repository adds the release module", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
                      "`ci-kit/flow/tags`", "`Release guard / verify`", "`.github/release-please/`",
                      "`scripts/migrate_release_flow.py`", "ci-kit release doctor --repository"):
             self.assertIn(text, setup)
