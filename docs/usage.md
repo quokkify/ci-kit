@@ -149,6 +149,23 @@ For a pull request append `--base FULL_BASE_SHA` using the exact base commit ava
 
 The reusable workflow still selects the matrix inline. Automatic runs compare its output with the CLI from the installed toolkit. A difference, a timeout or an older toolkit without this command produces a warning. The comparison never supplies the matrix. Explicit overrides skip the comparison, checkout and installation.
 
+### Preview a PR contract locally
+
+Save a GitHub pull request event as `event.json`. This minimal example produces a missing release note warning.
+
+```json
+{ "pull_request": { "title": "feat(core): add a preview", "body": "" } }
+```
+
+```sh
+ci-kit pr-contract --event event.json
+ci-kit pr-contract --event event.json --format json --enforce
+```
+
+The command reads the file offline. JSON includes `verdict` (`pass`, `fail` or `skip`), `skipped` (`bot` or null) and ordered `findings` with severity and title. Include `pull_request.user` and `pull_request.labels` to replay author exemptions and waivers. Warning mode exits 0. With `--enforce`, contract errors exit 1. An unreadable file, invalid JSON or a missing PR title exits 2.
+
+Only ci-kit validation compares the installed CLI with the [reusable workflow](../.github/workflows/pr-contract.yml). It replays fixtures and the toolkit's own PR event in both modes. Differences or unavailable comparisons produce a warning. The workflow retains its verdict and summary. Adoption requires a matching PR replay, no unexplained fixture differences and a separate delivery decision for consumers.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.

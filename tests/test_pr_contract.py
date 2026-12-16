@@ -53,10 +53,10 @@ class PrContractTests(TestCase):
                     "GITHUB_STEP_SUMMARY": str(summary_path),
                     "ENFORCE": "true" if enforce else "false",
                 },
-                cwd=temporary, capture_output=True, text=True, check=False,
+                cwd=temporary, capture_output=True, text=True, check=False, timeout=5,
             )
             summary = summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
-        return result.returncode, result.stdout + result.stderr, summary
+        return result.returncode, result.stdout, summary
 
     def assert_contract(self, payload: dict[str, Any], *, errors: tuple[str, ...] = (), warnings: tuple[str, ...] = (),
                         notices: tuple[str, ...] = ()) -> str:
@@ -68,8 +68,9 @@ class PrContractTests(TestCase):
             self.assertEqual(reported, set(titles), output)
         return output
 
-    def test_contract_cases(self):
-        cases = {
+    @staticmethod
+    def contract_cases():
+        return {
             "feat with release note": (event("feat(allure): upload one directory per component", NOTE), {}),
             "feat without release note": (
                 event("feat(allure): upload one directory per component", "## Summary\nlong"),
@@ -97,6 +98,10 @@ class PrContractTests(TestCase):
                 event("feat(api)!: drop v1", NOTE, labels=("release-notes: title-only",)),
                 {"errors": ("Migration missing",)},
             ),
+            "workflow characters": (event("bad %0A::warning::x\r\n::error::y"), {"errors": ("PR title",)}),
+            "mixed levels": (event("fix(core): change file.py"), {
+                "warnings": ("Technical title",), "notices": ("Release note suggested",),
+            }),
             "missing scope": (event("feat: add x", NOTE), {"errors": ("PR title",)}),
             "unknown type": (event("feature(core): add x", NOTE), {"errors": ("PR title",)}),
             "long technical title": (
@@ -128,17 +133,23 @@ class PrContractTests(TestCase):
                 {"warnings": ("Unsafe markup",)},
             ),
         }
-        for name, (payload, expected) in cases.items():
+
+    def test_contract_cases(self):
+        for name, (payload, expected) in self.contract_cases().items():
             with self.subTest(name):
                 self.assert_contract(payload, **expected)
 
-    def test_bot_authors_are_exempt(self):
-        for payload in (
+    @staticmethod
+    def bot_cases():
+        return (
             event("update dependency x", login="renovate[bot]", user_type="Bot"),
             event("chore(main): release 1.2.0", login="github-actions[bot]", user_type="Bot",
                   branch="release-please--branches--main"),
             event("chore: bump", login="dependabot[bot]"),
-        ):
+        )
+
+    def test_bot_authors_are_exempt(self):
+        for payload in self.bot_cases():
             with self.subTest(login=payload["pull_request"]["user"]["login"]):
                 output = self.assert_contract(payload, notices=("PR contract",))
                 self.assertIn("Skipped", output)
