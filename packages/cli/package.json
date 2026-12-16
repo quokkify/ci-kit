@@ -1,0 +1,16 @@
+{
+  "name": "@quokkify/ci-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@quokkify/ci-core": "workspace:*",
+    "@quokkify/ci-plugin-junit": "workspace:*",
+    "@quokkify/ci-provider-github": "workspace:*",
+    "commander": "14.0.2"
+  }
+}
