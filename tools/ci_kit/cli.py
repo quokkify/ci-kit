@@ -62,6 +62,17 @@ def _plan(args: argparse.Namespace) -> int:
     return 1 if plan.findings else 0
 
 
+def _java_build_tool(args: argparse.Namespace) -> int:
+    from .java_build_tool import detect
+
+    tool = detect(args.repo)
+    if tool is None:
+        print("Could not detect Gradle or Maven", file=sys.stderr)
+        return 2
+    print(_compact({"tool": tool}))
+    return 0
+
+
 def _pr_contract(args: argparse.Namespace) -> int:
     from .pr_contract import evaluate
 
@@ -302,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--template-src")
     plan.add_argument("--no-drift", action="store_true")
     plan.set_defaults(func=_plan)
+    java = sub.add_parser("java-build-tool", help="preview Java build-tool auto detection")
+    java.add_argument("--repo", type=Path, default=Path("."))
+    java.add_argument("--format", choices=["json"], default="json")
+    java.set_defaults(func=_java_build_tool)
     contract = sub.add_parser("pr-contract", help="preview PR contract findings from a local event")
     contract.add_argument("--event", required=True, type=Path)
     contract.add_argument("--format", choices=["json"], default="json")

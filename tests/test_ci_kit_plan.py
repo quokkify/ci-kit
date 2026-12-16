@@ -312,6 +312,7 @@ class AllureComponentDefaultTests(unittest.TestCase):
 
     def test_java_default_path_follows_build_tool(self):
         cases = (
+            ({"build_tool": "auto"}, None, "build/allure-results"),
             ({"build_tool": "maven"}, None, "target/allure-results"),
             ({"build_tool": "gradle"}, "pom.xml", "build/allure-results"),
             ({}, "pom.xml", "target/allure-results"),

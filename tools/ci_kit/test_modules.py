@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
+
+from .java_build_tool import detect
 
 ARTIFACT_PREFIX = "allure-results-"
 MAX_ARTIFACT_NAME = 128
@@ -14,12 +15,9 @@ def artifact_name(component_id: str, module_id: str) -> str:
 
 
 def _java_build_tool(component_dir: Path) -> str:
-    # Mirrors the build-tool auto detection of java-ci.yml.
-    if os.access(component_dir / "gradlew", os.X_OK) or (component_dir / "build.gradle").is_file() or (component_dir / "build.gradle.kts").is_file():
-        return "gradle"
-    if (component_dir / "pom.xml").is_file():
-        return "maven"
-    return "gradle"
+    # Only the Allure upload path defaults to build/allure-results (#551).
+    # This does not select a runner or change build_tool: auto in the matrix.
+    return detect(component_dir) or "gradle"
 
 
 def allure_component_defaults(repo: Path, module: str, component: dict) -> dict:
