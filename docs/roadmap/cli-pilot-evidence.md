@@ -27,3 +27,9 @@ node packages/cli/dist/main.js junit summary --paths 'test-results/**/*.xml' --f
 The example scans the current workspace, honoring GITHUB_WORKSPACE when set. Select console for human output. Only explicit GitHub mode appends to GITHUB_OUTPUT and GITHUB_STEP_SUMMARY. Exit 0 reports successful aggregation even for failed test cases, 2 rejects inputs and 1 signals a runtime failure. Use `--fail-on-missing` to reject empty matches. No global command is installed.
 
 For each CI matrix entry retain the installed size, install time and process timings from the job log. The timing comparison alternates the order of the Python and bridge processes on fresh trees containing 100 reports with 100 passing cases each. First and median of five subsequent measurements exclude fixture creation. The first run of this corpus follows the compatibility suite, so it does not measure a completely cold machine. Peak memory remains a separate measurement before promotion.
+
+## External reporter evidence
+
+The [consumer](../../tests/cli/reporter/failure-share.mts) compiles in a fresh directory outside the workspace against [two locally packed packages](../../tests/cli/pack-reporter.sh). Strict compilation succeeded with API major 1 and the unchanged JUnit types from 34335b0. The public types describe the result, but the reporter still needs its own runtime decoder because the payload arrives as unknown.
+
+The [host check](../../packages/cli/acceptance/external-reporter.mjs) requests JSON and the external report together. It checks a single collection per request, frozen results, exact counts, empty denominators, untouched runner files and rejection of incompatible data. Hosted results for this check are pending.

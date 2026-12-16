@@ -66,6 +66,11 @@ jobs:
           pnpm build
       - name: Check contracts
         run: pnpm test
+      - name: Check external JUnit reporter against packed v1 contracts
+        run: |
+          consumer=$(mktemp -d "$RUNNER_TEMP/ci-reporter.XXXXXXXX")
+          sh tests/cli/pack-reporter.sh "$consumer"
+          node packages/cli/acceptance/external-reporter.mjs "$consumer/failure-share.mjs"
       - name: Compare JUnit results and record bridge overhead
         run: |
           pnpm parity
