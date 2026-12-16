@@ -82,7 +82,7 @@ def build(root, pin, packages):
     # B embeds the script. Materialize it only inside the bridge's existing private temp dir.
     code = replace_once(original, 'const collector = fileURLToPath(new URL("../../../../' +
                         str(COLLECTOR) + '", import.meta.url));', 'import { writeFile } from "node:fs/promises";')
-    code = replace_once(code, "async function execute(python, cwd, env) {", """async function execute(python, cwd, env) {
+    code = replace_once(code, "function execute(python, cwd, env) {", """async function execute(python, cwd, env) {
     const collector = join(cwd, "collector.py");
     await writeFile(collector, Buffer.from("%s", "base64"), {flag:"wx", mode:0o600});""" %
                         base64.b64encode(collector.encode()).decode())
