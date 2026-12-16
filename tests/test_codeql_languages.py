@@ -94,12 +94,15 @@ class LanguageComparisonTests(unittest.TestCase):
                 select_languages(**{**valid, **change})
 
     def test_shadow_only_warns_on_mismatch_or_command_failure(self):
-        repo, _ = pull_request_repo([], {}, [], {})
-        for required, warning in (("false", "differ"), ("true", "unavailable")):
+        repo, _ = pull_request_repo([], {}, [], {"README.md": "Documentation only\n"})
+        for required, warning in (
+            ("false", "CLI languages differ"),
+            ("true", "CLI comparison unavailable (exit code 2)"),
+        ):
             result, outputs = run_step("shadow", {
                 "EXPECTED": '["actions","python"]', "BASE_NEEDED": required, "BASE_SHA": "",
             }, workspace=repo)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("::warning", result.stdout)
-            self.assertIn(warning, result.stdout)
+            self.assertEqual(result.stdout, f"::warning title=CodeQL shadow::{warning}. Using the workflow selection.\n")
+            self.assertEqual(result.stderr, "")
             self.assertEqual(outputs, {})

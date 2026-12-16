@@ -282,8 +282,10 @@ jobs:
           if command -v timeout >/dev/null 2>&1; then
             set -- timeout 30 "$@"
           fi
-          if ! actual=$("$@" 2>/dev/null); then
-            echo "::warning title=CodeQL shadow::CLI comparison unavailable. Using the workflow selection."
+          status=0
+          actual=$("$@" 2>/dev/null) || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=CodeQL shadow::CLI comparison unavailable (exit code $status). Using the workflow selection."
           elif [ "$actual" != "$EXPECTED" ]; then
             echo "::warning title=CodeQL shadow::CLI languages differ. Using the workflow selection."
           fi
