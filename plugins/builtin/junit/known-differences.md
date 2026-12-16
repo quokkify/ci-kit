@@ -31,3 +31,4 @@ A deleted or inaccessible starting directory can leave the process without
 a usable return path. In that case the collector returns to / after the walk.
 If a previously usable return path changes during collection, restoration
 fails, the process falls back to / and no result is published.
+If the starting directory contains invalid UTF-8 bytes, `process.cwd()` can lose them and the collector falls back to `/` after the walk.
