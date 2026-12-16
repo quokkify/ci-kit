@@ -19,3 +19,21 @@ Count preparation actions after receipt of the release and trusted digest, then 
 The [preview bridge](../../plugins/builtin/junit/src/bridge.ts) refers to a collector outside the npm package. A requires staging that collector inside the package. B must carry it in the ESM file. Both still execute Python for aggregation. Neither needs Python for help. The [shipped Action](../../actions/junit-step-summary/action.yml) runs the collector directly. C measures toolkit installation and CLI help, then runs that same collector from the pinned source. It is not a Python CLI JUnit subcommand. A direct Action user does not pay for installing the full toolkit.
 
 Use two pinned private builds from 34335b0 and 4ba5fb1. Their runtime sources are equivalent. Check the installed revision and exercise the older build after rollback. This measures artifact selection only. It cannot establish compatibility across released versions. The trusted pin is supplied independently of the files under test. Origin authentication, publication and registry availability are outside the experiment.
+
+## Reproduction and interpretation
+
+The read-only [delivery workflow](../../.github/workflows/cli-delivery.yml) runs the [harness](../../tests/research/cli-delivery/run.py) on both architectures. With both commits in local Git history, Python 3.15, Node 24, npm, pnpm 10.32.1 and esbuild 0.25.12 on PATH, run from the repository root on either host.
+
+```sh
+python3.15 tests/research/cli-delivery/run.py
+```
+
+- The [producer](../../tests/research/cli-delivery/build.py) stages copies only. A packs five workspace packages plus Commander into local tarballs and locks all six with npm integrity values. B bundles the same CLI and writes its embedded collector to the existing private temporary directory during aggregation. C uses the [release workflow](../../.github/workflows/release-tag.yml) installation sequence in a fresh venv. The Action collector travels alongside the Python source.
+- Downloads happen during preparation. npm installs from local tarballs with lifecycle scripts disabled. pip uses a local wheel directory and the two pinned hash lists. Cold and warm refer to the installer cache on this host. Warm also starts from an empty tool directory. Installed bytes count regular file lengths after staging inputs are removed. Java compilation and JDK provisioning are outside the measurement.
+- The harness keeps per-build SHA-256 manifests outside the artifact directories. It changes the CLI tarball, ESM file or Python collector and requires rejection before staging. This tests the shared verifier. It does not independently test npm or pip rejection, signing or a compromised producer.
+- The [offline launcher](../../tests/research/cli-delivery/offline.py) denies networking with the macOS sandbox or IPv4 and IPv6 socket creation with Linux libseccomp. A loopback probe must fail with a permission error before each offline command. Both help and JUnit run again after a one-pin rollback. The harness checks the revision marker, all eight JUnit fields and the Java fixture contents.
+- Python orchestrates the experiment. The ESM bundle has no external JavaScript package dependency. Its embedded collector still needs the Python interpreter. Neither producer tooling nor the network policy launcher forms part of the CLI.
+
+## Result status
+
+Both hosted measurements are pending. The table above records the decision rule and expected runtime requirements. No distribution method has passed the acceptance criteria yet. The workflow writes measured values into the job summaries and emits one JSON line per method prefixed with `P5`.
