@@ -4,7 +4,7 @@
 
 ## P0 feasibility
 
-**Proceed with the private bridge only. Hold the independent collector.** Source review at 7e7d9fa shows that the Python collector opens each workspace-relative component via a held parent directory descriptor, rejects links and rechecks the opened file type before a bounded read. Passing a prechecked string to a later open would allow an ancestor to change between operations. The [Node 24 public file API](https://nodejs.org/docs/latest-v24.x/api/fs.html) documents path-based open without a parent descriptor argument. No equivalent pure JavaScript technique has been demonstrated here on both target platforms. A successful fixture comparison alone cannot close that gap.
+_Historical P0 finding, superseded by [the Gate B walk](https://github.com/quokkify/ci-kit/pull/688) and [the Node collector](https://github.com/quokkify/ci-kit/pull/689)._ **Proceed with the private bridge only. Hold the independent collector.** Source review at 7e7d9fa shows that the Python collector opens each workspace-relative component via a held parent directory descriptor, rejects links and rechecks the opened file type before a bounded read. Passing a prechecked string to a later open would allow an ancestor to change between operations. The [Node 24 public file API](https://nodejs.org/docs/latest-v24.x/api/fs.html) documents path-based open without a parent descriptor argument. No equivalent pure JavaScript technique has been demonstrated here on both target platforms. A successful fixture comparison alone cannot close that gap.
 
 Use the Python implementation unchanged for XML handling. The preview independently parses the eight output records and renders the Markdown from those values. This can establish host and reporter behavior only. Keep the existing Action authoritative. Any narrower design using externally staged immutable inputs requires separate review.
 
@@ -16,7 +16,7 @@ No consumer upgrade, replacement Action, package release or command-name handove
 
 ## Private preview
 
-The workspace is intentionally private. Build in a dedicated checkout with Node 24, pnpm 10.32.1 and Python 3.12. The adapter uses the interpreter under the absolute setup-python `pythonLocation` or the system Python at `/usr/bin/python3`. Set `pythonLocation` to a trusted Python installation prefix if needed. Keep this checkout separate from the Python static-validation tree because its scans include installed dependencies.
+The workspace is intentionally private. Build in a dedicated checkout with Node 24 and pnpm 10.32.1. The CLI runs the Node JUnit collector and needs no Python. Keep this checkout separate from the Python static-validation tree because its scans include installed dependencies.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
