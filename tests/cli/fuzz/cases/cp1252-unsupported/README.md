@@ -39,8 +39,15 @@ allowlist.
 
 ## Classification
 
-**(a) Node collector defect** — an accept/reject divergence. The reference
-accepts any Expat-supported codec name (verified: cp1252, and `known-differences.md`
-already singles out cp437 as *explicitly rejected* by the collector "even when
-Python could decode them", implying other Python codec names are expected to
-work). Minimal repro verified on macOS and Linux (node:24 Docker, `--network none`).
+**(c) Covered by `known-differences.md`.** Lines 19–21:
+
+> The collector recognizes UTF-8, UTF-16, UTF-16LE, UTF-16BE, ISO-8859-1
+> (also latin-1 and latin1) and US-ASCII (also ascii). The utf8 alias follows
+> pyexpat's ASCII-only fallback. Other Python codec names such as cp437 are
+> rejected explicitly, even when Python could decode them.
+
+The rejection is intentional (`plugins/builtin/junit/src/xml.ts:140`): every
+declared encoding outside the collector's allowlist is rejected, while the
+Python reference honors any Expat-supported codec name. Minimal repro verified
+on macOS and Linux (node:24 Docker, `--network none`). If the owner decides to
+make this difference strict, this fixture becomes a regression test.

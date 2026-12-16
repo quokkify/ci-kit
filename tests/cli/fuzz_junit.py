@@ -16,23 +16,19 @@ SEED = 20261216
 FILE = "test-results/junit.xml"
 REPORT = b'<testsuite tests="1"/>'
 COUNT_ATTRS = ("tests", "failures", "errors", "skipped", "disabled")
-TIME_ATTRS = ("time",)
 COUNTER_LIMIT = 9_007_199_254_740_991  # 2^53 - 1, 16 digits
 
-
-@dataclass(frozen=True)
-class Outcome:
-    status: int
-    output: dict[str, bytes]
-    summary: bytes
-    stdout: bytes
-    stderr: bytes
-
-
-def outcome(case: Case, command: list[str]) -> Outcome:
-    result = invoke(case, command)
-    output = parse_output(case, result.output) if result.output else {}
-    return Outcome(result.status, output, result.summary, result.stdout, result.stderr)
+# Declared encodings outside the collector's allowlist are rejected by Node
+# while Python honors them. known-differences.md, "XML" section, lines 19-21:
+# "Other Python codec names such as cp437 are rejected explicitly, even when
+# Python could decode them."
+UNSUPPORTED_ENCODINGS = ("cp1252", "cp437", "windows-1252", "koi8-r", "mac-roman")
+# U+FFFD in a name is accepted by Saxes (XML 1.0 fifth edition includes
+# [#xFDF0-#xFFFD] in NameStartChar) and rejected by Expat.
+# known-differences.md, "XML" section, lines 16-17: "Saxes uses the XML 1.0
+# fifth-edition name ranges. Expat's older name tables can reject names
+# accepted by Saxes, including some supplementary characters."
+FFFD_NAME = b"\xef\xbf\xbd"
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +41,7 @@ def counter_values(rng: random.Random) -> list[str]:
         str(COUNTER_LIMIT), str(COUNTER_LIMIT + 1), str(2**53), str(2**63),
         str(10**15), str(10**16),
         rng.choice(["007", " 1", "1 ", "+1", "١", "1.0", "1e3", "nan", "NaN", "Inf", "0x10", ""]),
+        rng.choice(["\u00a01", "1\u2028", "\ufeff1", "\u00851", "1\u202f"]),
     ]
 
 
@@ -101,10 +98,19 @@ def encoding_case(rng: random.Random, index: int) -> Case:
     body = f'<testsuite tests="1">{content}</testsuite>'
     if declared:
         body = f'<?xml version="1.0" encoding="{declared}"?>' + body
-    try:
-        data = body.encode(encoding)
-    except (UnicodeEncodeError, LookupError):
-        data = body.encode("utf-8", errors="replace")
+    # Never silently re-encode with errors="replace": pick content the codec
+    # can actually represent, otherwise the bytes would differ from the model.
+    while True:
+        try:
+            data = body.encode(encoding)
+            break
+        except UnicodeEncodeError:
+            content = "x"
+            body = f'<testsuite tests="1">{content}</testsuite>'
+            if declared:
+                body = f'<?xml version="1.0" encoding="{declared}"?>' + body
+        except LookupError:
+            encoding = "utf-8"
     return Case(f"encoding-{index}", {FILE: data})
 
 
@@ -209,8 +215,29 @@ def structure_case(rng: random.Random, index: int) -> Case:
     return Case(f"structure-{index}", {FILE: xml.encode()})
 
 
+BIG = b'<testsuite tests="1"><testcase time="0.5"/></testsuite>'
+
+
 def limit_case(rng: random.Random, index: int) -> Case:
     key = rng.choice(["MAX_FILES", "MAX_FILE_BYTES", "MAX_TOTAL_BYTES", "MAX_DEPTH", "MAX_SCAN_ENTRIES"])
+    if key == "MAX_FILES":  # boundary: exactly the default limit, one over
+        count = rng.choice([200, 201])
+        files = {f"test-results/{i}.xml": REPORT for i in range(count)}
+        return Case(f"limit-{index}", files, inputs={"MAX_FILES": "200"})
+    if key == "MAX_DEPTH":  # boundary: depth at the limit and one over
+        depth = rng.choice([64, 65])
+        path = "test-results/" + "d/" * (depth - 1) + "junit.xml"
+        return Case(f"limit-{index}", {path: REPORT}, inputs={"MAX_DEPTH": str(depth)})
+    if key == "MAX_FILE_BYTES":  # boundary: file size at the limit and one over
+        size = len(BIG)
+        data = BIG if rng.random() < 0.5 else BIG + b" "
+        return Case(f"limit-{index}", {FILE: data},
+                    inputs={"MAX_FILE_BYTES": str(size if data == BIG else size + 1)})
+    if key == "MAX_TOTAL_BYTES":  # boundary: total size at the limit and one over
+        files = {f"test-results/{i}.xml": BIG for i in range(3)}
+        total = len(BIG) * 3
+        limit = rng.choice([total, total + 1])
+        return Case(f"limit-{index}", files, inputs={"MAX_TOTAL_BYTES": str(limit)})
     value = rng.choice(["1", "2", "3", len(REPORT) + rng.randrange(-2, 3), "0", "1e2", "-1", "100000"])
     files = {"test-results/a.xml": REPORT, "test-results/b.xml": REPORT,
              "test-results/unit/c.xml": REPORT}
@@ -218,7 +245,7 @@ def limit_case(rng: random.Random, index: int) -> Case:
 
 
 def name_case(rng: random.Random, index: int) -> Case:
-    kind = rng.randrange(4)
+    kind = rng.randrange(5)
     if kind == 0:  # newline in file name (non-terminal, glob-reachable)
         return Case(f"name-{index}", {"test-results/a\nb/file.xml": REPORT},
                     inputs={"JUNIT_PATHS": "test-results/**/*.xml"})
@@ -228,6 +255,17 @@ def name_case(rng: random.Random, index: int) -> Case:
     if kind == 2:  # unicode names
         name = rng.choice(["🦆", "ünïcode", "a b", "a.b", "…"])
         return Case(f"name-{index}", {f"test-results/{name}.xml": REPORT})
+    if kind == 3 and sys.platform == "linux":
+        # Names that are not valid UTF-8: surrogateescape code units become
+        # raw bytes through os.fsencode inside the harness. Linux only: macOS
+        # and Windows reject these file names at the filesystem boundary.
+        raw = rng.choice(["\udcff", "\udcfe\udc80", "\udc80"])
+        raw_name = raw + chr(0xDC) + ".xml"
+        return Case(f"name-{index}", {f"test-results/{raw_name}": REPORT},
+                    inputs={"JUNIT_PATHS": "test-results/**"})
+    if kind == 3:  # non-Linux stand-in: invalid-UTF-8-looking replacement char
+        return Case(f"name-{index}", {"test-results/\ufffd.xml": REPORT},
+                    inputs={"JUNIT_PATHS": "test-results/**"})
     xml = '<testsuite tests="1" name="s\nt"/><testsuite tests="1" name="🦆"/>'
     return Case(f"name-{index}", {FILE: xml.encode()})
 
@@ -257,36 +295,80 @@ def generate(seed: int, count: int) -> list[Case]:
 # Run
 
 
-def run_case(case: Case) -> str | None:
-    """Return None on parity, otherwise a short difference description.
+def known_difference(case: Case, reference: "Result", actual: "Result") -> bool:
+    """Whether a mismatch matches a difference documented in known-differences.md.
 
+    Signatures (each cites the file):
+    - declared encoding outside the collector's allowlist: one side rejects
+      with `unsupported encoding` — "XML" section, lines 19-21;
+    - U+FFFD inside an element or attribute name: the reference rejects the
+      document as invalid XML while the candidate accepts it — "XML" section,
+      lines 16-17 (Saxes fifth-edition name ranges vs Expat's older tables).
+    """
+    if b"unsupported encoding" in reference.stderr or b"unsupported encoding" in actual.stderr:
+        for data in case.files.values():
+            head = data[:256].decode("latin-1", errors="replace")
+            marker = 'encoding="'
+            if marker in head:
+                name = head.split(marker)[1].split('"')[0]
+                if name.lower() in UNSUPPORTED_ENCODINGS:
+                    return True
+    if reference.status == 2 and actual.status == 0 and b"invalid XML" in reference.stderr:
+        replacement = FFFD_NAME.decode()
+        for data in case.files.values():
+            decoded = data.decode("utf-8", errors="replace")
+            if replacement not in decoded:
+                continue
+            for tag in decoded.split("<")[1:]:
+                # Any token of the opening tag: element and attribute names.
+                tokens = tag.split(">")[0].split()
+                if any(replacement in token.split("=")[0] for token in tokens):
+                    return True
+    return False
+
+
+def run_case(case: Case) -> tuple[str, str] | tuple[None, None]:
+    """Return (None, None) on parity, a label and a reason otherwise.
+
+    Labels: "known" (documented difference), "new" (unexplained mismatch),
+    "failure" (a collector process could not run at all).
     The reference decides acceptance. Accepted cases inherit the reference's
     numeric outputs as the expectation, so the candidate is checked against the
     full parity rule (status, output bytes, markdown, warnings, diagnostics).
     """
     try:
         reference = invoke(case, REFERENCE)
-    except AssertionError:
-        return "invocation failure (reference)"
+    except AssertionError as error:
+        return "failure", f"reference invocation: {error}: {describe_invoke(case, REFERENCE)}"
     try:
         actual = invoke(case, CLI)
-    except AssertionError:
-        return "invocation failure (candidate)"
+    except AssertionError as error:
+        return "failure", f"candidate invocation: {error}: {describe_invoke(case, CLI)}"
     if reference.status == 0:
         try:
             values = parse_output(case, reference.output) if reference.output else {}
             if reference.output and not values:
-                return "reference produced no output"
+                return "new", "reference produced no output"
             case = replace(case, expected=tuple(values[key].decode() for key in KEYS) if values else ZERO)
         except AssertionError:
-            return "reference output unreadable"
+            return "new", "reference output unreadable"
     elif reference.status != 2:
-        return f"reference status {reference.status}"
+        return "new", f"reference status {reference.status}"
     try:
         check_case(case, reference, actual, CLI)
-        return None
+        return None, None
     except AssertionError as mismatch:
-        return mismatch.args[0] if mismatch.args else str(mismatch)
+        reason = mismatch.args[0] if mismatch.args else str(mismatch)
+        return ("known" if known_difference(case, reference, actual) else "new"), reason
+
+
+def describe_invoke(case: Case, command: list[str]) -> str:
+    """Short stderr of a failed invocation, for failure reporting."""
+    try:
+        result = invoke(case, command)
+        return result.stderr[:200].decode(errors="replace").strip()
+    except AssertionError as error:
+        return str(error)
 
 
 def main() -> int:
@@ -294,6 +376,8 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--count", type=int, default=10_000)
     parser.add_argument("--start", type=int, default=0, help="skip cases before this index")
+    parser.add_argument("--strict", action="store_true",
+                        help="count known documented differences as failures too")
     parser.add_argument("--list", action="store_true", help="print case names only")
     args = parser.parse_args()
 
@@ -303,16 +387,18 @@ def main() -> int:
             print(case.name)
         return 0
 
-    mismatches = 0
+    counts = {"known": 0, "new": 0, "failure": 0}
     checked = 0
     for case in cases:
-        issue = run_case(case)
+        label, reason = run_case(case)
         checked += 1
-        if issue:
-            mismatches += 1
-            print(f"MISMATCH {case.name}: {issue}", file=sys.stderr)
-    print(f"fuzz: {checked} cases, {mismatches} mismatches (seed={args.seed})")
-    return 1 if mismatches else 0
+        if label:
+            counts[label] += 1
+            stream = sys.stderr if label in ("new", "failure") else sys.stdout
+            print(f"{label.upper()} {case.name}: {reason}", file=stream)
+    print(f"fuzz: {checked} cases, known: {counts['known']}, new: {counts['new']}, "
+          f"failures: {counts['failure']} (seed={args.seed})")
+    return 1 if counts["new"] or counts["failure"] or (args.strict and counts["known"]) else 0
 
 
 if __name__ == "__main__":

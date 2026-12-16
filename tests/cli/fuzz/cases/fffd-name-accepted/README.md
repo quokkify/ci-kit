@@ -7,8 +7,9 @@ mismatches on both platforms; sample generated cases `malformed-1786`,
 ## Input
 
 `junit.xml` — `<testcase>` whose attribute name contains U+FFFD
-(UTF-8 `ef bf bd`), e.g. `t\ufffdme="2"`. U+FFFD is not a valid XML 1.0
-name character.
+(UTF-8 `ef bf bd`), e.g. `t\ufffdme="2"`. U+FFFD is a valid name-start
+character in the XML 1.0 fifth edition (`NameStartChar` includes
+`[#xFDF0-#xFFFD]`), but Expat's older name tables reject it.
 
 ## Expected (Python reference)
 
@@ -39,9 +40,14 @@ has-failures=false
 
 ## Classification
 
-**(a) Node collector defect** — an accept/reject divergence. Saxes accepts
-U+FFFD as a name character even though it is outside the XML 1.0 fifth-edition
-name ranges; the collector does not re-validate name characters. The existing
-`known-differences.md` entry about name ranges concerns *supplementary
-characters Expat rejects*, the opposite direction; this is not covered.
-Minimal repro verified on macOS and Linux (node:24 Docker, `--network none`).
+**(c) Covered by `known-differences.md`.** Lines 16–17:
+
+> Saxes uses the XML 1.0 fifth-edition name ranges. Expat's older name tables
+> can reject names accepted by Saxes, including some supplementary characters.
+
+This is exactly the direction the fuzzing found: XML 1.0 fifth edition defines
+`NameStartChar` to include `[#xFDF0-#xFFFD]`, so U+FFFD is a valid name-start
+character there and Saxes accepts it, while Expat's older name tables reject
+the document. Minimal repro verified on macOS and Linux (node:24 Docker,
+`--network none`). If the owner decides to make this difference strict, this
+fixture becomes a regression test.
