@@ -9,9 +9,12 @@ node scripts/validate_node_fixture.mjs
 bash scripts/validate_java_fixture.sh
 # Or run the complete canonical suite:
 python scripts/validate.py
-actionlint .github/workflows/*.yml examples/*.yml
+actionlint -ignore 'property "workflow_(repository|sha)" is not defined' .github/workflows/*.yml examples/*.yml
 git diff --check
 ```
+
+The `actionlint` line matches CI, which pins actionlint 1.7.12. That version reports
+`job.workflow_repository` and `job.workflow_sha` as unknown properties, so the command ignores only those two.
 
 ## Branch and PR title rules
 
