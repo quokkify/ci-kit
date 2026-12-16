@@ -22,3 +22,47 @@ jobs:
           python --version
           python -m unittest discover -s tests/cli -p test_compare.py
           python tests/cli/compare_junit.py --self-check
+
+  candidate:
+    needs: reference
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "24"
+          - os: ubuntu-latest
+            node: "26"
+          - os: macos-15
+            node: "24"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund pnpm@10.32.1
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          node --version
+          python --version
+          pnpm --version
+          time pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Build and verify incremental compilation
+        run: |
+          pnpm build
+          pnpm build
+      - name: Check contracts
+        run: pnpm test
