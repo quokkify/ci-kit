@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pinned publisher installed by the privileged Allure Pages job with npm ci --ignore-scripts.",
   "dependencies": {
-    "@quokkify/allure-plugin-gh-pages": "0.2.0"
+    "@quokkify/allure-plugin-gh-pages": "0.2.1"
   }
 }
