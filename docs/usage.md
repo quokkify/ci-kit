@@ -7,7 +7,7 @@ Copy a small caller workflow from [`examples/`](../examples/) and replace comman
 ```yaml
 jobs:
   backend:
-    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v4.6.0
+    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v4.6.1
     with:
       working-directory: backend
       install-command: python -m pip install -e .[test]
@@ -38,7 +38,7 @@ For wide matrices, `dependency-cache-mode: warm` in one job and `restore` in the
 
 `deploy-gh-pages-subdir` in toolkit `v2.6.0` delegates exactly once to the immutable standalone [`quokkify/gh-pages-subdir-action`](https://github.com/quokkify/gh-pages-subdir-action) `v0.1.4` release (commit `816d85aa756f480457befb42168633cb6ccf09c7`) with unchanged inputs; this keeps existing input consumers stable. The standalone action validates workspace and destination paths, preserves sibling directories, keeps the token out of the remote URL and command arguments, and uses `--force-with-lease` with one concurrent-update retry. The caller must grant `contents: write`; normal branch protection and deployment policy remain the caller's responsibility. Use it for isolated paths such as `allure/pr-42`, not for replacing an entire Pages branch. New consumers can call the standalone root action directly.
 
-`allure-report` delegates exactly once to the immutable standalone [`quokkify/allure-report-action`](https://github.com/quokkify/allure-report-action) `v0.5.5` release (commit `00a2788fd72dce6727a3232104f770f659aeaccb`) while preserving the caller input contract. The wrapper defaults `source-artifacts-directory` to `auto`: complete colocated `ci-env-fragment.properties` provenance activates atomic per-job result merging and module attribution, while repositories without that contract keep their already-merged results. The standalone implementation creates module-scoped environments from the configurable `module-environment-label`, scopes each environment's variables to its authoritative provenance, writes badges and the PR summary, optionally exports the existing epic-based test-pyramid files, optionally publishes the HTML report, and creates or updates one marked PR comment when `pr-number` is set. Tests without `epic` metadata remain in overall totals: Playwright is classified as `E2E`, while otherwise unclassified results appear under `No epic assigned`. Public and private repositories use the same explicit `github-token` input and repository context; callers grant `pull-requests: write`, plus `contents: write` only when Pages publishing is enabled. Pages publishing is off by default so private repositories can still generate and comment the summary without a public Pages dependency.
+`allure-report` delegates exactly once to the immutable standalone [`quokkify/allure-report-action`](https://github.com/quokkify/allure-report-action) `v0.5.6` release (commit `00a2788fd72dce6727a3232104f770f659aeaccb`) while preserving the caller input contract. The wrapper defaults `source-artifacts-directory` to `auto`: complete colocated `ci-env-fragment.properties` provenance activates atomic per-job result merging and module attribution, while repositories without that contract keep their already-merged results. The standalone implementation creates module-scoped environments from the configurable `module-environment-label`, scopes each environment's variables to its authoritative provenance, writes badges and the PR summary, optionally exports the existing epic-based test-pyramid files, optionally publishes the HTML report, and creates or updates one marked PR comment when `pr-number` is set. Tests without `epic` metadata remain in overall totals: Playwright is classified as `E2E`, while otherwise unclassified results appear under `No epic assigned`. Public and private repositories use the same explicit `github-token` input and repository context; callers grant `pull-requests: write`, plus `contents: write` only when Pages publishing is enabled. Pages publishing is off by default so private repositories can still generate and comment the summary without a public Pages dependency.
 
 Call `junit-step-summary` with `if: always()` after a test step. It accepts one or more workspace-relative JUnit XML paths or `*`, `?`, and `**` globs (`**` must be a complete path segment), aggregates standard `testsuite`/`testsuites` documents, appends a Markdown table to `GITHUB_STEP_SUMMARY`, and exposes counts and duration as action outputs. It warns when no files match unless `fail-on-missing: "true"`. Literal prefixes prevent unrelated repository trees from being scanned. Directory depth, scanned entries, matched files, per-file bytes, and aggregate bytes are bounded; symlinks, traversal, DTD/entity declarations, malformed numbers, and unsafe file replacements are rejected. Python 3.9 or newer must be available on a POSIX runner. Deprecated CSP `cwd`/`variant` inputs are supported only as a migration bridge and cannot be mixed with the generic inputs.
 
@@ -59,8 +59,8 @@ The caller must grant `packages: write` when its registry requires it. Never pas
 ## Copier
 
 ```console
-copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.0 -d module=core
-copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.0 -d module=python
+copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.1 -d module=core
+copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.1 -d module=python
 cd my-project
 python -m pip install "git+https://github.com/quokkify/ci-kit@<release>"
 ci-kit update --repo . --to <release>
@@ -72,7 +72,7 @@ ci-kit update --repo . --to <release>
 - `codeql.yml` analyzes GitHub Actions plus the languages of the installed language modules (or `codeql_languages`) when the `security` module is installed with `codeql`;
 - `gitleaks.yml` scans both Git history and the current tree with a checksum-verified binary when the `security` module is installed with `gitleaks`;
 - `labels.yml` (present when the `labels` module is installed with `ci-kit add --module labels`) syncs the organization label manifest and an optional project `.github/labels.yml` on label edits, weekly, and on demand, without deleting unlisted labels (aliases still merge old labels into their target); a project `.github/labels.yml` must be a non-empty list and must not reuse a manifest name or alias;
-- `release.yml` calls the shared Release Please workflow with `release_flow: release-please`, and the branch-flow caller with `release_flow: branch`, when the `release` module is installed;
+- `release.yml` is the caller of the branch release flow (`dev` → `release/X.Y.Z` → `main`) when the `release` module is installed;
 - `allure-report.yml` securely consumes source-run `allure-results-*` artifacts and comments an Allure 3 report when the `allure` module is installed;
 - `.github/renovate.json` extends the selected organization presets when the `renovate` module is installed.
 
@@ -91,7 +91,7 @@ GH_TOKEN="$(gh auth token)" python scripts/update_copier_fleet.py --org quokkify
 gh workflow run copier-fleet-auto-update.yml --repo quokkify/ci-kit -f dry-run=true
 ```
 
-The first command creates or refreshes pull requests using the caller's token without copying it into repository or organization secrets. The second command starts the read-only audit and refreshes the badge. Use `--repo owner/repository` to target one consumer and `--template-ref REF` to test an explicit released template tag such as `v4.6.0`; arbitrary branches and commit SHAs are rejected by the generated self-service workflow. Omit `--public-only` locally when a private consumer is the target.
+The first command creates or refreshes pull requests using the caller's token without copying it into repository or organization secrets. The second command starts the read-only audit and refreshes the badge. Use `--repo owner/repository` to target one consumer and `--template-ref REF` to test an explicit released template tag such as `v4.6.1`; arbitrary branches and commit SHAs are rejected by the generated self-service workflow. Omit `--public-only` locally when a private consumer is the target.
 
 **Install a new module across the fleet.** `--add-module MODULE` (for example `labels`) adds a module to every managed repository instead of running a template update. Each repository must already be on the target release (`--template-ref`, default the latest tag); a repository whose `core` answers are at another ref is reported as `needs-update-first`. The updater runs `ci-kit add` in a clone and opens a pull request from the `ci-kit/add-MODULE` branch titled `chore(ci-kit): add MODULE module`; an open pull request on that branch is reused and its branch refreshed. Statuses: `up-to-date` (already installed), `needs-update-first`, `would-add` (`--dry-run`), `add-rejected` (detail lists the `CIK-ADD-*` codes) and `pull-request`. The flag cannot be combined with `--auto-merge` or `--merge-ready`; `rollout_copier_fleet.py --add-module MODULE` forwards it to the pilot and fanout stages.
 
@@ -215,9 +215,9 @@ Both source modes use thin generated callers. These core/Pages endpoints must ex
 
 When enabled, the action (v0.5.3) writes the pyramid snapshot and advisory gate files, emits a `Test pyramid (advisory)` warning annotation per tripped gate, appends the gate table to the job summary, and uploads the files as the `pyramid-snapshot` artifact. The gate check always exits zero, so it never fails the job. `pyramid-source-run-id` and `pyramid-head-sha` are derived from the verified source workflow run when left empty; set them only to override. `pyramid-policy-path` links a caller-repository policy file. No permissions beyond the existing report contract are added. See `examples/allure-pyramid.yml`.
 
-## Release Please
+## Releases
 
-Use [`examples/release-single.yml`](../examples/release-single.yml) for one product version or [`examples/release-components.yml`](../examples/release-components.yml) with the example [component config](../examples/release-please-components-config.json) and [manifest](../examples/release-please-components-manifest.json) for independent versions. Both rely on Conventional Commits. For the branch flow, use [`examples/release-branch.yml`](../examples/release-branch.yml). A push to `main` runs Release Please and creates or updates a release PR for user-facing `feat`/`fix` commits; merging that release PR creates the tag and GitHub Release. Chore-only commits intentionally do not create a release.
+Use [`examples/release-branch.yml`](../examples/release-branch.yml) for the branch release flow; it relies on Conventional Commits. A manual `Release` run on `dev` cuts `release/X.Y.Z` and opens the pull request `Release X.Y.Z` into `main` with the notes; merging it with a merge commit tags the release, creates the GitHub Release and back-merges the release into `dev`. The generated `docs/ci-kit.md` describes each step.
 
 ## Renovate
 

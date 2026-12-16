@@ -1,14 +1,10 @@
-"""Differential test: next_version agrees with the real release-please 17.6.0 on generated cases."""
+"""Differential test: next_version agrees with the frozen release-please 17.6.0 answers on generated cases."""
 
 from __future__ import annotations
 
 import itertools
 import json
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from types import MappingProxyType
@@ -22,7 +18,8 @@ from ci_kit.release.errors import NothingToRelease
 from ci_kit.release.version import next_version
 
 Q4J = ("feat", "fix", "deps", "docs", "perf", "refactor")
-HARNESS = ROOT / "tests/release_please_17_versioning.cjs"
+# The versions release-please 17.6.0 computed for parity_cases(), frozen in ci-kit 5.0.0.
+ORACLE = ROOT / "tests/fixtures/release-parity/release-please-17.6.0.json"
 TYPES = ["feat", "feature", "Feat", "fix", "deps(gradle)", "chore", "chore(deps)", "docs", "perf", "refactor",
          "revert", "ci", "test", "build", "style"]
 FORMS = ("{t}: a", "{t}!: a", "{t}: a\n\nBREAKING CHANGE: b", "{t}: a\n\nBREAKING-CHANGE: b")
@@ -92,46 +89,13 @@ def ours(case: dict) -> str | None:
 
 
 class ReleasePleaseParityTests(unittest.TestCase):
-    install_root: Path
-    temporary: tempfile.TemporaryDirectory
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.temporary = tempfile.TemporaryDirectory(prefix="release-please-17-parity-")
-        cls.addClassCleanup(cls.temporary.cleanup)
-        node, npm = shutil.which("node"), shutil.which("npm")
-        in_ci = os.environ.get("GITHUB_ACTIONS") == "true"
-        if node is None or npm is None:
-            if in_ci:
-                raise AssertionError("node and npm are required in CI")
-            raise unittest.SkipTest("node and npm are required for the release-please parity test")
-        cls.node = node
-        cls.install_root = Path(cls.temporary.name) / "release-please"
-        install = subprocess.run(
-            [npm, "install", "--prefix", str(cls.install_root), "--no-package-lock", "--ignore-scripts",
-             "release-please@17.6.0"],
-            capture_output=True, text=True, check=False,
-        )
-        if install.returncode != 0:
-            message = install.stderr or install.stdout
-            if in_ci:
-                raise AssertionError(f"npm install release-please@17.6.0 failed: {message}")
-            raise unittest.SkipTest(f"npm install release-please@17.6.0 failed: {message}")
-
     def test_generator_size(self) -> None:
         self.assertEqual(len(parity_cases()), 1112)
 
-    def test_version_py_matches_release_please(self) -> None:
+    def test_version_py_matches_frozen_release_please_17_6_0(self) -> None:
         cases = parity_cases()
-        cases_path = Path(self.temporary.name) / "cases.json"
-        cases_path.write_text(json.dumps(cases), encoding="utf-8")
-        result = subprocess.run(
-            [self.node, str(HARNESS), str(self.install_root / "node_modules/release-please"), str(cases_path)],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
-        expected = {row["id"]: row["version"] for row in json.loads(result.stdout)}
-        self.assertEqual(len(expected), len(cases))
+        expected = {row["id"]: row["version"] for row in json.loads(ORACLE.read_text(encoding="utf-8"))}
+        self.assertEqual(sorted(expected), [case["id"] for case in cases])
         mismatches = [(case["id"], expected[case["id"]], ours(case)) for case in cases
                       if expected[case["id"]] != ours(case)]
         self.assertEqual(mismatches[:20], [])

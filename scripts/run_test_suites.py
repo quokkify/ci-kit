@@ -18,6 +18,7 @@ EXCLUDED_SUITES: frozenset[str] = frozenset()
 
 
 SUITE_WEIGHTS: dict[str, int] = {
+    "test_v5_upgrade.py": 119,
     "test_ci_kit_update.py": 42,
     "test_modules_lifecycle.py": 30,
     "test_ci_kit_drift.py": 28,
@@ -27,7 +28,6 @@ SUITE_WEIGHTS: dict[str, int] = {
     "test_composite_actions.py": 12,
     "test_modules_render.py": 9,
     "test_release_notes_config.py": 7,
-    "test_release_parity.py": 8,
     "test_release_prepare.py": 30,
     "test_release_flow_cut_refresh.py": 35,
     "test_release_flow_guard_tag.py": 35,

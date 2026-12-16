@@ -1,4 +1,3 @@
-{% if release_flow == 'branch' -%}
 name: Release
 
 on:
@@ -97,34 +96,3 @@ jobs:
       client-id: {% raw %}${{ vars.RELEASE_APP_CLIENT_ID }}{% endraw %}
     secrets:
       RELEASE_APP_PRIVATE_KEY: {% raw %}${{ secrets.RELEASE_APP_PRIVATE_KEY }}{% endraw %}
-{% else -%}
-name: Release Please
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pull-requests: write
-
-concurrency:
-  group: release-please-{% raw %}${{ github.ref }}{% endraw %}
-  cancel-in-progress: false
-
-jobs:
-  release:
-    uses: quokkify/ci-kit/.github/workflows/release-please.yml@{{ toolkit_version }}
-    with:
-      mode: {{ release_mode }}
-{%- if release_mode == 'manifest' or release_mode == 'single' %}
-      config-file: .github/release-please/config.json
-      manifest-file: .github/release-please/manifest.json
-{%- endif %}
-{%- if release_mode == 'single' %}
-      config-backed-single: true
-{%- endif %}
-      enrich-release-notes: true
-      enrichment-script: .github/scripts/enrich_release_notes.py
-{% endif -%}

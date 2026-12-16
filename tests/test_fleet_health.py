@@ -233,10 +233,30 @@ class HealthTests(TestCase):
         result = API().collect()
         self.assertEqual(result["release_flow"], {"status": "observed", "flow": None, "signals": []})
 
-    def test_answers_without_the_flow_key_mean_release_please(self):
+    def test_answers_without_the_flow_key_mean_branch(self):
         api = API()
-        api.release_answers = "_commit: v2.0.0\n"
-        self.assertEqual(api.collect()["release_flow"], {"status": "observed", "flow": "release-please", "signals": []})
+        api.default_branch = "dev"
+        api.compare_status = "identical"
+        api.release_answers = "_commit: v5.0.0\n"
+        self.assertEqual(api.collect()["release_flow"], {"status": "observed", "flow": "branch", "signals": []})
+        self.assertTrue(any("/compare/" in call for call in api.calls))
+
+    def test_release_please_answer_is_unsupported(self):
+        api = API()
+        api.default_branch = "dev"
+        api.release_answers = "release_flow: release-please\n"
+        self.assertEqual(api.collect()["release_flow"], {"status": "observed", "flow": "release-please", "signals": [
+            {"signal": "release-flow-unsupported",
+             "detail": "release_flow: release-please is not supported since ci-kit 5.0.0 (CIK-REL-016)"}]})
+        self.assertFalse(any("/compare/" in call or "state=open" in call for call in api.calls))
+
+    def test_release_mode_without_flow_is_unsupported(self):
+        api = API()
+        api.default_branch = "dev"
+        api.release_answers = "_commit: v4.6.1\nrelease_mode: single\n"
+        self.assertEqual(api.collect()["release_flow"], {"status": "observed", "flow": "release-please", "signals": [
+            {"signal": "release-flow-unsupported",
+             "detail": "release_flow: release-please is not supported since ci-kit 5.0.0 (CIK-REL-016)"}]})
         self.assertFalse(any("/compare/" in call or "state=open" in call for call in api.calls))
 
     def test_branch_flow_on_main_default_is_a_signal(self):

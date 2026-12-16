@@ -91,9 +91,12 @@ evidence) and the last automation PR; inventory columns stay in the JSON report.
 Untrusted text is neutralized with HTML entities in prose and table cells and
 with `<pre>` blocks for raw errors, so no backslash escapes show.
 
-Repositories whose `.copier-answers.release.yml` sets `release_flow: branch`
-(the `dev → release/X.Y.Z → main` flow; a missing key means `release-please`)
-get four release-flow signals, read at the default revision and recorded under
+Repositories with a `.copier-answers.release.yml` run the `dev → release/X.Y.Z → main`
+flow. Since ci-kit 5.0.0 the answers have no `release_flow` key, and a missing key
+means `branch`. Answers that still say another `release_flow`, or carry
+`release_mode` without `release_flow`, describe the removed Release Please flow and
+get one signal, `release-flow-unsupported` ([CIK-REL-016](errors/CIK-REL-016.md)).
+Branch-flow repositories get four release-flow signals, read at the default revision and recorded under
 `release_flow` in the JSON report: `default-branch-not-dev` (the default
 branch is not `dev`; run `scripts/migrate_release_flow.py`),
 `main-not-ancestor-of-dev` (`main` is ahead of or diverged from `dev`, so a

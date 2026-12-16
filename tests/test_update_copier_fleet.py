@@ -1207,6 +1207,18 @@ class LegacyAnswersExitTests(TestCase):
             self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=destination, check=True, capture_output=True, text=True).stdout.strip(), base)
             self.assertEqual(subprocess.run(["git", "--git-dir", str(bare), "branch", "--list"], check=True, capture_output=True, text=True).stdout.split(), ["*", "main"])
 
+    def test_release_please_refusal_says_to_migrate_first(self) -> None:
+        detail = ("ci-kit update failed: CIK-UPDATE-001: copier update failed: jinja2.exceptions.FilterArgumentError: "
+                  "CIK-REL-016: the Release Please flow is not supported since ci-kit 5.0.0")
+        facts = fleet.attention_facts(fleet.Result("quokkify/example", "failed", detail), None)
+        self.assertEqual([fact.bucket for fact in facts], ["failed"])
+        self.assertEqual(facts[0].happened, "Update refused: the release answers still name the Release Please flow (CIK-REL-016); nothing pushed.")
+        self.assertIn("**Migrate** the repository to the branch flow with ci-kit v4.6.x first", facts[0].step)
+        self.assertIn("docs/errors/CIK-REL-016.md", facts[0].step)
+        self.assertNotIn("Re-run", facts[0].step)
+        other = fleet.attention_facts(fleet.Result("quokkify/example", "failed", "boom"), None)
+        self.assertIn("**Re-run**", other[0].step)
+
     def test_refused_legacy_fails_the_run_and_needs_attention(self) -> None:
         result = fleet.Result("quokkify/example", "legacy-refused", "CIK-CORE-030: legacy answers still render files")
         facts = fleet.attention_facts(result, None)
@@ -1537,8 +1549,19 @@ class ModuleUpdateRunnerTests(TestCase):
     def test_nonzero_exit_reports_finding_codes(self) -> None:
         payload = {"ref": "v3.1.0", "modules": [], "findings": [{"code": "CIK-UPDATE-001", "module": "core", "message": "x", "path": None}, {"code": "CIK-DRIFT-001", "module": "java", "message": "y", "path": None}]}
         with mock.patch.object(fleet, "run", side_effect=self.fake(1, payload)):
-            with self.assertRaisesRegex(fleet.FleetUpdateError, "CIK-UPDATE-001, CIK-DRIFT-001"):
+            with self.assertRaises(fleet.FleetUpdateError) as raised:
                 fleet.run_ci_kit_update(Path("/repo"), "v3.1.0", env={})
+        self.assertEqual(str(raised.exception), "ci-kit update failed: CIK-UPDATE-001: x; CIK-DRIFT-001: y")
+
+    def test_nonzero_exit_reason_carries_the_refusal_message(self) -> None:
+        message = "copier update failed: CIK-REL-016: release_flow: release-please is not supported in ci-kit 5"
+        payload = {"ref": "v5.0.0", "modules": [{"module": "core"}],
+                   "findings": [{"code": "CIK-UPDATE-001", "module": "release", "message": message + "\n  ",
+                                 "path": ".copier-answers.release.yml"}, {"message": "no code"}]}
+        with mock.patch.object(fleet, "run", side_effect=self.fake(1, payload)):
+            with self.assertRaises(fleet.FleetUpdateError) as raised:
+                fleet.run_ci_kit_update(Path("/repo"), "v5.0.0", env={})
+        self.assertEqual(str(raised.exception), f"ci-kit update failed: CIK-UPDATE-001: {message}")
 
     def test_nonzero_exit_without_report_is_still_an_error(self) -> None:
         completed = subprocess.CompletedProcess([], 2, "", "boom")
@@ -1851,6 +1874,13 @@ class FleetReportTests(TestCase):
         self.assertIn("**Merge** the open back-merge PR, or open one from back-merge/vX.Y.Z (an empty commit on top of the release commit) with a merge commit.", rows[0])
         self.assertIn("**Merge** or close it; a release in flight blocks the next cut.", rows[0])
         self.assertIn("**Fix** its checks or conflict; auto-merge completes it.", rows[0])
+
+    def test_unsupported_release_flow_fact(self) -> None:
+        facts = fleet.release_flow_facts({"release_flow": {"status": "observed", "signals": [
+            {"signal": "release-flow-unsupported",
+             "detail": "release_flow: release-please is not supported since ci-kit 5.0.0 (CIK-REL-016)"}]}})
+        self.assertEqual(len(facts), 1)
+        self.assertIn("CIK-REL-016", facts[0].happened)
 
     def test_release_flow_ranks_after_failing_default_branch_ci(self) -> None:
         health = {**self.flow_health([{"signal": "default-branch-not-dev", "detail": "x"}]),

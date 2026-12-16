@@ -175,23 +175,25 @@ def release_flow_signals(request: Callable[[str], Any], repository: str, default
         answers = yaml.safe_load(base64.b64decode("".join(content["content"].split()), validate=True).decode("utf-8"))
         if not isinstance(answers, dict):
             raise HealthUnavailable("release answers unavailable")
-        flow = answers.get("release_flow", "release-please")
+        # An absent answer is the branch flow (ci-kit 5.0.0 dropped the question); release_mode alone is Release Please.
+        flow = answers.get("release_flow", "release-please" if "release_mode" in answers else "branch")
         if not isinstance(flow, str):
             raise HealthUnavailable("release flow answer unavailable")
+        if flow != "branch":
+            return {"status": "observed", "flow": flow, "signals": [{"signal": "release-flow-unsupported", "detail": f"release_flow: {flow} is not supported since ci-kit 5.0.0 (CIK-REL-016)"}]}
         signals: list[dict[str, Any]] = []
-        if flow == "branch":
-            if default_branch != branch_model.DEV:
-                signals.append({"signal": "default-branch-not-dev", "detail": f"default branch is {default_branch}, not {branch_model.DEV}"})
-            # 404 (None): a flow branch is missing; default-branch-not-dev carries that case.
-            comparison = request(f"repos/{repository}/compare/{branch_model.DEV}...{branch_model.MAIN}")
-            if comparison is not None:
-                status = comparison.get("status") if isinstance(comparison, dict) else None
-                if not isinstance(status, str):
-                    raise HealthUnavailable("branch comparison unavailable")
-                if status not in {"behind", "identical"}:
-                    signals.append({"signal": "main-not-ancestor-of-dev", "detail": f"{branch_model.MAIN} is {status} relative to {branch_model.DEV}"})
-            signals.extend(stale_pull_requests(request, repository, branch_model.MAIN, branch_model.RELEASE_PREFIX, RELEASE_PR_MAX_AGE_HOURS, "stale-release-pull-request", "release", now))
-            signals.extend(stale_pull_requests(request, repository, branch_model.DEV, branch_model.BACK_MERGE_PREFIX, BACK_MERGE_PR_MAX_AGE_HOURS, "stale-back-merge-pull-request", "back-merge", now))
+        if default_branch != branch_model.DEV:
+            signals.append({"signal": "default-branch-not-dev", "detail": f"default branch is {default_branch}, not {branch_model.DEV}"})
+        # 404 (None): a flow branch is missing; default-branch-not-dev carries that case.
+        comparison = request(f"repos/{repository}/compare/{branch_model.DEV}...{branch_model.MAIN}")
+        if comparison is not None:
+            status = comparison.get("status") if isinstance(comparison, dict) else None
+            if not isinstance(status, str):
+                raise HealthUnavailable("branch comparison unavailable")
+            if status not in {"behind", "identical"}:
+                signals.append({"signal": "main-not-ancestor-of-dev", "detail": f"{branch_model.MAIN} is {status} relative to {branch_model.DEV}"})
+        signals.extend(stale_pull_requests(request, repository, branch_model.MAIN, branch_model.RELEASE_PREFIX, RELEASE_PR_MAX_AGE_HOURS, "stale-release-pull-request", "release", now))
+        signals.extend(stale_pull_requests(request, repository, branch_model.DEV, branch_model.BACK_MERGE_PREFIX, BACK_MERGE_PR_MAX_AGE_HOURS, "stale-back-merge-pull-request", "back-merge", now))
         return {"status": "observed", "flow": flow, "signals": signals}
     except Exception:
         return unknown("release-flow evidence unavailable")

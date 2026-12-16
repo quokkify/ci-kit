@@ -21,7 +21,7 @@ export TOOLKIT_REF="$(gh release view --repo quokkify/ci-kit --json tagName --jq
 echo "$TOOLKIT_REF"
 ```
 
-Always use a released tag such as `v4.6.0`. Do not generate production files from `main` or `HEAD`.
+Always use a released tag such as `v4.6.1`. Do not generate production files from `main` or `HEAD`.
 
 ## 1. Create a new project from the template
 
@@ -38,7 +38,7 @@ for module in core python security release renovate; do
 done
 ```
 
-Copier asks the questions of each module, such as the project name (`core`), the component directories (language modules), CodeQL and Gitleaks (`security`), the Release Please mode (`release`), or the Renovate presets (`renovate`).
+Copier asks the questions of each module, such as the project name (`core`), the component directories (language modules), CodeQL and Gitleaks (`security`), the version files and publish workflow (`release`), or the Renovate presets (`renovate`).
 
 Then create the GitHub repository:
 

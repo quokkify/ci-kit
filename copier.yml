@@ -10,24 +10,26 @@ _exclude:
     {% if (_copier_conf.answers_file | string) == '.copier-answers.yml' %}
     {{ _copier_conf['__legacy_answers_refused__'] | mandatory('CIK-CORE-030: legacy answers (.copier-answers.yml) cannot be updated by ci-kit v4; see docs/errors/CIK-CORE-030.md') }}
     {% endif %}
+  # ci-kit 5.0.0 has no Release Please flow. Copier keeps rendering with the last answer of a removed
+  # question, so release answers that still say release-please would switch the flow without a word;
+  # refuse before Copier writes anything.
+  - >-
+    {% if module == 'release' and ((release_flow is defined and release_flow != 'branch') or (release_flow is not defined and release_mode is defined)) %}
+    {{ _copier_conf['__release_please_refused__'] | mandatory('CIK-REL-016: the Release Please flow is not supported since ci-kit 5.0.0; move to release_flow: branch with ci-kit v4.6.x first, see docs/errors/CIK-REL-016.md') }}
+    {% endif %}
   # The security module renders each workflow only when its flag is set.
   - "{% if module == 'security' and not codeql %}.github/workflows/codeql.yml{% endif %}"
   - "{% if module == 'security' and not gitleaks %}.github/workflows/gitleaks.yml{% endif %}"
-  # The release-branch flow has no Release Please configuration.
-  - "{% if module == 'release' and release_flow == 'branch' %}.github/release-please{% endif %}"
 
 # Written once when the project is generated, then owned by the project.
 # The modules ship a starter README and a minimal Renovate config; real
 # projects rewrite the README and extend the Renovate config with their own
 # managers and rules, so a later `copier update` must not overwrite either.
 # Toolkit-owned Renovate policy reaches these projects through the shared
-# preset in `extends`, not by rewriting the file. The release module renders
-# the release-please starter files.
+# preset in `extends`, not by rewriting the file.
 _skip_if_exists:
   - /README.md
   - .github/renovate.json
-  - .github/release-please/config.json
-  - .github/release-please/manifest.json
   - .github/pull_request_template.md
 
 module:
@@ -48,8 +50,8 @@ toolkit_version:
   help: Immutable ci-kit SemVer tag used by generated workflows.
   # Fresh copies use the selected immutable template tag, including Copier's
   # automatic latest-tag selection. Existing answers still take precedence.
-  default: "{{ _copier_answers.get('_commit', '') if (_copier_answers.get('_commit', '') | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) else 'v4.6.0' }}"
-  validator: "{% if not (toolkit_version | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) %}Use an exact tag such as v4.6.0{% endif %}"
+  default: "{{ _copier_answers.get('_commit', '') if (_copier_answers.get('_commit', '') | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) else 'v4.6.1' }}"
+  validator: "{% if not (toolkit_version | regex_search('^v[0-9]+\\.[0-9]+\\.[0-9]+$')) %}Use an exact tag such as v4.6.1{% endif %}"
 
 java_components:
   when: "{{ module == 'java' }}"
@@ -299,24 +301,16 @@ allure_group_by:
     {% if label is not string or not (label | trim) %}Every allure_group_by entry must be a non-empty string.{% endif %}
     {% endfor %}
     {% endif %}
-release_flow:
-  type: str
-  help: "Release flow: release-please for the Release Please pull request on main, branch for release branches cut from dev."
-  default: release-please
-  choices:
-    - release-please
-    - branch
-  when: "{{ module == 'release' }}"
 release_bump_minor_pre_major:
   type: bool
   help: Bump the minor version, not the major, for a breaking change before 1.0.0.
   default: true
-  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  when: "{{ module == 'release' }}"
 release_types:
   type: yaml
   help: Conventional Commit types that make a release on their own (a breaking change always does).
   default: [feat, fix, deps, perf, refactor, revert, chore]
-  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  when: "{{ module == 'release' }}"
   validator: >-
     {% if release_types is string or release_types is mapping or release_types is not sequence %}
     release_types must be a YAML list of Conventional Commit types.
@@ -337,7 +331,7 @@ release_version_files:
   type: yaml
   help: "Files the release writes its version into, as a list of {path, kind} with kind plain or annotated."
   default: []
-  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  when: "{{ module == 'release' }}"
   validator: >-
     {% if release_version_files is string or release_version_files is mapping or release_version_files is not sequence %}
     release_version_files must be a YAML list of {path, kind} mappings.
@@ -356,7 +350,7 @@ release_publish_workflow:
   type: str
   help: The repository's own workflow that publishes a release (for example .github/workflows/publish.yml); empty for none.
   default: ""
-  when: "{{ module == 'release' and release_flow == 'branch' }}"
+  when: "{{ module == 'release' }}"
   validator: >-
     {% if release_publish_workflow and (not (release_publish_workflow | regex_search('^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$')) or '\n' in release_publish_workflow) %}
     release_publish_workflow must be empty or a workflow file under .github/workflows such as .github/workflows/publish.yml.
@@ -368,7 +362,7 @@ release_publish_permissions:
   help: GITHUB_TOKEN permissions of the publish job, as a mapping of scope to read, write or none.
   default:
     contents: read
-  when: "{{ module == 'release' and release_flow == 'branch' and release_publish_workflow }}"
+  when: "{{ module == 'release' and release_publish_workflow }}"
   validator: >-
     {% set allowed_scopes = ['actions', 'attestations', 'checks', 'contents', 'deployments', 'discussions', 'id-token', 'issues', 'packages', 'pages', 'pull-requests', 'security-events', 'statuses'] %}
     {% if release_publish_permissions is not mapping %}
@@ -384,14 +378,6 @@ release_publish_permissions:
     {% endif %}
     {% endfor %}
     {% endif %}
-release_mode:
-  type: str
-  help: "Release Please mode: single for one version, manifest for independently versioned components."
-  default: single
-  choices:
-    - single
-    - manifest
-  when: "{{ module == 'release' and release_flow == 'release-please' }}"
 
 renovate_config_repository:
   when: "{{ module == 'renovate' }}"
