@@ -1,3 +1,5 @@
+import { compareNames, strip } from "./text.js";
+
 export function parts(value: string, name: string): string[] {
   const path = value.split("/");
   if (!value || value.startsWith("/") || path.includes("..") || /[\\\0]/.test(value)) {
@@ -28,6 +30,15 @@ function match(pattern: string[], path: string[], star: string, accepts: (p: str
   let i = 0, j = 0, retry = -1, start = 0;
   while (j < path.length) {
     if (pattern[i] === star) {
+      // Python compiles a terminal ** to .* without DOTALL.
+      if (star === "**" && i === pattern.length - 1) {
+        if (!path.slice(j).some(part => part.includes("\n"))) return true;
+        if (retry < 0) return false;
+        // An earlier **/ can absorb the newline before a later literal match.
+        i = retry;
+        j = ++start;
+        continue;
+      }
       retry = ++i;
       start = j;
     } else if (i < pattern.length && accepts(pattern[i], path[j])) {
@@ -48,7 +59,7 @@ function segment(pattern: string, name: string) {
 }
 
 export function plan(raw: string) {
-  const lines = raw.split(/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/).map(s => s.trim()).filter(Boolean);
+  const lines = raw.split(/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/).map(strip).filter(Boolean);
   if (!lines.length) throw new Error("junit-paths must contain at least one non-empty path or glob");
   if (lines.length > 64) throw new Error("junit-paths must not contain more than 64 entries");
   const patterns = lines.map(compile);
@@ -62,6 +73,6 @@ export function plan(raw: string) {
   }
   const roots = [...grouped.values()].filter(child => ![...grouped.values()].some(parent =>
     parent !== child && parent.depth >= child.depth && parent.root.every((s, i) => child.root[i] === s)
-  )).sort((a, b) => a.root.length - b.root.length || Buffer.compare(Buffer.from(a.root.join("/")), Buffer.from(b.root.join("/"))));
+  )).sort((a, b) => a.root.length - b.root.length || compareNames(a.root.join("\0"), b.root.join("\0")));
   return { roots, matches: (path: string[]) => patterns.some(p => match(p, path, "**", segment)) };
 }

@@ -96,9 +96,56 @@ def cases() -> Iterator[Case]:
         {FILE: b"<testsuites>" + huge + fractions + b"</testsuites>"},
         ("1", total, total, "0", "0", "0", "0.300000000000000001", "false"),
     )
+    yield from encoding_cases()
     yield from collector_cases()
     yield from scan_cases()
     yield from legacy_cases()
+
+
+def encoding_cases() -> Iterator[Case]:
+    for marker in ("<!DOCTYPE", "<!ENTITY"):
+        for context, text in (("comment", f"<!-- {marker} -->"), ("cdata", f"<![CDATA[{marker}]]>")):
+            xml = f'<testsuite tests="1">{text}</testsuite>'
+            yield Case(f"wide-{context}-{marker}", {FILE: xml.encode("utf-16")}, ONE)
+            yield Case(f"ascii-{context}-{marker}", {FILE: xml.encode()}, error=b"DTD and entity")
+    for declared, encoding, content, ok in (
+        ("UTF-8", "utf-8-sig", "é", True),
+        ("UTF-16", "utf-16", "é", True),
+        ("UTF-16LE", "utf-16le", "é", True),
+        ("UTF-16BE", "utf-16be", "é", True),
+        ("UTF-16LE", "utf-16be", "x", False),
+        ("UTF-8", "utf-16", "x", False),
+        ("UTF-8", "utf-16le", "x", False),
+        ("UTF-16", "utf-8-sig", "x", False),
+        ("utf8", "utf-8", "ascii", True),
+        ("utf8", "utf-8", "é", False),
+        ("us-ascii", "utf-8", "ascii", True),
+        ("US-ASCII", "latin-1", "é", False),
+        ("latin-1", "latin-1", "é", True),
+        ("ISO-8859-1", "latin-1", "é", True),
+    ):
+        xml = f'<?xml version="1.0" encoding="{declared}"?><testsuite tests="1">{content}</testsuite>'
+        yield Case(f"declaration-{declared}-{encoding}-{ok}", {FILE: xml.encode(encoding)},
+                   ONE if ok else None, error=b"invalid XML")
+    # 0x85 maps to whitespace in ISO-8859-1 and an ellipsis in Windows-1252.
+    yield Case("latin1-nel", {FILE: b'<?xml version="1.0" encoding="ISO-8859-1"?><testsuite tests="1" time="\x850"/>'}, ONE)
+    yield Case("invalid-byte", {FILE: b'<testsuite tests="1">\xff</testsuite>'}, error=b"invalid XML")
+    yield Case("xml-1.0-chars", {FILE: b'<?xml version="1.1"?><testsuite tests="1">&#1;</testsuite>'},
+               error=b"invalid XML")
+    yield Case("duration-nel", {FILE: b'<testsuite tests="1" time="&#x85;0"/>'}, ONE)
+    yield Case("duration-bom", {FILE: b'<testsuite tests="1" time="&#xfeff;0"/>'}, error=b"finite non-negative")
+    yield Case("pattern-bom", {FILE: REPORT}, ZERO, {"JUNIT_PATHS": "\ufeff" + FILE})
+    yield Case("pattern-separator", {FILE: REPORT}, ONE, {"JUNIT_PATHS": "\x1f" + FILE + "\x1f"})
+    yield Case("terminal-lf", {"test-results/a\nb.xml": REPORT}, ZERO, {"JUNIT_PATHS": "test-results/**"})
+    yield Case("terminal-lf-retry", {"a/x\ny/a/file.xml": REPORT}, ONE, {"JUNIT_PATHS": "**/a/**"})
+    yield Case("nonterminal-lf", {"test-results/a\nb/file.xml": REPORT}, ONE)
+    if sys.platform.startswith("linux"):
+        yield Case("raw-file", {"test-results/\udcff.xml": REPORT, "test-results/\ufffd.xml": REPORT}, TWO)
+        yield Case("raw-directory", {"test-results/\udcfe/a\udc80.xml": REPORT}, ONE,
+                   {"JUNIT_PATHS": "test-results/?/a?.xml"})
+        yield Case("raw-diagnostic", {"test-results/\udcfe/bad.xml": b"<testsuite/>"}, error=b"no testcase")
+        yield Case("raw-sort", {"test-results/\udcff.xml": b"<testcase/>",
+                                "test-results/\ufffd.xml": b"<testsuite/>"}, error=b"root element")
 
 
 def collector_cases() -> Iterator[Case]:
@@ -289,6 +336,16 @@ def parse_output(case: Case, data: bytes) -> dict[str, bytes]:
     return values
 
 
+def same_diagnostic(expected: bytes, actual: bytes) -> bool:
+    # Preserve the source and category. Only the XML parser's detail may vary.
+    prefix, marker, _ = expected.rpartition(b": invalid XML: ")
+    if not marker:
+        return expected == actual
+    detail = actual.removeprefix(prefix + marker)
+    return (detail != actual and detail.endswith(b"\n") and bool(detail.strip())
+            and detail.count(b"\n") == 1 and b"\r" not in detail)
+
+
 def compare_case(case: Case, candidate: list[str]) -> None:
     reference = invoke(case, REFERENCE)
     actual = invoke(case, candidate)
@@ -299,7 +356,7 @@ def compare_case(case: Case, candidate: list[str]) -> None:
         require(case, not actual.output and not actual.summary, "writes")
         require(case, case.error in reference.stderr and reference.stderr.count(b"\n") == 1,
                 "reference diagnostics")
-        require(case, not reference.stdout and not actual.stdout and actual.stderr == reference.stderr,
+        require(case, not reference.stdout and not actual.stdout and same_diagnostic(reference.stderr, actual.stderr),
                 "diagnostics")
         return
 
@@ -308,6 +365,7 @@ def compare_case(case: Case, candidate: list[str]) -> None:
     for key, value in zip(KEYS, case.expected, strict=True):
         require(case, expected[key] == value.encode(), f"reference {key}")
         require(case, values[key] == expected[key], key)
+    require(case, actual.output == reference.output, "output bytes")
     title = case.inputs.get("TITLE", DEFAULTS["TITLE"])
     suffix = " (failures)" if expected["has-failures"] == b"true" else ""
     row = "| " + " | ".join(case.expected[:-1]) + "s |\n"

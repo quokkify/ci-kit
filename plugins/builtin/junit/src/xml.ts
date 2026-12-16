@@ -1,3 +1,4 @@
+import { strip } from "./text.js";
 import { Decimal } from "decimal.js";
 import { SaxesParser, type SaxesTagNS } from "saxes";
 
@@ -41,7 +42,7 @@ function duration(raw: string | undefined, name: string) {
   if (!raw) return new Seconds(0);
   if ([...raw].length > 64) throw new Error(name + " is too long");
   const normalized = /[^\x00-\x7f]/.test(raw) ? raw.replace(/\p{Nd}/gu, decimalDigit) : raw;
-  const text = normalized.trim().replaceAll("_", "");
+  const text = strip(normalized).replaceAll("_", "");
   const bound = name + " must be finite, non-negative, and at most 315576000";
   if (/^[+-]?(?:s?nan\d*|inf(?:inity)?)$/i.test(text)) throw new Error(bound);
   const match = /^[+-]?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text);
@@ -88,77 +89,70 @@ function aggregate(suite: Suite, depth = 0): Stats {
   return result;
 }
 
-function decode(raw: Buffer) {
-  const prefix = raw.length >= 2 ? raw.readUInt16BE(0) : 0;
-  let encoding = "utf-8";
-  if (prefix === 0xfffe || prefix === 0x3c00) encoding = "utf-16le";
-  if (prefix === 0xfeff || prefix === 0x003c) encoding = "utf-16be";
-  if (encoding === "utf-8") {
-    const declaration = /^<\?xml\s+[^?]*encoding\s*=\s*["']([^"']+)["']/i.exec(raw.toString("latin1", 0, 512));
-    if (declaration) encoding = declaration[1].toLowerCase();
-  }
-  try {
-    return new TextDecoder(encoding, { fatal: true }).decode(raw);
-  } catch {
-    throw new Error("invalid XML: not well-formed (invalid token): line 1, column 0");
-  }
+function declaration(text: string): string | undefined {
+  if (!/^\uFEFF?<\?xml\s/.test(text)) return undefined;
+  const end = text.indexOf("?>");
+  if (end < 0) throw new Error("invalid XML: incomplete declaration");
+  return /\sencoding\s*=\s*["']([^"']+)["']/i.exec(text.slice(0, end))?.[1].toLowerCase();
 }
 
-function xmlError(xml: string, position: number, message: string) {
-  let index = position;
-  let reason = "not well-formed (invalid token)";
-  if (message.includes("duplicate attribute")) {
-    reason = "duplicate attribute";
-    const tag = xml.lastIndexOf("<", position);
-    const names = new Set<string>();
-    for (const attr of xml.slice(tag, position).matchAll(/\s+([^\s=]+)\s*=\s*(?:"[^"]*"|'[^']*')/g)) {
-      if (names.has(attr[1])) {
-        index = tag + attr.index! + attr[0].indexOf(attr[1]);
-        break;
-      }
-      names.add(attr[1]);
+function decode(raw: Buffer) {
+  // The reference scans bytes, so ASCII markers inside UTF-16 comments and
+  // CDATA are harmless. Actual UTF-16 DTDs are rejected by the parser below.
+  const bytes = raw.toString("latin1");
+  if (/<!DOCTYPE|<!ENTITY/i.test(bytes)) throw new Error("DTD and entity declarations are not accepted");
+  const prefix = raw.length >= 2 ? raw.readUInt16BE(0) : 0;
+  const wide = prefix === 0xfffe || raw[1] === 0 ? "utf-16le"
+    : prefix === 0xfeff || raw[0] === 0 ? "utf-16be" : undefined;
+  const mismatch = "invalid XML: encoding specified in XML declaration is incorrect";
+  function strict(encoding: string) {
+    try {
+      return new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(raw);
+    } catch {
+      throw new Error("invalid XML: invalid byte sequence");
     }
-  } else if (message.includes("unbound namespace prefix")) {
-    reason = "unbound prefix";
-    index = xml.lastIndexOf("<", position);
-  } else if (message.includes("only one root")) {
-    reason = "junk after document element";
-    index = xml.lastIndexOf("<", position);
-  } else if (message.includes("text data outside of root") && xml.lastIndexOf(">", position) >= 0) {
-    reason = "junk after document element";
-    const end = xml.lastIndexOf(">", position) + 1;
-    index = end + xml.slice(end).search(/\S/);
-  } else if (message.includes("unexpected close tag")) {
-    reason = "mismatched tag";
-    index = xml.lastIndexOf("</", position) + 2;
-  } else if (message.includes("undefined entity")) {
-    reason = "undefined entity";
-    index = xml.lastIndexOf("&", position);
-  } else if (message.includes("unclosed tag") || message.includes("document must contain")) {
-    const start = xml.lastIndexOf("<");
-    if (start > xml.lastIndexOf(">")) {
-      reason = "unclosed token";
-      index = start;
-    } else reason = "no element found";
-  } else if (message.includes("text data outside of root") && xml.indexOf(">") < 0) {
-    reason = "syntax error";
-    index = 0;
-  } else index = Math.max(0, position - 1);
-  const lines = xml.slice(0, index).split(/\r\n?|\n/);
-  throw new Error("invalid XML: " + reason + ": line " + lines.length + ", column " + [...lines.at(-1)!].length);
+  }
+  if (wide) {
+    const xml = strict(wide);
+    const declared = declaration(xml);
+    if (declared && declared !== "utf-16" && declared !== wide) throw new Error(mismatch);
+    return xml;
+  }
+  const bom = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+  const body = bom ? bytes.slice(3) : bytes;
+  const declared = declaration(body) ?? "utf-8";
+  switch (declared) {
+    case "utf-8": return strict("utf-8");
+    case "iso-8859-1":
+    case "latin-1":
+    case "latin1":
+      // WHATWG TextDecoder aliases Latin-1 to Windows-1252.
+      return body;
+    case "ascii":
+    case "us-ascii":
+    case "utf8": // pyexpat's single-byte fallback only maps ASCII here.
+      if (/[^\x00-\x7f]/.test(body)) throw new Error("invalid XML: invalid byte sequence");
+      return body;
+    case "utf-16":
+    case "utf-16le":
+    case "utf-16be":
+      throw new Error(mismatch);
+    default: throw new Error("invalid XML: unsupported encoding");
+  }
 }
 
 // Keep only the suite hierarchy and fallback testcase fields. Never retain
 // output text, stack traces or arbitrary XML nodes. Validate even ignored XML.
 function parse(xml: string): Stats {
-  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("DTD and entity declarations are not accepted");
-  const parser = new SaxesParser({ xmlns: true });
+  const parser = new SaxesParser({ xmlns: true, defaultXMLVersion: "1.0", forceXMLVersion: true });
   const stack: { suite?: Suite, item?: Case }[] = [];
   let root: Suite | undefined;
   let rootName = "";
   let current: Suite | undefined;
   parser.on("doctype", () => { throw new Error("DTD and entity declarations are not accepted"); });
-  parser.on("error", error => xmlError(xml, parser.position, error.message));
+  parser.on("error", () => {
+    throw new Error("invalid XML: malformed document at line " + parser.line + ", column " + parser.column);
+  });
   parser.on("opentag", (tag: SaxesTagNS) => {
     const parent = stack.at(-1);
     const attrs = tag.attributes;

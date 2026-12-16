@@ -98,15 +98,17 @@ test("rejects a switched directory on entry and ascent and restores cwd", async 
   }
 });
 
-test("rejects a symlink root, workdir or literal prefix", async t => {
+test("resolves the workspace and rejects a symlink workdir or literal prefix", async t => {
   const { symlink } = await import("node:fs/promises");
   const workspace = await mkdtemp(join(tmpdir(), "junit-links-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const link = join(workspace, "link");
   await symlink(workspace, link);
   const original = process.cwd();
+  await writeFile(join(workspace, "unit.xml"), '<testsuite tests="3"/>');
+  const summary = await collectJUnit({ workspace: link, env: { JUNIT_PATHS: "*.xml" } });
+  assert.equal(summary.tests, "3");
   for (const input of [
-    { workspace: link, env: {} },
     { workspace, env: { WORKING_DIRECTORY: "link" } },
     { workspace, env: { JUNIT_PATHS: "link/*.xml" } },
   ]) {
@@ -131,4 +133,81 @@ test("worker threads cannot change the collector cwd", async () => {
   const worker = new Worker(new URL("data:text/javascript," + encodeURIComponent(source)));
   const [message] = await once(worker, "message");
   assert.match(message, /requires a POSIX main thread/);
+});
+
+test("the scan stops on the first excess entry and closes the stream", async t => {
+  const { Dir } = await import("node:fs");
+  const workspace = await mkdtemp(join(tmpdir(), "junit-limit-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  for (let i = 0; i < 32; i++) await writeFile(join(workspace, String(i)), "");
+  const read = t.mock.method(Dir.prototype, "readSync");
+  const close = t.mock.method(Dir.prototype, "closeSync");
+  await assert.rejects(collectJUnit({ workspace, env: { JUNIT_PATHS: "*", MAX_SCAN_ENTRIES: "2" } }),
+    { code: 2, message: /max-scan-entries=2/ });
+  assert.equal(read.mock.callCount(), 3);
+  assert.equal(close.mock.callCount(), 1);
+});
+
+test("collection tolerates a deleted or unreadable starting directory", async t => {
+  const { mkdir, chmod, rmdir, realpath } = await import("node:fs/promises");
+  const root = await realpath(await mkdtemp(join(tmpdir(), "junit-cwd-")));
+  const original = process.cwd();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "suite.xml"), '<testsuite tests="7"/>');
+  for (const mode of ["deleted", "execute-only"]) {
+    const start = join(root, mode);
+    await mkdir(start);
+    try {
+      process.chdir(start);
+      process.cwd(); // prime Node's cache before removing the directory
+      if (mode === "deleted") await rmdir(start);
+      else await chmod(start, 0o100);
+      const summary = await collectJUnit({ workspace: root, env: { JUNIT_PATHS: "*.xml" } });
+      assert.equal(summary.tests, "7");
+      assert.equal(process.cwd(), mode === "deleted" ? "/" : start);
+    } finally {
+      process.chdir(original);
+      if (mode !== "deleted") await chmod(start, 0o700);
+    }
+  }
+});
+
+test("failed cwd restoration falls back to / and preserves the walk error", async t => {
+  const root = await mkdtemp(join(tmpdir(), "junit-restore-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = process.cwd();
+  const chdir = process.chdir.bind(process);
+  for (const failure of ["restore", "verify", "both"]) {
+    const mock = t.mock.method(process, "chdir", name => {
+      if (name !== original) return chdir(name);
+      if (failure === "verify") return chdir(root);
+      throw new Error("restore failed");
+    });
+    try {
+      await assert.rejects(collectJUnit({
+        workspace: root, env: { WORKING_DIRECTORY: failure === "both" ? "missing" : "." },
+      }), { code: 2, message: failure === "both" ? /\[Errno 2\].*'missing'/ : /restore failed|Directory changed/ });
+      assert.equal(process.cwd(), "/");
+    } finally {
+      mock.mock.restore();
+      chdir(original);
+    }
+  }
+});
+
+test("permission errors identify the component in Python format", { skip: process.getuid() === 0 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "junit-permissions-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "unit.xml"), "", { mode: 0 });
+  await assert.rejects(collectJUnit({ workspace: root, env: { JUNIT_PATHS: "*.xml" } }), {
+    code: 2, message: "junit-step-summary: [Errno 13] Permission denied: 'unit.xml'",
+  });
+});
+
+test("unsupported Python codec aliases fail explicitly", async t => {
+  const workspace = await mkdtemp(join(tmpdir(), "junit-codec-"));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  await writeFile(join(workspace, "unit.xml"), '<?xml version="1.0" encoding="cp437"?><testsuite tests="1"/>');
+  await assert.rejects(collectJUnit({ workspace, env: { JUNIT_PATHS: "*.xml" } }),
+    { code: 2, message: /invalid XML: unsupported encoding/ });
 });

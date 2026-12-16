@@ -3,7 +3,7 @@
 import sys
 import unittest
 
-from compare_junit import INVALID, MIXED, REFERENCE, compare_case
+from compare_junit import INVALID, MIXED, REFERENCE, compare_case, same_diagnostic
 
 
 def mutate(statement: str) -> list[str]:
@@ -21,6 +21,15 @@ summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_only_xml_detail_is_flexible(self):
+        prefix = b"junit-step-summary: a.xml: invalid XML: "
+        expected = prefix + b"mismatched tag: line 1, column 2\n"
+        self.assertTrue(same_diagnostic(expected, prefix + b"malformed document at line 1, column 7\n"))
+        for bad in (b"", prefix + b"\n", expected.replace(b"a.xml", b"b.xml"),
+                    expected.replace(b"invalid XML", b"DTD"), expected + b"::error::extra\n"):
+            self.assertFalse(same_diagnostic(expected, bad))
+        self.assertFalse(same_diagnostic(b"bad count\n", b"bad duration\n"))
+
     def test_reference_matches_itself(self):
         compare_case(MIXED, REFERENCE)
         compare_case(INVALID, REFERENCE)
