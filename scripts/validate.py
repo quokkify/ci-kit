@@ -57,10 +57,6 @@ def run(cmd: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> 
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
-if not render_pr_contract.WORKFLOW.is_file() or render_pr_contract.WORKFLOW.read_bytes() != render_pr_contract.render():
-    raise SystemExit("ERROR: pr-contract.yml is out of date. Run python scripts/render_pr_contract.py")
-
-
 RELEASE_PUSH_BRANCHES = ["main", "release/**"]
 RELEASE_DISPATCH_INPUTS = {
     "bump": {"type": "choice", "options": ["auto", "patch", "minor", "major"], "default": "auto"},
@@ -1936,6 +1932,15 @@ ERRORS.extend(
 ERRORS.extend(
     reusable_runner_workflow_errors(ROOT / ".github/workflows/reusable-detect-runner.yml")
 )
+if __name__ == "__main__":
+    try:
+        check(
+            render_pr_contract.WORKFLOW.is_file()
+            and render_pr_contract.WORKFLOW.read_bytes() == render_pr_contract.render(),
+            "pr-contract.yml is out of date. Run python scripts/render_pr_contract.py",
+        )
+    except (OSError, ValueError) as error:
+        ERRORS.append(f"Cannot verify pr-contract.yml: {error}")
 ERRORS.extend(codeql_runner_workflow_errors(ROOT / ".github/workflows/codeql.yml"))
 RELEASE_FIXTURES = ROOT / "tests/fixtures/release-workflows"
 for name, fragment in RELEASE_WORKFLOW_FIXTURES.items():

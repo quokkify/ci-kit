@@ -16,7 +16,13 @@ def render() -> bytes:
     if template.count(MARKER) != 1:
         raise ValueError(f"{TEMPLATE.name} must contain one PR contract marker")
     source = MODULE.read_text(encoding="utf-8").rstrip("\n")
-    return template.replace(MARKER, textwrap.indent(source, " " * 10)).encode("utf-8")
+    header, separator, block = template.partition("        run: |\n")
+    if MARKER not in block:
+        raise ValueError(f"{TEMPLATE.name} must place the module inside the run block")
+    block = block.replace(MARKER, textwrap.indent(source, " " * 10))
+    if "${{" in block:
+        raise ValueError("Actions expressions are forbidden inside the PR contract run block")
+    return (header + separator + block).encode("utf-8")
 
 
 if __name__ == "__main__":
