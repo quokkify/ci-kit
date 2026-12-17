@@ -51,19 +51,28 @@ export function tally(runs, { expectedJobs, now }) {
   };
 }
 
-function pages(endpoint) {
+function githubPages(endpoint) {
   const output = execFileSync("gh", ["api", "--paginate", "--slurp", endpoint], {
     encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(output);
 }
 
-function collect(repo, workflow, since) {
+export function collect(repo, workflow, since, pages = githubPages) {
   const base = `repos/${repo}`;
   const endpoint = `${base}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=completed&created=>=${since}`;
-  const runs = pages(endpoint).flatMap(page => page.workflow_runs);
-  return runs.map(run => {
-    const jobs = pages(`${base}/actions/runs/${run.id}/jobs?filter=latest`).flatMap(page => page.jobs);
+  const runPages = pages(endpoint);
+  const total = runPages[0].total_count;
+  const runs = runPages.flatMap(page => page.workflow_runs);
+  // Filtered workflow searches can stop after 1,000 results, even with pagination.
+  const unique = new Map(runs.map(run => [run.id, run]));
+  if (unique.size < total) {
+    throw new Error(`Received only ${unique.size} of ${total} workflow runs. Narrow the date range with --since.`);
+  }
+  return Array.from(unique.values(), run => {
+    const jobs = pages(`${base}/actions/runs/${run.id}/jobs?filter=latest`)
+      .flatMap(page => page.jobs)
+      .filter(job => JOBS.includes(job.name));
     return {
       id: run.id,
       createdAt: run.created_at,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { tally } from "../canary/count.mjs";
+import { collect, tally } from "../canary/count.mjs";
 
 const expectedJobs = ["aggregator / Test", "webhook / Test", "integration / Test"];
 const now = new Date("2026-12-17T12:00:00Z");
@@ -79,4 +79,31 @@ test("watch flags more than 10 % unavailable", () => {
   assert.equal(result.watch, false);
   runs[3].jobs.pop();
   assert.equal(tally(runs, options).watch, true);
+});
+
+test("collect requests annotations only for shadow jobs across all pages", () => {
+  const calls = [];
+  const runs = collect("org/repo", "test.yml", "2026-12-17", endpoint => {
+    if (endpoint.includes("/workflows/")) return [
+      { total_count: 2, workflow_runs: [{ id: 1, created_at: "2026-12-17T01:00:00Z" }] },
+      { total_count: 2, workflow_runs: [{ id: 2, created_at: "2026-12-17T02:00:00Z" }] },
+    ];
+    if (endpoint.endsWith("/1/jobs?filter=latest")) return [
+      { jobs: [{ id: 10, name: "aggregator / Build" }, { id: 11, name: expectedJobs[0] }] },
+      { jobs: [{ id: 12, name: expectedJobs[1] }, { id: 13, name: expectedJobs[2] }] },
+    ];
+    if (endpoint.endsWith("/2/jobs?filter=latest")) return [{ jobs: [{ id: 20, name: "workflow scripts / Test" }] }];
+    calls.push(endpoint);
+    return [[], [match]];
+  });
+  assert.deepEqual(calls, [11, 12, 13].map(id => `repos/org/repo/check-runs/${id}/annotations`));
+  assert.equal(tally(runs, options).counted, 1);
+});
+
+test("collect rejects truncated results before fetching jobs", () => {
+  const pages = endpoint => {
+    assert.ok(endpoint.includes("/workflows/"), `Unexpected request for ${endpoint}`);
+    return [{ total_count: 1001, workflow_runs: Array.from({ length: 1000 }, (_, id) => ({ id })) }];
+  };
+  assert.throws(() => collect("org/repo", "test.yml", "2026-12-17", pages), /1000 of 1001.*runs/);
 });
