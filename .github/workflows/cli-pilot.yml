@@ -85,3 +85,5 @@ jobs:
           python tests/cli/compare_junit.py --measure
           du -sk node_modules
           git diff --exit-code
+      - name: Short differential fuzz run
+        run: python3 tests/cli/fuzz_junit.py --count 100

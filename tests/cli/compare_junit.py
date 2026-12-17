@@ -347,8 +347,10 @@ def same_diagnostic(expected: bytes, actual: bytes) -> bool:
 
 
 def compare_case(case: Case, candidate: list[str]) -> None:
-    reference = invoke(case, REFERENCE)
-    actual = invoke(case, candidate)
+    check_case(case, invoke(case, REFERENCE), invoke(case, candidate), candidate)
+
+
+def check_case(case: Case, reference: Result, actual: Result, candidate: list[str]) -> None:
     require(case, reference.status == (2 if case.expected is None else 0), "reference status")
     require(case, actual.status == reference.status, "status")
     if case.expected is None:
@@ -375,7 +377,7 @@ def compare_case(case: Case, candidate: list[str]) -> None:
     require(case, not reference.stderr, "reference diagnostics")
     if case.expected == ZERO:
         require(case, reference.stdout == WARNING, "reference warning")
-        # The CLI routes the Action warning to stderr.
+        # The CLI routes the Action warning to stderr; the Action prints to stdout.
         streams = (WARNING, b"") if candidate == REFERENCE else (b"", WARNING)
         require(case, (actual.stdout, actual.stderr) == streams, "warning")
     else:
