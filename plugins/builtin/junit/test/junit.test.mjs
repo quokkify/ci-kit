@@ -204,10 +204,16 @@ test("permission errors identify the component in Python format", { skip: proces
   });
 });
 
-test("unsupported Python codec aliases fail explicitly", async t => {
+test("Python codecs decode names and preserve codec exception categories", async t => {
   const workspace = await mkdtemp(join(tmpdir(), "junit-codec-"));
   t.after(() => rm(workspace, { recursive: true, force: true }));
-  await writeFile(join(workspace, "unit.xml"), '<?xml version="1.0" encoding="cp437"?><testsuite tests="1"/>');
-  await assert.rejects(collectJUnit({ workspace, env: { JUNIT_PATHS: "*.xml" } }),
-    { code: 2, message: /invalid XML: unsupported encoding/ });
+  const file = join(workspace, "unit.xml");
+  const input = { workspace, env: { JUNIT_PATHS: "*.xml" } };
+  // CP437 maps 0x82 to é, a valid name start. Latin-1 would give U+0082.
+  await writeFile(file, '<?xml version="1.0" encoding="cp437"?><testsuite tests="1" \x82="ok"/>', "latin1");
+  assert.equal((await collectJUnit(input)).passed, "1");
+  for (const [encoding, category] of [["x-unknown", "LookupError"], ["shift_jis", "ValueError"]]) {
+    await writeFile(file, `<?xml version="1.0" encoding="${encoding}"?><testsuite tests="1"/>`);
+    await assert.rejects(collectJUnit(input), { code: 1, message: category + ": cannot decode XML encoding" });
+  }
 });

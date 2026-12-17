@@ -1,6 +1,8 @@
+import { checkName, type NameEncoding, SaxesParser } from "./xml-names.js";
+import { CodecError, codecTable, decodeBytes } from "./xml-encoding.js";
 import { strip } from "./text.js";
 import { Decimal } from "decimal.js";
-import { SaxesParser, type SaxesTagNS } from "saxes";
+import type { SaxesTagNS } from "saxes";
 
 // Python Decimal adds in the default context, including at suite boundaries.
 const Seconds = Decimal.clone({ precision: 28, rounding: Decimal.ROUND_HALF_EVEN });
@@ -93,10 +95,14 @@ function declaration(text: string): string | undefined {
   if (!/^\uFEFF?<\?xml\s/.test(text)) return undefined;
   const end = text.indexOf("?>");
   if (end < 0) throw new Error("invalid XML: incomplete declaration");
-  return /\sencoding\s*=\s*["']([^"']+)["']/i.exec(text.slice(0, end))?.[1].toLowerCase();
+  // An ill-formed declaration fails before Expat attempts a codec lookup.
+  const header = text.slice(0, end);
+  const match = /^\uFEFF?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])[\w.-]*\1[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])([a-zA-Z][a-zA-Z0-9._-]*)\2(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\4)?[ \t\r\n]*$/.exec(header);
+  if (!match && /\sencoding\s*=/.test(header)) throw new Error("invalid XML: invalid declaration");
+  return match?.[3].toLowerCase();
 }
 
-function decode(raw: Buffer) {
+function decode(raw: Buffer): [string, NameEncoding] {
   // The reference scans bytes, so ASCII markers inside UTF-16 comments and
   // CDATA are harmless. Actual UTF-16 DTDs are rejected by the parser below.
   const bytes = raw.toString("latin1");
@@ -115,35 +121,35 @@ function decode(raw: Buffer) {
   if (wide) {
     const xml = strict(wide);
     const declared = declaration(xml);
-    if (declared && declared !== "utf-16" && declared !== wide) throw new Error(mismatch);
-    return xml;
+    if (declared && declared !== "utf-16" && declared !== wide) {
+      // Expat consults the unknown-encoding handler before reading the body.
+      if (!["utf-8", "utf-16le", "utf-16be", "iso-8859-1", "us-ascii"].includes(declared)) codecTable(declared);
+      throw new Error(mismatch);
+    }
+    return [xml, wide];
   }
   const bom = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
   const body = bom ? bytes.slice(3) : bytes;
   const declared = declaration(body) ?? "utf-8";
   switch (declared) {
-    case "utf-8": return strict("utf-8");
+    case "utf-8": return [strict("utf-8"), "utf-8"];
     case "iso-8859-1":
-    case "latin-1":
-    case "latin1":
       // WHATWG TextDecoder aliases Latin-1 to Windows-1252.
-      return body;
-    case "ascii":
+      return [body, "iso-8859-1"];
     case "us-ascii":
-    case "utf8": // pyexpat's single-byte fallback only maps ASCII here.
       if (/[^\x00-\x7f]/.test(body)) throw new Error("invalid XML: invalid byte sequence");
-      return body;
+      return [body, "utf-8"];
     case "utf-16":
     case "utf-16le":
     case "utf-16be":
       throw new Error(mismatch);
-    default: throw new Error("invalid XML: unsupported encoding");
+    default: return [decodeBytes(body, codecTable(declared)), "utf-8"];
   }
 }
 
 // Keep only the suite hierarchy and fallback testcase fields. Never retain
 // output text, stack traces or arbitrary XML nodes. Validate even ignored XML.
-function parse(xml: string): Stats {
+function parse(xml: string, encoding: NameEncoding): Stats {
   const parser = new SaxesParser({ xmlns: true, defaultXMLVersion: "1.0", forceXMLVersion: true });
   const stack: { suite?: Suite, item?: Case }[] = [];
   let root: Suite | undefined;
@@ -153,7 +159,10 @@ function parse(xml: string): Stats {
   parser.on("error", () => {
     throw new Error("invalid XML: malformed document at line " + parser.line + ", column " + parser.column);
   });
+  parser.on("processinginstruction", ({ target }) => checkName(target, encoding));
+  parser.on("attribute", attr => checkName(attr.name, encoding));
   parser.on("opentag", (tag: SaxesTagNS) => {
+    checkName(tag.name, encoding);
     const parent = stack.at(-1);
     const attrs = tag.attributes;
     const frame: typeof stack[number] = {};
@@ -188,7 +197,11 @@ function parse(xml: string): Stats {
   parser.on("closetag", () => {
     if (stack.pop()?.suite) current = stack.at(-1)?.suite;
   });
-  parser.write(xml).close();
+  // Expat accepts an empty version or any sequence of ASCII letters,
+  // digits, dots, underscores and hyphens. Saxes requires 1.x even in
+  // forced XML 1.0 mode. Rewrite only a complete, valid version token.
+  const version = /^(\uFEFF?<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*)(["'])[\w.-]*\2/;
+  parser.write(xml.replace(version, '$1"1.0"')).close();
   if (!root || !["testsuite", "testsuites"].includes(rootName)) {
     throw new Error("root element must be testsuite or testsuites");
   }
@@ -197,8 +210,9 @@ function parse(xml: string): Stats {
 
 export function parseJUnit(raw: Buffer, source: string) {
   try {
-    return parse(decode(raw));
+    return parse(...decode(raw));
   } catch (error) {
+    if (error instanceof CodecError) throw error;
     throw new Error(source + ": " + (error instanceof Error ? error.message : "invalid XML"));
   }
 }

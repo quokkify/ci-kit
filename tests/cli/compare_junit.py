@@ -47,6 +47,7 @@ class Case:
     inputs: dict[str, str] = field(default_factory=dict)
     error: bytes = b""
     links: bool = False
+    codec_error: bytes = b""
 
 
 MIXED = Case(
@@ -96,13 +97,70 @@ def cases() -> Iterator[Case]:
         {FILE: b"<testsuites>" + huge + fractions + b"</testsuites>"},
         ("1", total, total, "0", "0", "0", "0.300000000000000001", "false"),
     )
+    yield from declaration_cases()
     yield from encoding_cases()
     yield from collector_cases()
     yield from scan_cases()
     yield from legacy_cases()
 
 
+def declaration_cases() -> Iterator[Case]:
+    for encoding in ("utf-8", "utf-16"):
+        for space in ("\f", "\v", "\xa0", "\u2028", "\u3000", "\ufeff"):
+            for position in ("version", "encoding"):
+                before, after = (space, " ") if position == "version" else (" ", space)
+                declared = "x-unknown" if encoding == "utf-8" else "shift_jis"
+                xml = f'<?xml{before}version="1.0"{after}encoding="{declared}"?><testsuite tests="1"/>'
+                yield Case(f"space-{encoding}-{position}-{ord(space)}", {FILE: xml.encode(encoding)},
+                           error=b"invalid XML")
+        valid = ("1.0", "1.1", "2.0", "1", "1.", ".1", "1_0", "1-0", "", "aZ9-._", "1" * 10000)
+        invalid = (" ", "1 0", "1.0 ", "é", "1:0")
+        for i, version in enumerate(valid + invalid):
+            xml = f'<?xml version="{version}"?><testsuite tests="1"/>'
+            yield Case(f"version-{encoding}-{i}", {FILE: xml.encode(encoding)},
+                       ONE if version in valid else None, error=b"invalid XML")
+
+    for declared, encoding, accepted in (("ISO-8859-1", "latin1", True), ("UTF-16LE", "utf-16le", True),
+                                         ("UTF-16BE", "utf-16be", True), ("UTF-16", "utf-16", True),
+                                         ("UTF-8", "utf-8", False), ("latin1", "latin1", False),
+                                         ("cp1252", "cp1252", False)):
+        for char in ("\u00aa", "\u00b5", "\u00ba"):
+            xml = (f'<?xml version="2.0" encoding="{declared}"?>'
+                   f'<testsuite tests="1" {char}="x" a{char}="y">'
+                   f'<?{char} data?><{char}><a{char}/></{char}></testsuite>')
+            yield Case(f"name-{declared}-{ord(char)}", {FILE: xml.encode(encoding)},
+                       ONE if accepted else None, error=b"invalid XML")
+
+
 def encoding_cases() -> Iterator[Case]:
+    fixtures = Path(__file__).parent / "fuzz/cases"
+    for name, expected in (("cp1252-accepted", ONE), ("fffd-name-rejected", None)):
+        yield Case(name, {FILE: (fixtures / name / "junit.xml").read_bytes()}, expected, error=b"invalid XML")
+    for declared, error in (("shift_jis", b"ValueError"), ("utf-7", b"ValueError"),
+                            ("x-unknown", b"LookupError"), ("base64", b"LookupError"),
+                            ("idna", b"UnicodeError"), ("punycode", b"ValueError"),
+                            ("cseuckr", b"ValueError"), ("cp00858", b"LookupError")):
+        xml = f'<?xml version="1.0" encoding="{declared}"?><testsuite tests="1"/>'
+        yield Case("codec-" + declared, {FILE: xml.encode()}, codec_error=error)
+    for declared, byte, ok in (("cp1252", 0x81, False), ("cp1253", 0x81, False),
+                               ("WiNdOwS--1252", 0x92, True), ("cp437", 0x81, True),
+                               ("windows-874", 0xA1, True), ("cp037", 65, False), ("cp864", 65, False), ("hz", 126, False),
+                               ("iso.8859.1", 0x80, True), ("utf_8", 0x81, False)):
+        prefix = f'<?xml version="1.0" encoding="{declared}"?><testsuite tests="1">'
+        yield Case("byte-" + declared, {FILE: prefix.encode() + bytes([byte]) + b"</testsuite>"},
+                   ONE if ok else None, error=b"invalid XML")
+    for token in ('<a:1x/>', '<x a:1x="1"/>'):
+        xml = f'<testsuite xmlns:a="urn:a" tests="1">{token}</testsuite>'
+        yield Case("invalid-local-" + token, {FILE: xml.encode()}, error=b"invalid XML")
+    yield Case("invalid-declaration", {FILE: b'<?xml encoding="unknown"?><testsuite tests="1"/>'},
+               error=b"invalid XML")
+    for i, (name, ok) in enumerate((("é", True), ("a\u0300", True), ("\u0300", False),
+                                    ("\u037f", False), ("a\ufffd", False), ("\U00010000", False))):
+        for kind, token in (("element", f"<{name}/>"), ("attr", f'<x {name}="1"/>'),
+                            ("pi", f"<?{name} info?>"), ("prefix", f'<{name}:x xmlns:{name}="urn:a"/>')):
+            xml = f'<testsuite tests="1">{token}</testsuite>'
+            yield Case(f"xml-name-{kind}-{i}", {FILE: xml.encode()}, ONE if ok else None, error=b"invalid XML")
+
     for marker in ("<!DOCTYPE", "<!ENTITY"):
         for context, text in (("comment", f"<!-- {marker} -->"), ("cdata", f"<![CDATA[{marker}]]>")):
             xml = f'<testsuite tests="1">{text}</testsuite>'
@@ -350,7 +408,24 @@ def compare_case(case: Case, candidate: list[str]) -> None:
     check_case(case, invoke(case, REFERENCE), invoke(case, candidate), candidate)
 
 
+def codec_category(result: Result) -> bytes:
+    if result.status == 1 and result.stderr.startswith(b"Traceback (most recent call last):"):
+        for line in reversed(result.stderr.splitlines()):
+            category, sep, _ = line.partition(b": ")
+            if sep and category in (b"ValueError", b"LookupError", b"UnicodeError", b"UnicodeDecodeError"):
+                return category
+    return b""
+
+
 def check_case(case: Case, reference: Result, actual: Result, candidate: list[str]) -> None:
+    if case.codec_error:
+        require(case, codec_category(reference) == case.codec_error, "reference codec error")
+        require(case, actual.status == 1, "codec status")
+        for result in (reference, actual):
+            require(case, not result.output and not result.summary and not result.stdout, "codec writes")
+        diagnostic = reference.stderr if candidate == REFERENCE else case.codec_error + b": cannot decode XML encoding\n"
+        require(case, actual.stderr == diagnostic, "codec diagnostics")
+        return
     require(case, reference.status == (2 if case.expected is None else 0), "reference status")
     require(case, actual.status == reference.status, "status")
     if case.expected is None:

@@ -6,11 +6,15 @@ structure/limits, names.
 """
 
 import argparse
+from encodings import __path__ as codec_path
+from encodings.aliases import aliases
+import json
+import pkgutil
 import random
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
-from compare_junit import KEYS, ZERO, Case, CLI, REFERENCE, check_case, invoke, parse_output
+from compare_junit import ROOT, codec_category, KEYS, ZERO, Case, CLI, REFERENCE, check_case, invoke, parse_output
 
 SEED = 20261216
 FILE = "test-results/junit.xml"
@@ -18,17 +22,20 @@ REPORT = b'<testsuite tests="1"/>'
 COUNT_ATTRS = ("tests", "failures", "errors", "skipped", "disabled")
 COUNTER_LIMIT = 9_007_199_254_740_991  # 2^53 - 1, 16 digits
 
-# Declared encodings outside the collector's allowlist are rejected by Node
-# while Python honors them. known-differences.md, "XML" section, lines 19-21:
-# "Other Python codec names such as cp437 are rejected explicitly, even when
-# Python could decode them."
-UNSUPPORTED_ENCODINGS = ("cp1252", "cp437", "windows-1252", "koi8-r", "mac-roman")
-# U+FFFD in a name is accepted by Saxes (XML 1.0 fifth edition includes
-# [#xFDF0-#xFFFD] in NameStartChar) and rejected by Expat.
-# known-differences.md, "XML" section, lines 16-17: "Saxes uses the XML 1.0
-# fifth-edition name ranges. Expat's older name tables can reject names
-# accepted by Saxes, including some supplementary characters."
-FFFD_NAME = b"\xef\xbf\xbd"
+CODECS = sorted(set(aliases) | set(aliases.values()) | {m.name for m in pkgutil.iter_modules(codec_path)})
+XML_TABLES = ROOT / "plugins/builtin/junit/src/xml-data.ts"
+
+
+def name_boundaries():
+    points = {0xFFFD, 0x10000, 0x10FFFF}
+    for line in XML_TABLES.read_text(encoding="utf-8").split("\n"):
+        if line.startswith(("export const starts =", "export const continues =")):
+            for edge in json.loads(line.split(" = ")[1].removesuffix(";")):
+                points.update((edge - 1, edge))
+    return sorted(points)
+
+
+NAME_POINTS = name_boundaries()
 
 
 # ---------------------------------------------------------------------------
@@ -91,9 +98,33 @@ def testcase_soup(rng: random.Random, index: int) -> Case:
     return Case(f"cases-{index}", {FILE: xml.encode("utf-8")})
 
 
+def version_case(rng: random.Random, index: int) -> Case:
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+    version = rng.choice(["1.0", "1.1", "2.0", "1", "1.", ".1", "1_0", "1-0", "", "a" * 4096,
+                          "1 0", "1\t0", "é", "\ufeff", "".join(rng.choices(alphabet, k=rng.randrange(32)))])
+    encoding = rng.choice(["utf-8", "utf-16", "utf-16le", "utf-16be", "iso-8859-1"])
+    if encoding == "iso-8859-1" and not version.isascii():
+        encoding = "utf-8"
+    quote = rng.choice(["'", '"'])
+    declared = f' encoding="{encoding}"' if rng.randrange(2) else ""
+    xml = f'<?xml version={quote}{version}{quote}{declared}?><testsuite tests="1"/>'
+    return Case(f"version-{index}", {FILE: xml.encode(encoding)})
+
+
 def encoding_case(rng: random.Random, index: int) -> Case:
     encoding = rng.choice(encodings())
-    declared = rng.choice(["", 'UTF-8', 'UTF-16', 'utf-16le', 'ISO-8859-1', 'us-ascii', 'utf8', 'cp1252'])
+    declared = rng.choice(CODECS)
+    if rng.randrange(4) == 0:
+        declared = rng.choice(["", "UTF-8", "UTF-16", "utf-16le", "ISO-8859-1", "us-ascii",
+                               "utf8", "cp1252", "shift_jis", "utf-7", f"x-invented-{index}"])
+    else:
+        declared = declared.replace("_", rng.choice(["_", "-", "--", ".", "_-"]))
+        if rng.randrange(2):
+            declared = declared.upper()
+    if rng.randrange(2):
+        prefix = f'<?xml version="1.0" encoding="{declared}"?>' if declared else ""
+        payload = rng.choice([b"x", b"~", bytes([rng.randrange(128, 256)]), b"\x81"])
+        return Case(f"encoding-{index}", {FILE: prefix.encode() + b'<testsuite tests="1">' + payload + b"</testsuite>"})
     content = rng.choice(["x", "é", "🦆", "a—b"])
     body = f'<testsuite tests="1">{content}</testsuite>'
     if declared:
@@ -245,7 +276,12 @@ def limit_case(rng: random.Random, index: int) -> Case:
 
 
 def name_case(rng: random.Random, index: int) -> Case:
-    kind = rng.randrange(5)
+    kind = rng.randrange(10)
+    if kind >= 5:
+        name = rng.choice(["", "a"]) + chr(rng.choice(NAME_POINTS))
+        token = rng.choice([f"<{name}/>", f'<x {name}="1"/>', f"<?{name} info?>"])
+        xml = f'<testsuite tests="1">{token}</testsuite>'
+        return Case(f"xml-name-{index}", {FILE: xml.encode()})
     if kind == 0:  # newline in file name (non-terminal, glob-reachable)
         return Case(f"name-{index}", {"test-results/a\nb/file.xml": REPORT},
                     inputs={"JUNIT_PATHS": "test-results/**/*.xml"})
@@ -276,7 +312,7 @@ def name_case(rng: random.Random, index: int) -> Case:
 
 BUILDERS = (
     attribute_soup, testcase_soup, encoding_case, bom_case, broken_bytes_case,
-    dtd_case, malformed_case, structure_case, limit_case, name_case,
+    dtd_case, malformed_case, structure_case, limit_case, name_case, version_case,
 )
 
 
@@ -295,68 +331,11 @@ def generate(seed: int, count: int) -> list[Case]:
 # Run
 
 
-def fffd_in_name(data: bytes) -> bool:
-    """A genuine U+FFFD inside an element or attribute name.
-
-    Decodes UTF-8 strictly: a broken byte sequence that ``errors="replace"``
-    would turn into U+FFFD does not count. Comments, CDATA, processing
-    instructions and doctypes are skipped; only opening and closing tags are
-    searched, and only in their element and attribute name tokens.
-    """
-    try:
-        decoded = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    if FFFD_NAME.decode() not in decoded:
-        return False
-    body = decoded
-    for kind, end in (
-        ("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"), ("<!DOCTYPE", ">"),
-    ):
-        while True:
-            begin = body.find(kind)
-            if begin < 0:
-                break
-            stop = body.find(end, begin)
-            stop = len(body) if stop < 0 else stop + len(end)
-            body = body[:begin] + body[stop:]
-    replacement = FFFD_NAME.decode()
-    for tag in body.split("<")[1:]:
-        tokens = tag.split(">")[0].split()
-        if not tokens:
-            continue
-        # Opening tag: every token holds an element or attribute name.
-        # Closing tag: the single token is the element name.
-        if any(replacement in token.split("=")[0] for token in tokens):
-            return True
-    return False
+KNOWN_DIFFERENCES = ()
 
 
-def known_difference(case: Case, reference: "Result", actual: "Result") -> bool:
-    """Whether a mismatch matches a difference documented in known-differences.md.
-
-    Signatures (each cites the file):
-    - declared encoding outside the collector's allowlist: the reference
-      accepts (status 0) while the candidate rejects with
-      `unsupported encoding` (status 2) — "XML" section, lines 19-21;
-    - a genuine U+FFFD inside an element or attribute name: the reference
-      rejects the document as invalid XML (status 2) while the candidate
-      accepts (status 0) — "XML" section, lines 16-17 (Saxes fifth-edition
-      name ranges vs Expat's older name tables).
-    Only these directions are documented; anything else is a new mismatch.
-    """
-    if reference.status == 0 and actual.status == 2 and b"unsupported encoding" in actual.stderr:
-        for data in case.files.values():
-            head = data[:256].decode("latin-1", errors="replace")
-            marker = 'encoding="'
-            if marker in head:
-                name = head.split(marker)[1].split('"')[0]
-                if name.lower() in UNSUPPORTED_ENCODINGS:
-                    return True
-    if reference.status == 2 and actual.status == 0 and b"invalid XML" in reference.stderr:
-        if any(fffd_in_name(data) for data in case.files.values()):
-            return True
-    return False
+def known_difference(case, reference, actual):
+    return any(match(case, reference, actual) for match in KNOWN_DIFFERENCES)
 
 
 def run_case(case: Case) -> tuple[str, str] | tuple[None, None]:
@@ -384,6 +363,8 @@ def run_case(case: Case) -> tuple[str, str] | tuple[None, None]:
             case = replace(case, expected=tuple(values[key].decode() for key in KEYS) if values else ZERO)
         except AssertionError:
             return "new", "reference output unreadable"
+    elif reference.status == 1 and codec_category(reference):
+        case = replace(case, codec_error=codec_category(reference))
     elif reference.status != 2:
         return "new", f"reference status {reference.status}"
     try:
@@ -392,8 +373,7 @@ def run_case(case: Case) -> tuple[str, str] | tuple[None, None]:
     except AssertionError as mismatch:
         reason = mismatch.args[0] if mismatch.args else str(mismatch)
         if known_difference(case, reference, actual):
-            signature = "known-encoding" if reference.status == 0 else "known-name"
-            return signature, reason
+            return "known", reason
         return "new", reason
 
 
@@ -422,7 +402,7 @@ def main() -> int:
             print(case.name)
         return 0
 
-    counts = {"known-encoding": 0, "known-name": 0, "new": 0, "failure": 0}
+    counts = {"known": 0, "new": 0, "failure": 0}
     checked = 0
     for case in cases:
         label, reason = run_case(case)
@@ -431,9 +411,8 @@ def main() -> int:
             counts[label] += 1
             stream = sys.stderr if label in ("new", "failure") else sys.stdout
             print(f"{label.upper()} {case.name}: {reason}", file=stream)
-    known = counts["known-encoding"] + counts["known-name"]
-    print(f"fuzz: {checked} cases, known: {known} "
-          f"(encoding: {counts['known-encoding']}, name: {counts['known-name']}), "
+    known = counts["known"]
+    print(f"fuzz: {checked} cases, known: {known}, "
           f"new: {counts['new']}, failures: {counts['failure']} (seed={args.seed})")
     return 1 if counts["new"] or counts["failure"] or (args.strict and known) else 0
 
