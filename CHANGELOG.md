@@ -1,5 +1,30 @@
 # Changelog
 
+## [5.2.0](https://github.com/quokkify/ci-kit/compare/v5.1.0...v5.2.0) (2026-12-17)
+
+<!-- project-toolkit:release-notes v2 source=ac7075d5fa835589e79c6bf1b1f53e797a3bb097 -->
+**At a glance:** 1 new · 2 fixed · 4 internal
+
+### ✨ New
+
+- **cli:** preview the Node.js package manager and install strategy — Run `ci-kit node-package-manager --repo .` to preview the Node.js package manager and install strategy from your lockfiles, project settings and CI inputs without executing project scripts. ([#697](https://github.com/quokkify/ci-kit/pull/697))
+
+### 🐛 Fixed
+
+- **cli:** handle Node version ranges in package manager previews — `ci-kit node-package-manager` now accepts ranges such as `^=9` and `~=9.1`. When classic Yarn has only a version range, the preview shows `version: null` until CI resolves the release. The install strategy is still shown. ([#700](https://github.com/quokkify/ci-kit/pull/700))
+- **cli:** parse Node version ranges the way Corepack does — The `ci-kit node-package-manager` preview now accepts and rejects the same `devEngines.packageManager.version` ranges as Corepack in CI. For example, it accepts `^ = 9` and rejects `9.x.1` as invalid. ([#703](https://github.com/quokkify/ci-kit/pull/703))
+
+<details><summary>Internal changes (4 PRs)</summary>
+
+**Maintenance**
+
+- **architecture:** record the preview CLI shadow decision ([#706](https://github.com/quokkify/ci-kit/pull/706))
+- **fleet:** isolate Copier mirrors across concurrent render tests ([#705](https://github.com/quokkify/ci-kit/pull/705))
+- **guide:** point human guide at the ci-kit preview CLI ([#704](https://github.com/quokkify/ci-kit/pull/704))
+- **readme:** describe the local ci-kit preview CLI ([#701](https://github.com/quokkify/ci-kit/pull/701))
+
+</details>
+
 ## [5.1.0](https://github.com/quokkify/ci-kit/compare/v5.0.0...v5.1.0) (2026-12-17)
 
 <!-- project-toolkit:release-notes v2 source=f414afb782108bfb57f7da90451b194bfff24b07 -->
