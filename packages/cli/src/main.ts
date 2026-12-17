@@ -2,6 +2,7 @@ import { Command, CommanderError, Option } from "commander";
 import { register, run } from "@quokkify/ci-core";
 import { junitEnvironment, junitPlugin } from "@quokkify/ci-plugin-junit";
 import { appendReport } from "@quokkify/ci-provider-github";
+import { versionLine } from "./version.js";
 
 interface Options {
   format: "console" | "json" | "github";
@@ -44,6 +45,11 @@ async function summary(options: Options): Promise<void> {
 }
 
 const cli = new Command().name("ci-kit-preview").exitOverride()
+  .option("--version", "Print the version, build commit and SHA-256 of this file")
+  .on("option:version", () => {
+    console.log(versionLine(new URL(import.meta.url)));
+    throw new CommanderError(0, "commander.version", "version displayed");
+  })
   .configureOutput({ writeErr: () => {} });
 cli.command("junit").command("summary")
   .description("Aggregate JUnit XML reports in the current workspace")
