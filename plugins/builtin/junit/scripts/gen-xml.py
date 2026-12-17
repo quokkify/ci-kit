@@ -10,21 +10,38 @@ from pathlib import Path
 TARGET = Path(__file__).resolve().parents[1] / "src/xml-data.ts"
 
 
-def ranges(prefix):
-    boundaries = []
-    previous = False
-    for cp in range(128, 0x110000):
-        ok = False
-        if not 0xD800 <= cp <= 0xDFFF:
-            try:
-                pyexpat.ParserCreate().Parse(f"<{prefix}{chr(cp)}/>", True)
-                ok = True
-            except pyexpat.ExpatError:
-                pass
-        if ok != previous:
-            boundaries.append(cp)
-            previous = ok
-    return boundaries
+def allowed(prefix, encoding, limit):
+    header = '<?xml version="1.0" encoding="ISO-8859-1"?>' if encoding == "iso-8859-1" else ""
+    points = set()
+    for cp in range(128, limit):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        try:
+            doc = f"{header}<{prefix}{chr(cp)}/>".encode(encoding)
+            pyexpat.ParserCreate().Parse(doc, True)
+            points.add(cp)
+        except pyexpat.ExpatError:
+            pass
+    return points
+
+
+def ranges(points):
+    # Adjacent intervals cancel their shared edge.
+    return sorted(points ^ {cp + 1 for cp in points})
+
+
+def name_tables():
+    base = [allowed(prefix, "utf-8", 0x110000) for prefix in ("", "a")]
+    # Store only the differences from UTF-8 so the BMP ranges are shared.
+    extras = {}
+    for encoding, limit in (("iso-8859-1", 256), ("utf-16le", 65536), ("utf-16be", 65536)):
+        extras[encoding] = []
+        for prefix, points in zip(("", "a"), base, strict=True):
+            actual = allowed(prefix, encoding, limit)
+            if any(cp < limit and cp not in actual for cp in points):
+                raise ValueError(f"{encoding} no longer accepts all UTF-8 name characters in its range")
+            extras[encoding].append(sorted(actual - points))
+    return dict(starts=ranges(base[0]), continues=ranges(base[1]), extras=extras)
 
 
 def codec_tables():
@@ -58,8 +75,7 @@ def main():
         # The unicode_escape probe includes a literal backslash before ']'.
         warnings.simplefilter("ignore", DeprecationWarning)
         tables, codecs = codec_tables()
-    data = dict(tables=tables, codecs=codecs, aliases=encodings.aliases.aliases,
-                starts=ranges(""), continues=ranges("a"))
+    data = dict(tables=tables, codecs=codecs, aliases=encodings.aliases.aliases, **name_tables())
     body = ""
     for key, value in data.items():
         kind = ": Record<string, string | number>" if key == "codecs" else (

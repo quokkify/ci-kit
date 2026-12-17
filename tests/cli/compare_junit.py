@@ -97,15 +97,44 @@ def cases() -> Iterator[Case]:
         {FILE: b"<testsuites>" + huge + fractions + b"</testsuites>"},
         ("1", total, total, "0", "0", "0", "0.300000000000000001", "false"),
     )
+    yield from declaration_cases()
     yield from encoding_cases()
     yield from collector_cases()
     yield from scan_cases()
     yield from legacy_cases()
 
 
+def declaration_cases() -> Iterator[Case]:
+    for encoding in ("utf-8", "utf-16"):
+        for space in ("\f", "\v", "\xa0", "\u2028", "\u3000", "\ufeff"):
+            for position in ("version", "encoding"):
+                before, after = (space, " ") if position == "version" else (" ", space)
+                declared = "x-unknown" if encoding == "utf-8" else "shift_jis"
+                xml = f'<?xml{before}version="1.0"{after}encoding="{declared}"?><testsuite tests="1"/>'
+                yield Case(f"space-{encoding}-{position}-{ord(space)}", {FILE: xml.encode(encoding)},
+                           error=b"invalid XML")
+        valid = ("1.0", "1.1", "2.0", "1", "1.", ".1", "1_0", "1-0", "", "aZ9-._", "1" * 10000)
+        invalid = (" ", "1 0", "1.0 ", "é", "1:0")
+        for i, version in enumerate(valid + invalid):
+            xml = f'<?xml version="{version}"?><testsuite tests="1"/>'
+            yield Case(f"version-{encoding}-{i}", {FILE: xml.encode(encoding)},
+                       ONE if version in valid else None, error=b"invalid XML")
+
+    for declared, encoding, accepted in (("ISO-8859-1", "latin1", True), ("UTF-16LE", "utf-16le", True),
+                                         ("UTF-16BE", "utf-16be", True), ("UTF-16", "utf-16", True),
+                                         ("UTF-8", "utf-8", False), ("latin1", "latin1", False),
+                                         ("cp1252", "cp1252", False)):
+        for char in ("\u00aa", "\u00b5", "\u00ba"):
+            xml = (f'<?xml version="2.0" encoding="{declared}"?>'
+                   f'<testsuite tests="1" {char}="x" a{char}="y">'
+                   f'<?{char} data?><{char}><a{char}/></{char}></testsuite>')
+            yield Case(f"name-{declared}-{ord(char)}", {FILE: xml.encode(encoding)},
+                       ONE if accepted else None, error=b"invalid XML")
+
+
 def encoding_cases() -> Iterator[Case]:
     fixtures = Path(__file__).parent / "fuzz/cases"
-    for name, expected in (("cp1252-unsupported", ONE), ("fffd-name-accepted", None)):
+    for name, expected in (("cp1252-accepted", ONE), ("fffd-name-rejected", None)):
         yield Case(name, {FILE: (fixtures / name / "junit.xml").read_bytes()}, expected, error=b"invalid XML")
     for declared, error in (("shift_jis", b"ValueError"), ("utf-7", b"ValueError"),
                             ("x-unknown", b"LookupError"), ("base64", b"LookupError"),

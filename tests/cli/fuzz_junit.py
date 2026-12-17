@@ -98,6 +98,19 @@ def testcase_soup(rng: random.Random, index: int) -> Case:
     return Case(f"cases-{index}", {FILE: xml.encode("utf-8")})
 
 
+def version_case(rng: random.Random, index: int) -> Case:
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+    version = rng.choice(["1.0", "1.1", "2.0", "1", "1.", ".1", "1_0", "1-0", "", "a" * 4096,
+                          "1 0", "1\t0", "é", "\ufeff", "".join(rng.choices(alphabet, k=rng.randrange(32)))])
+    encoding = rng.choice(["utf-8", "utf-16", "utf-16le", "utf-16be", "iso-8859-1"])
+    if encoding == "iso-8859-1" and not version.isascii():
+        encoding = "utf-8"
+    quote = rng.choice(["'", '"'])
+    declared = f' encoding="{encoding}"' if rng.randrange(2) else ""
+    xml = f'<?xml version={quote}{version}{quote}{declared}?><testsuite tests="1"/>'
+    return Case(f"version-{index}", {FILE: xml.encode(encoding)})
+
+
 def encoding_case(rng: random.Random, index: int) -> Case:
     encoding = rng.choice(encodings())
     declared = rng.choice(CODECS)
@@ -299,7 +312,7 @@ def name_case(rng: random.Random, index: int) -> Case:
 
 BUILDERS = (
     attribute_soup, testcase_soup, encoding_case, bom_case, broken_bytes_case,
-    dtd_case, malformed_case, structure_case, limit_case, name_case,
+    dtd_case, malformed_case, structure_case, limit_case, name_case, version_case,
 )
 
 
