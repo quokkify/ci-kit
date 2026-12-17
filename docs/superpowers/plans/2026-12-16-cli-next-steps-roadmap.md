@@ -43,8 +43,8 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 
 ## Rules for every item
 
-- **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2, P3 and P4 all edit `tools/ci_kit/cli.py` or the shadow steps in `validate-toolkit.yml`, so only one of them is open at a time, in that order.
-- **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR, opened only after the item's exit check. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
+- **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2 and P3 edit `tools/ci_kit/cli.py` and the shadow steps in `validate-toolkit.yml`, and P4 edits `scripts/validate.py` and the workflows those shadow steps compare against, so only one of them is open at a time, in that order.
+- **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR that merges only after the item's exit check. In P4 the generation PR is that switch, so it may wait as a Draft until then. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
 - **Independent review.** The author of a change does not approve it. A change that walks directories or parses untrusted reports also gets an adversarial check: the node-dirfd harness, or a differential fuzz run like C1.
 - **Owner actions.** PRs open as Draft. Marking a PR ready, merging and releasing are the owner's actions.
 - **Untouched by default.** Unless an item says so explicitly, nothing here changes:
