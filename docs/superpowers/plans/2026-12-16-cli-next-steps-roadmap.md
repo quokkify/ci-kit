@@ -27,24 +27,24 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 
 ## Order at a glance
 
-| Item                                   | Track | Can start                                                           | Runs in parallel with |
-| -------------------------------------- | ----- | ------------------------------------------------------------------- | --------------------- |
-| P1 · Release ci-kit                    | P     | now (owner)                                                         | everything            |
-| P2 · Java build tool                   | P     | now                                                                 | C items               |
-| P3 · Node package manager preview      | P     | after P2 merges                                                     | C items               |
-| P4 · `pr-contract` shadow in the fleet | P     | after the owner picks a delivery method, and after P3 merges        | C items               |
-| P5 · CodeQL selection switch           | P     | after two clean release cycles, counting from P1                    | everything            |
-| C0 · Record the canary decision        | C     | now                                                                 | P items               |
-| C1 · Differential parity fuzzing       | C     | now                                                                 | P items, C0           |
-| C2 · Canary design spec                | C     | now                                                                 | P items, C1           |
-| C3 · Build and publish the asset       | C     | after C0 merges, C1 passes its exit check and the owner approves C2 | P items               |
-| C4 · Shadow run in one consumer        | C     | after C3 release                                                    | P items               |
-| C5 · Decide                            | C     | after C4 exit check                                                 | —                     |
+| Item                                     | Track | Can start                                                           | Runs in parallel with |
+| ---------------------------------------- | ----- | ------------------------------------------------------------------- | --------------------- |
+| P1 · Release ci-kit                      | P     | now (owner)                                                         | everything            |
+| P2 · Java build tool                     | P     | now                                                                 | C items               |
+| P3 · Node package manager preview        | P     | after P2 merges                                                     | C items               |
+| P4 · Generate `pr-contract` from the CLI | P     | after P3 merges; merges after two clean release cycles, from P1     | C items               |
+| P5 · CodeQL selection switch             | P     | after two clean release cycles, counting from P1                    | everything            |
+| C0 · Record the canary decision          | C     | now                                                                 | P items               |
+| C1 · Differential parity fuzzing         | C     | now                                                                 | P items, C0           |
+| C2 · Canary design spec                  | C     | now                                                                 | P items, C1           |
+| C3 · Build and publish the asset         | C     | after C0 merges, C1 passes its exit check and the owner approves C2 | P items               |
+| C4 · Shadow run in one consumer          | C     | after C3 release                                                    | P items               |
+| C5 · Decide                              | C     | after C4 exit check                                                 | —                     |
 
 ## Rules for every item
 
-- **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2, P3 and P4 all edit `tools/ci_kit/cli.py` or the shadow steps in `validate-toolkit.yml`, so only one of them is open at a time, in that order.
-- **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR, opened only after the item's exit check. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
+- **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2 and P3 edit `tools/ci_kit/cli.py` and the shadow steps in `validate-toolkit.yml`, and P4 edits `scripts/validate.py` and the workflows those shadow steps compare against, so only one of them is open at a time, in that order.
+- **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR that merges only after the item's exit check. In P4 the generation PR is that switch, so it may wait as a Draft until then. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
 - **Independent review.** The author of a change does not approve it. A change that walks directories or parses untrusted reports also gets an adversarial check: the node-dirfd harness, or a differential fuzz run like C1.
 - **Owner actions.** PRs open as Draft. Marking a PR ready, merging and releasing are the owner's actions.
 - **Untouched by default.** Unless an item says so explicitly, nothing here changes:
@@ -100,22 +100,21 @@ The inventory ranks this second.
 
 **Exit:** the preview and the YAML agree on fixtures covering each lockfile, each `packageManager` field and the override inputs.
 
-### P4 · `pr-contract` shadow in consumer repositories
+### P4 · Generate the `pr-contract` check from the CLI module
 
-**Entry:** the owner picks a delivery method. The [inventory](../../research/yaml-logic-inventory.md#first-pr--compare-pr-feedback-in-shadow-mode) notes that the generated caller has empty permissions. It leaves open how to deliver the checker without adding a checkout, a token or an installer to that path. The candidate below adds a checkout and an installer, so consumers can see the change.
+**Decision:** on 17 December 2026 the owner chose generation. The inline Python in [`pr-contract.yml`](../../../.github/workflows/pr-contract.yml) is generated from [`tools/ci_kit/pr_contract.py`](../../../tools/ci_kit/pr_contract.py). Consumers keep the job they have: no checkout, token or installer is added. That is the constraint the [inventory](../../research/yaml-logic-inventory.md#first-pr--compare-pr-feedback-in-shadow-mode) set for this path.
 
-**Candidate method:** in [`pr-contract.yml`](../../../.github/workflows/pr-contract.yml), check out ci-kit at the called workflow's commit into `.toolkit` and install it with pip, the same way [`codeql-analysis.yml`](../../../.github/workflows/codeql-analysis.yml) does. Because ci-kit is public, the checkout may need no new permission. This is not verified yet: the item's plan must test it, including on a pull request from a fork.
+**Shadow:** the comparison from #687 already replays the reference fixtures and each ci-kit pull request against the CLI in `validate-toolkit.yml`. It is the shadow for this item.
 
 **Work:**
 
-1. Deliver the CLI by the chosen method.
-2. Run `ci-kit pr-contract --event "$GITHUB_EVENT_PATH" --format json` next to the inline Python and compare the findings.
-3. Report a difference as a `::warning` annotation with a fixed title. The annotation shows on the pull request's checks, and maintainers search for that title across the fleet.
-4. Keep fork isolation and the warning semantics that the inventory notes.
+1. A generator renders the module into the `run:` block of `pr-contract.yml`. The rendered code uses only the standard library, like the inline code today. The module imports only `re` and `typing`, so nothing else needs inlining.
+2. `validate.py` fails when the workflow differs from the generator's output.
+3. The generated check keeps fork isolation, the escaped annotations and the warning semantics that the inventory notes, and passes the existing `pr-contract` fixtures.
 
-**Exit:** no difference warning in any consumer pull request for two release cycles, counted from the release that contains P4.
+**Exit:** the #687 comparison reports no difference for two release cycles, counted from P1. The generator can be written earlier and wait as a Draft PR.
 
-**Switch:** a separate PR then replaces the inline Python with the CLI.
+**Switch:** merging the generation PR replaces the hand-written inline Python. No consumer pull request changes.
 
 ### P5 · Switch CodeQL language selection to the CLI
 
