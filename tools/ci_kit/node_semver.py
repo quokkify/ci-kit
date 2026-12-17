@@ -7,9 +7,12 @@ OPS = {"": operator.eq, "=": operator.eq, "<": operator.lt, "<=": operator.le,
        ">": operator.gt, ">=": operator.ge}
 
 
-# Adapted from node-semver 7.8.6, internal/re.js and classes/range.js.
-# Corepack 0.37.0 uses default options. COMPARATORTRIM includes LOOSEPLAIN
-# even when hyphen expansion and final comparator validation are strict.
+# node-semver 7.8.6, classes/range.js: normalize whitespace, split on ||,
+# strip builds, expand hyphens, trim tilde/caret gaps and split comparators.
+# Token definitions come from internal/re.js (identical in 7.8.5 and 7.8.6).
+# For comparator gaps we follow classes/range.js in 7.8.5: COMPARATORTRIM
+# with $1$2$3, including LOOSEPLAIN even in strict mode. Corepack 0.37.0
+# uses 7.8.6's internal/trim-comparator-whitespace.js for this step.
 #
 # The ISC License
 #
@@ -112,6 +115,13 @@ def _bounds(token: str):
     if not match:
         raise ValueError
     op, major, minor, patch, pre, _ = match.groups()
+    # node-semver's replaceXRange checks invalidXRangeOrder after caret
+    # and tilde expansion. An unexpanded invalid range fails strict parsing.
+    if op in OPS and (
+        (major in _WILDCARDS and minor not in _WILDCARDS)
+        or (minor in _WILDCARDS and patch not in _WILDCARDS)
+    ):
+        raise ValueError
     numbers = []
     for part in (major, minor, patch):
         if part in _WILDCARDS:
