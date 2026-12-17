@@ -180,6 +180,19 @@ the Allure component upload path still defaults to `build/allure-results`
 when detection fails. This path does not select a build tool. The Java workflow
 remains authoritative. Toolkit validation warns if the preview differs on fixtures.
 
+### Preview the Node.js package manager
+
+Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. The command reads `pnpm-lock.yaml`, `yarn.lock` (classic header or Yarn berry), `package-lock.json`, `npm-shrinkwrap.json` and the `packageManager` field of `package.json`, in the workflow's order: pnpm first, then Yarn, then npm, then a custom `--install-command` fallback.
+
+```sh
+ci-kit node-package-manager --repo .
+ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
+```
+
+Pass the workflow inputs as flags: `--package-manager`, `--install-command`, `--corepack-version`, `--cache-dependencies` and, for the composite action, `--install-dependencies`. The output JSON carries `name`, `classic` (Yarn v1), `version` (the `packageManager` pin or 1.22.22 for classic Yarn; `null` for npm, whose version is runner state), `strategy` (the exact install command) and `cache-path` (`null`: the cache path comes from running the manager and stays in CI).
+
+Where the workflow fails, the preview exits the same way: an unsupported `package-manager`, a non-boolean flag or an inexact `corepack-version` prints the workflow's escaped message and exits 2; a missing or foreign `packageManager` pin prints `<manager> projects must pin packageManager in package.json` and exits 1. Toolkit validation warns if the preview differs from the workflow or the action on fixtures.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.

@@ -301,6 +301,9 @@ jobs:
       - name: Compare installed Java build-tool CLI with the workflow (shadow)
         run: |
           timeout 90s python tests/java_build_tool_shadow.py 2>/dev/null || echo "::warning title=Java build tool shadow::Comparison unavailable."
+      - name: Compare installed Node package-manager CLI with the workflow (shadow)
+        run: |
+          timeout 90s python tests/node_package_manager_shadow.py 2>/dev/null || echo "::warning title=Node package manager shadow::Comparison unavailable."
 
   validation-complete:
     name: Validation pipeline complete
