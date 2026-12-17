@@ -85,8 +85,9 @@ def satisfies(version: str | None, constraint: str) -> bool:
     matched = False
     for clause in constraint.split("||"):
         clause = re.sub(r"^(\S+)\s+-\s+(\S+)$", r">=\1 <=\2", clause.strip())
-        # Join the operand prefix without swallowing the next comparator.
-        joined = re.sub(r"(?<!\S)(?:~>|[<>=~^v])[v=\s]*", lambda m: "".join(m[0].split()), clause)
+        # Trim only the operator's gap. Consume the attached prefix so the
+        # equals sign in "< = 9" cannot start a second substitution.
+        joined = re.sub(r"(?<!\S)(~>?=?|\^=?|[<>]=?|=)\s+([v=]*)", r"\1\2", clause)
         bounds = [bound for token in joined.split() for bound in _bounds(token)]
         if current and all(OPS[op](current, target) for op, target in bounds):
             # A prerelease needs an explicit comparator on the same core.

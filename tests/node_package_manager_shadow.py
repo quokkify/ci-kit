@@ -110,7 +110,11 @@ for label, rule, pinned in (
 CASES.append(Case("leading v", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@v9.1.2"}'))
 
 
-for constraint in ("^=9", "~=9.1", "^v=9", "~=8", "=9", ">=v9.0.0", ">==9.0.0", "^ =9", "<=9.1.2 >=v9"):
+for constraint in (
+    "^=9", "~=9.1", "^v=9", "~=8", "=9", ">=v9.0.0", ">==9.0.0", "^ =9", "<=9.1.2 >=v9",
+    "~  v = 9", "< = 9.1.2", "> =9", "~> v9", "<v=9.2", "^vv9", "^==9", ">= v9.0.0",
+    "^9 <v=9.2", "> =9.1.1", "^v=8 || ~= 9", "=v=9.1.2", "v=v9.1.2",
+):
     rule = {"name": "pnpm", "version": constraint}
     manifest = {"packageManager": "pnpm@9.1.2", "devEngines": {"packageManager": rule}}
     CASES.append(Case(f"pnpm range {constraint}", {}, ["pnpm-lock.yaml"], json.dumps(manifest)))
