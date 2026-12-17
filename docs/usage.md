@@ -189,11 +189,11 @@ ci-kit node-package-manager --repo .
 ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
 ```
 
-A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
+A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin or a Yarn version constraint, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
 
 `--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
 
-For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. Resolving ranges against a registry, checking package availability and verifying downloads stay in CI.
+For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. If only a range such as `^4` is available, `version` is `null` because Corepack selects a release from the registry in CI. The preview still reports the manager and install strategy.
 
 Toolkit validation compares both YAML definitions with the preview using real Corepack and an isolated local registry. It reports differences as warnings.
 

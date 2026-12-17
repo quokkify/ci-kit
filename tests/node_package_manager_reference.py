@@ -76,6 +76,7 @@ def serve(server):
     releases = {}
     for package, versions in (("pnpm", ("9.1.2", "10.0.0")), ("yarn", ("1.22.19", "1.22.22")),
                               ("@yarnpkg/cli-dist", ("4.5.0",))):
+        metadata = {}
         for version in versions:
             data = archive(package, version)
             digest = hashlib.sha512(data).digest()
@@ -84,7 +85,9 @@ def serve(server):
             path = f"/{package}/-/{package.split('/')[-1]}-{version}.tgz"
             server.routes[path] = data
             dist = dict(tarball=base + path, integrity="sha512-" + base64.b64encode(digest).decode())
-            server.routes["/" + key] = json.dumps(dict(name=package, version=version, dist=dist)).encode()
+            metadata[version] = dict(name=package, version=version, dist=dist)
+            server.routes["/" + key] = json.dumps(metadata[version]).encode()
+        server.routes["/" + package] = json.dumps(dict(name=package, versions=metadata)).encode()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return dict(registry=base, releases=releases)
 

@@ -32,10 +32,10 @@ def _key(version: str) -> tuple:
 
 
 def _bounds(token: str):
-    match = re.fullmatch(r"(<=|>=|<|>|=|~>?|\^)?v?([0-9xX*.]+)([-+].*)?", token)
+    match = re.fullmatch(r"([<>]=?|=|~>?|\^)?([v=]*)([0-9xX*.]+)([-+].*)?", token)
     if not match:
         raise ValueError
-    op, core, suffix = match.groups("")
+    op, prefix, core, suffix = match.groups("")
     parts = core.split(".")
     numbers = []
     if len(parts) > 3:
@@ -59,6 +59,10 @@ def _bounds(token: str):
         raise ValueError
     lower = _key(parsed)
     if size == 3 and op in OPS:
+        # Only caret, tilde and partial ranges expand before strict comparison.
+        # A full comparator accepts >=v9.0.0 but rejects >==9.0.0.
+        if prefix not in ("", "v"):
+            raise ValueError
         return [(op, lower)]
     pivot = size - 1
     if op == "^":
@@ -81,8 +85,9 @@ def satisfies(version: str | None, constraint: str) -> bool:
     matched = False
     for clause in constraint.split("||"):
         clause = re.sub(r"^(\S+)\s+-\s+(\S+)$", r">=\1 <=\2", clause.strip())
-        tokens = re.sub(r"([<>=~^])\s+", r"\1", clause).split()
-        bounds = [bound for token in tokens for bound in _bounds(token)]
+        # Join the operand prefix without swallowing the next comparator.
+        joined = re.sub(r"(?<!\S)(?:~>|[<>=~^v])[v=\s]*", lambda m: "".join(m[0].split()), clause)
+        bounds = [bound for token in joined.split() for bound in _bounds(token)]
         if current and all(OPS[op](current, target) for op, target in bounds):
             # A prerelease needs an explicit comparator on the same core.
             if current[1] or any(not t[1] and t[0] == current[0] for _, t in bounds):

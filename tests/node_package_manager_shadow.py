@@ -23,13 +23,14 @@ NO_PIN = '{"name":"x"}'
 
 
 class Case:
-    def __init__(self, name, inputs, files, manifest, *, parent=None, download_version=None):
+    def __init__(self, name, inputs, files, manifest, *, parent=None, download_version=None, registry_version=None):
         self.name = name
         self.inputs = inputs
         self.files = files
         self.manifest = manifest
         self.parent = parent
         self.download_version = download_version
+        self.registry_version = registry_version
 
 
 CASES = [
@@ -109,6 +110,17 @@ for label, rule, pinned in (
 CASES.append(Case("leading v", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@v9.1.2"}'))
 
 
+for constraint in ("^=9", "~=9.1", "^v=9", "~=8", "=9", ">=v9.0.0", ">==9.0.0", "^ =9", "<=9.1.2 >=v9"):
+    rule = {"name": "pnpm", "version": constraint}
+    manifest = {"packageManager": "pnpm@9.1.2", "devEngines": {"packageManager": rule}}
+    CASES.append(Case(f"pnpm range {constraint}", {}, ["pnpm-lock.yaml"], json.dumps(manifest)))
+
+for constraint, resolved in (("^4", "4.5.0"), (">=1.22.0 <1.22.20", "1.22.19")):
+    rule = {"name": "yarn", "version": constraint}
+    CASES.append(Case(f"classic range {constraint}", {}, ["yarn.lock:classic"],
+                      json.dumps({"devEngines": {"packageManager": rule}}), registry_version=resolved))
+
+
 def fragments():
     workflow = yaml.safe_load(WORKFLOW.read_text())
     action = yaml.safe_load(ACTION.read_text())
@@ -178,7 +190,9 @@ def candidate(repo, inputs):
     return subprocess.run(argv, capture_output=True, text=True, timeout=10)
 
 
-def matches(row, result, repo):
+def matches(row, result, repo, registry_version=None):
+    if registry_version and row.get("outputs", {}).get("version") != registry_version:
+        return False
     if row["code"] != result.returncode:
         return False
     if row["code"]:
@@ -191,7 +205,7 @@ def matches(row, result, repo):
     expected = dict(name=None, classic=None, version=None, strategy=None)
     if outputs:
         expected.update(name=outputs["name"], classic={"true": True, "false": False}[outputs["classic"]],
-                        version=None if outputs["name"] == "npm" else outputs["version"])
+                        version=None if registry_version or outputs["name"] == "npm" else outputs["version"])
         if "cache-path" in outputs:
             expected["cache-path"] = None
     if row["commands"]:
@@ -230,7 +244,7 @@ def compare(cases, scripts):
                 if case.download_version:
                     ok = download_matches(case, row, result, batch["catalog"])
                 else:
-                    ok = matches(row, result, repo)
+                    ok = matches(row, result, repo, case.registry_version)
             except (ValueError, KeyError, TypeError):
                 ok = False
             if not ok:

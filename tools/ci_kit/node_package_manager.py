@@ -79,7 +79,7 @@ def _project(repo: Path) -> tuple[Path, dict]:
     return selected
 
 
-def _engine(manifest: dict, manager: str, path: Path) -> str | None:
+def _engine_constraint(manifest: dict, manager: str, path: Path) -> str | None:
     engines = manifest.get("devEngines")
     rule = engines.get("packageManager") if isinstance(engines, dict) else None
     if not isinstance(rule, dict):
@@ -115,17 +115,16 @@ def _engine(manifest: dict, manager: str, path: Path) -> str | None:
             reject(prefix + f'value defined in "devEngines.packageManager" for {quote(name)} of {quote(constraint)}')
         return None
 
-    exact = parse_version(constraint) if constraint else None
     if name != manager:
         message = f'This project is configured to use {name} because {path} has a "devEngines.packageManager" field'
-        if exact:
+        if constraint and parse_version(constraint):
             raise DecisionError(message)
         reject(message)
         return None
-    return exact
+    return constraint
 
 
-def _version(repo: Path, manager: str, classic: bool, corepack: str) -> str:
+def _version(repo: Path, manager: str, classic: bool, corepack: str) -> str | None:
     path = repo.resolve() / "package.json"
     if not classic:
         pin = _manifest(path, node=True).get("packageManager")
@@ -136,9 +135,10 @@ def _version(repo: Path, manager: str, classic: bool, corepack: str) -> str:
 
     # The activated Yarn release is a fallback. The shim still reads the project.
     path, manifest = _project(repo.resolve())
-    engine_version = _engine(manifest, manager, path)
-    if engine_version:
-        return engine_version
+    constraint = _engine_constraint(manifest, manager, path)
+    if constraint:
+        # Only Corepack can resolve a range against the available releases.
+        return parse_version(constraint)
     source = path.relative_to(repo.resolve(), walk_up=True).as_posix()
     pin = manifest.get("packageManager", "yarn@1.22.22")
     if not isinstance(pin, str):
