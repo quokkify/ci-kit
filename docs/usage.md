@@ -182,16 +182,18 @@ remains authoritative. Toolkit validation warns if the preview differs on fixtur
 
 ### Preview the Node.js package manager
 
-Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. The command reads `pnpm-lock.yaml`, `yarn.lock` (classic header or Yarn berry), `package-lock.json`, `npm-shrinkwrap.json` and the `packageManager` field of `package.json`, in the workflow's order: pnpm first, then Yarn, then npm, then a custom `--install-command` fallback.
+Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. After input validation, a nonempty `--install-command` overrides even an explicit manager and selects npm with the `custom` strategy. Otherwise `--package-manager auto` selects pnpm for `pnpm-lock.yaml`, then Yarn for `yarn.lock`, then npm. npm uses `ci` with a package lock or shrinkwrap and `install` otherwise.
 
 ```sh
 ci-kit node-package-manager --repo .
 ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
 ```
 
-Pass the workflow inputs as flags: `--package-manager`, `--install-command`, `--corepack-version`, `--cache-dependencies` and, for the composite action, `--install-dependencies`. The output JSON carries `name`, `classic` (Yarn v1), `version` (the `packageManager` pin or 1.22.22 for classic Yarn; `null` for npm, whose version is runner state), `strategy` (the exact install command) and `cache-path` (`null`: the cache path comes from running the manager and stays in CI).
+A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
 
-Where the workflow fails, the preview exits the same way: an unsupported `package-manager`, a non-boolean flag or an inexact `corepack-version` prints the workflow's escaped message and exits 2; a missing or foreign `packageManager` pin prints `<manager> projects must pin packageManager in package.json` and exits 1. Toolkit validation warns if the preview differs from the workflow or the action on fixtures.
+`--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
+
+By default, CI checks package availability and integrity. To simulate a finite offline registry, set `CI_KIT_NODE_REGISTRY_SNAPSHOT` to a JSON file such as `{"registry":"http://127.0.0.1:4873","releases":{"pnpm/9.1.2":{"sha512":"<hex digest>"}}}`. Omitted releases count as missing. The URL is used only in diagnostics. Toolkit validation uses a local registry and real Corepack to compare fixtures against both YAML copies and warns on differences.
 
 ### Repository options
 

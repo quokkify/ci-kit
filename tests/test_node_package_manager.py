@@ -1,13 +1,16 @@
 import json
-import os
+import io
+from contextlib import redirect_stdout
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import node_package_manager_shadow as shadow
 from node_package_manager_shadow import CASES, ROOT, materialize
 
 
@@ -31,17 +34,13 @@ class NodePackageManagerTests(TestCase):
             {"name": "pnpm", "classic": False, "version": "9.1.2", "strategy": "pnpm install --frozen-lockfile"},
             {"name": "yarn", "classic": False, "version": "4.5.0", "strategy": "yarn install --immutable"},
             {"name": "pnpm", "classic": False, "version": "10.0.0", "strategy": "pnpm install --frozen-lockfile"},
-            {"name": "yarn", "classic": True, "version": "1.22.22", "strategy": "yarn install --frozen-lockfile"},
+            {"name": "yarn", "classic": True, "version": "4.5.0", "strategy": "yarn install --frozen-lockfile"},
         ]
         ok_cases = [c for c in CASES[:11]]
         for case, want in zip(ok_cases, expected, strict=True):
             with self.subTest(case=case.name), tempfile.TemporaryDirectory() as directory:
                 materialize(Path(directory), case)
-                extra = []
-                for flag in ("package-manager", "install-command", "corepack-version"):
-                    key = flag.replace("-", "_")
-                    if key in case.inputs:
-                        extra += [f"--{flag}", case.inputs[key]]
+                extra = [f"--{key}={value}" for key, value in case.inputs.items()]
                 result = run_cli(directory, *extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 answer = json.loads(result.stdout)
@@ -51,6 +50,11 @@ class NodePackageManagerTests(TestCase):
 
     def test_failures_match_workflow_messages(self):
         cases = {
+            **{name: (2, "corepack-version must be an exact version") for name in
+               ("invalid ASCII version", "invalid fullwidth version", "hash order", "pin order")},
+            "yarn.lock:classic manifest 0": (1, "Invalid package.json in package.json"),
+            "yarn.lock:classic manifest 3": (1, "Invalid package manager specification in package.json; expected a string"),
+            "pnpm-lock.yaml pin latest": (1, "Invalid package manager specification in package.json (pnpm@latest); expected a semver version"),
             "pnpm missing pin": (1, "pnpm projects must pin packageManager in package.json"),
             "yarn berry missing pin": (1, "yarn projects must pin packageManager in package.json"),
         }
@@ -58,7 +62,7 @@ class NodePackageManagerTests(TestCase):
         for name, (code, message) in cases.items():
             with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
                 materialize(Path(directory), by_name[name])
-                result = run_cli(directory)
+                result = run_cli(directory, *(f"--{k}={v}" for k, v in by_name[name].inputs.items()))
                 self.assertEqual(result.returncode, code, result.stdout)
                 self.assertEqual(result.stderr.strip(), message)
 
@@ -74,19 +78,32 @@ class NodePackageManagerTests(TestCase):
                 result.stderr.strip(), "cache-dependencies must be 'true' or 'false': maybe"
             )
 
+    def test_overrides_and_skipped_steps(self):
+        cases = {
+            "override npm on pnpm repo": ("npm", None, "npm install"),
+            "classic old pin": ("yarn", "1.22.19", "yarn install --frozen-lockfile"),
+            "classic Latin-1": ("yarn", "1.22.22", "yarn install --frozen-lockfile"),
+            "custom install command": ("npm", None, "custom"),
+            "skip both": (None, None, None),
+            "yarn classic install disabled": ("yarn", "1.22.22", None),
+            "trailing 10": ("pnpm", "9.1.2", "pnpm install --frozen-lockfile"),
+        }
+        by_name = {case.name: case for case in CASES}
+        for name, want in cases.items():
+            case = by_name[name]
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                materialize(Path(directory), case)
+                result = run_cli(directory, *(f"--{k}={v}" for k, v in case.inputs.items()))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data = json.loads(result.stdout)
+                self.assertEqual((data["name"], data["version"], data["strategy"]), want)
+
     def test_sabotaged_candidate_prints_exactly_one_warning(self):
-        with tempfile.TemporaryDirectory() as directory:
-            stub = Path(directory) / "ci-kit"
-            stub.write_text("#!/bin/sh\necho '{\"name\":\"npm\",\"classic\":false,\"version\":null,\"strategy\":\"sabotaged\"}'\n")
-            stub.chmod(0o755)
-            result = subprocess.run(
-                [sys.executable, str(ROOT / "tests/node_package_manager_shadow.py")],
-                env={"PATH": str(directory) + os.pathsep + os.environ["PATH"]},
-                capture_output=True, text=True, timeout=120,
-            )
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stderr, "")
-            self.assertEqual(
-                result.stdout,
-                "::warning title=Node package manager shadow::Comparison failed on pnpm lock.\n",
-            )
+        row = dict(code=0, outputs=dict(name="npm", classic="false"), commands=["npm install"])
+        batch = dict(rows=[row, row], catalog={"releases": {"pnpm/9.1.2": {"sha512": "aa"}}})
+        output = dict(name="npm", classic=False, version=None, strategy="npm install --extra")
+        bad = subprocess.CompletedProcess([], 0, json.dumps(output), "")
+        with patch.object(shadow, "reference", return_value=batch), patch.object(shadow, "candidate", return_value=bad):
+            with redirect_stdout(io.StringIO()) as stream:
+                shadow.main([CASES[6]])
+        self.assertEqual(stream.getvalue(), shadow.WARNING + "\n")

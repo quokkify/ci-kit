@@ -71,18 +71,15 @@ def _java_build_tool(args: argparse.Namespace) -> int:
         return 2
     print(_compact({"tool": tool}))
     return 0
+
+
 def _node_package_manager(args: argparse.Namespace) -> int:
     from .node_package_manager import DecisionError, preview
 
-    def boolean(value: str | None, default: bool) -> bool:
-        if value is None:
-            return default
-        if value == "true":
+    def boolean(value: str | None) -> bool | str:
+        if value is None or value == "true":
             return True
-        if value == "false":
-            return False
-        # Keep the raw text so the preview reports the same escaped message.
-        return value  # type: ignore[return-value]
+        return False if value == "false" else value
 
     try:
         result = preview(
@@ -90,8 +87,8 @@ def _node_package_manager(args: argparse.Namespace) -> int:
             package_manager=args.package_manager,
             install_command=args.install_command,
             corepack_version=args.corepack_version,
-            cache_dependencies=boolean(args.cache_dependencies, True),
-            install_dependencies=boolean(args.install_dependencies, True) if args.install_dependencies is not None else None,
+            cache_dependencies=boolean(args.cache_dependencies),
+            install_dependencies=boolean(args.install_dependencies),
         )
     except DecisionError as error:
         print(error.message, file=sys.stderr)
