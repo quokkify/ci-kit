@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+import render_pr_contract
 from run_test_suites import SUITE_WEIGHTS, discover_suites, shard_suites
 from validate_helpers import action_reference_errors, load_yaml_or_error
 
@@ -1931,6 +1932,15 @@ ERRORS.extend(
 ERRORS.extend(
     reusable_runner_workflow_errors(ROOT / ".github/workflows/reusable-detect-runner.yml")
 )
+if __name__ == "__main__":
+    try:
+        check(
+            render_pr_contract.WORKFLOW.is_file()
+            and render_pr_contract.WORKFLOW.read_bytes() == render_pr_contract.render(),
+            "pr-contract.yml is out of date. Run python scripts/render_pr_contract.py",
+        )
+    except (OSError, ValueError) as error:
+        ERRORS.append(f"Cannot verify pr-contract.yml: {error}")
 ERRORS.extend(codeql_runner_workflow_errors(ROOT / ".github/workflows/codeql.yml"))
 RELEASE_FIXTURES = ROOT / "tests/fixtures/release-workflows"
 for name, fragment in RELEASE_WORKFLOW_FIXTURES.items():

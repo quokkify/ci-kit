@@ -56,6 +56,12 @@ The core module's `PR contract` check (`.github/workflows/pr-contract.yml`) enfo
 rules from the PR event alone. Pull requests opened by bots (GitHub Apps such as Renovate,
 Dependabot and the release App's bot) are exempt; a branch name never is.
 
+The workflow is generated from `tools/ci_kit/pr_contract.py` and `scripts/pr_contract.yml.in`.
+Run `python scripts/render_pr_contract.py` after editing either source and commit the regenerated workflow.
+
+For a one-off comparison with the pre-generation workflow, run
+`python tests/pr_contract_equivalence.py` in a checkout with the baseline commit in its history.
+
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without
 editing a list in the validator. Intentional exclusions belong in the runner's

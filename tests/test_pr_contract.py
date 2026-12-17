@@ -165,6 +165,12 @@ class PrContractTests(TestCase):
                 output = self.assert_contract(payload, notices=("PR contract",))
                 self.assertIn("Skipped", output)
 
+    def test_bot_annotation_escapes_command_characters(self):
+        payload = event("invalid", login="app%\r\n::error::", user_type="Bot")
+        code, stdout, stderr, _ = self.run_check_streams(payload, enforce=True)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(stdout, "::notice title=PR contract::Skipped: bot pull request (app%25%0D%0A::error::)\n")
+
     def test_regression_bot_like_branch_names_do_not_exempt_a_human_or_fork(self):
         for branch in ("renovate/x", "release-please--branches--main", "ci-kit/update", "automation/y"):
             with self.subTest(branch=branch):
@@ -186,12 +192,9 @@ class PrContractTests(TestCase):
         self.assertIn("## Release note\n\n<one paragraph, at most 300 characters", summary)
         self.assertIn('label "release-notes: title-only"', summary)
 
-    def test_section_parser_matches_the_release_notes_helper(self):
-        namespace: dict[str, Any] = {"__name__": "contract"}
-        script = self.step["run"].replace("sys.exit(main())", "")
-        exec(compile(script, "pr-contract", "exec"), namespace)
-        sections = namespace["sections"]
-        corpus = [
+    @staticmethod
+    def section_cases():
+        return [
             NOTE + MIGRATION,
             "## Release note\n<!-- only a comment -->\n## Migration\nStep.\n",
             "## Usage example\n````md\n```java\n## Migration\n```\n````\n## Migration\nApply.\n",
@@ -201,7 +204,13 @@ class PrContractTests(TestCase):
             "## Highlight\nLegacy.\n## Release notes\nLegacy plural.\n",
             "## Description\nReviewer only.\n",
         ]
-        for body in corpus:
+
+    def test_section_parser_matches_the_release_notes_helper(self):
+        namespace: dict[str, Any] = {"__name__": "contract"}
+        script = self.step["run"].replace("sys.exit(main())", "")
+        exec(compile(script, "pr-contract", "exec"), namespace)
+        sections = namespace["sections"]
+        for body in self.section_cases():
             with self.subTest(body=body[:30]):
                 helper = notes.extract_rich_sections(body)
                 published = {
