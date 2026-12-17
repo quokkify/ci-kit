@@ -7,9 +7,13 @@ on:
   pull_request:
     paths:
       - .github/workflows/junit-canary.yml
-      - packages/cli/build.mjs
-      - packages/cli/canary/**
-      - packages/cli/src/version.ts
+      - packages/**
+      - plugins/**
+      - pnpm-lock.yaml
+      - package.json
+      - pnpm-workspace.yaml
+      - turbo.json
+      - tsconfig.base.json
 
 permissions:
   contents: read
@@ -20,7 +24,6 @@ concurrency:
 
 jobs:
   gate:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -34,9 +37,21 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Check the package version
+      - name: Check the expected canary tag
+        if: github.event_name == 'pull_request'
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          node packages/cli/canary/gate.mjs "junit-canary-v$version"
+      - name: Check the pushed tag against the package version
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: node packages/cli/canary/gate.mjs "$GITHUB_REF_NAME"
+      - name: Fetch the pilot branch anonymously
+        run: git fetch --no-tags origin "+refs/heads/$PILOT_BRANCH:refs/remotes/origin/$PILOT_BRANCH"
+      - name: Verify the pilot branch resolves to a commit
+        if: github.event_name == 'pull_request'
+        run: git rev-parse --verify "refs/remotes/origin/$PILOT_BRANCH^{commit}"
       - name: Check that the tagged commit belongs to the pilot
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$PILOT_BRANCH"
 
   build:
@@ -79,8 +94,16 @@ jobs:
           version=$(node -p "require('./packages/cli/package.json').version")
           asset="ci-kit-junit-$version.mjs"
           cp "$RUNNER_TEMP/first.mjs" "$asset"
-          node "$asset" --version
-          shasum -a 256 "$asset"
+          commit=$(git rev-parse HEAD)
+          checksum=$(shasum -a 256 "$asset")
+          expected="ci-kit-preview $version commit=$commit sha256=${checksum%% *}"
+          actual=$(node "$asset" --version)
+          echo "$actual"
+          echo "$checksum"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error title=JUnit canary version::Expected $expected"
+            exit 1
+          fi
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -90,6 +113,7 @@ jobs:
           retention-days: 7
 
   compare:
+    permissions: {}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -133,6 +157,7 @@ jobs:
             "$asset" "$asset.sha256"
 
   verify:
+    permissions: {}
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: release
     runs-on: ubuntu-latest
@@ -142,6 +167,7 @@ jobs:
         with:
           name: bundle-Linux
           path: built
+      # Anonymous by design (spec); on a rate-limit failure re-run this job only.
       - name: Verify the public downloads and release channel anonymously
         shell: bash
         run: |
