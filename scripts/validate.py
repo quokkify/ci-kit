@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 
+import render_pr_contract
 from run_test_suites import SUITE_WEIGHTS, discover_suites, shard_suites
 from validate_helpers import action_reference_errors, load_yaml_or_error
 
@@ -54,6 +55,10 @@ def run(cmd: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> 
         f"(cwd={cwd.relative_to(ROOT) if cwd.is_relative_to(ROOT) else cwd})",
     )
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
+
+
+if not render_pr_contract.WORKFLOW.is_file() or render_pr_contract.WORKFLOW.read_bytes() != render_pr_contract.render():
+    raise SystemExit("ERROR: pr-contract.yml is out of date. Run python scripts/render_pr_contract.py")
 
 
 RELEASE_PUSH_BRANCHES = ["main", "release/**"]
