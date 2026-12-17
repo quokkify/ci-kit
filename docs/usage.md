@@ -129,7 +129,7 @@ Java/q4j test automation is a separate template, [quokkify/java-test-automation-
 
 ### Preview CI decisions locally
 
-The `ci-kit` command installs from an exact released tag and previews, from a checkout and without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, the CodeQL languages, and the PR contract verdict. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
+The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
 
 ### CodeQL languages
 
