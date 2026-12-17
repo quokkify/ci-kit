@@ -131,6 +131,27 @@ Java/q4j test automation is a separate template, [quokkify/java-test-automation-
 
 The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
 
+The full command list, from `ci-kit --help`:
+
+| Command               | Purpose                                                        | Described                                                   |
+| --------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
+| `plan`                | Render the module declarations of a repository and report findings. | [modules](modules.md)                                       |
+| `java-build-tool`     | Preview which build tool Java CI selects.                     | [Preview Java build-tool detection](#preview-java-build-tool-detection) |
+| `node-package-manager` | Preview the Node.js package manager and install strategy. | [Preview the Node.js package manager](#preview-the-nodejs-package-manager) |
+| `pr-contract`         | Preview PR contract findings from a local event.              | [Preview a PR contract locally](#preview-a-pr-contract-locally) |
+| `codeql-languages`    | Print the CodeQL language array for a checkout.               | [CodeQL languages](#codeql-languages)                       |
+| `doctor`              | Check a generated repository against its template.            | the generated `docs/ci-kit.md`                              |
+| `update`              | Update every installed module of a repository.                | [Copier](#copier)                                           |
+| `add`                 | Install one module into a repository.                         | [modules](modules.md#adding-a-module)                        |
+| `gate`                | Verify the `Validate` gate from CI inputs.                    | see `ci-kit gate --help`                                    |
+| `release`             | Cut, guard, tag and back-merge dev/main releases.             | [versioning](versioning.md)                                 |
+
+Without `--format json` the preview commands print their JSON decision on one line (`{"tool":"maven"}`, `["actions"]`); `pr-contract` prints GitHub annotation lines instead:
+
+```text
+::warning title=PR contract::Release note missing
+```
+
 ### CodeQL languages
 
 The generated CodeQL workflow scans `actions` plus the languages of the installed language modules. A repository that builds real source without a language module therefore gets `actions` only, and its application code is silently not scanned. Set `codeql_languages` to an explicit list to say what CodeQL should analyze:
@@ -155,10 +176,16 @@ The reusable workflow still selects the matrix inline. Automatic runs compare it
 
 ### Preview a PR contract locally
 
-Save a GitHub pull request event as `event.json`. This minimal example produces a missing release note warning.
+Save a GitHub pull request event as `event.json`. The command expects a GitHub pull request event object, so wrap the API response in a `pull_request` key; the minimal example below produces a missing release note warning.
 
 ```json
 { "pull_request": { "title": "feat(core): add a preview", "body": "" } }
+```
+
+For a real pull request, fetch it with `gh api` and wrap it in the `pull_request` key:
+
+```sh
+gh api "repos/quokkify/ci-kit/pulls/701" --jq '{pull_request: .}' > event.json
 ```
 
 ```sh
