@@ -88,6 +88,18 @@ jobs:
 
 Use the independent [`Python`](examples/python-ci.yml), [`Node.js`](examples/node-ci.yml), and [`Java`](examples/java-ci.yml) examples, or compose all three with path filters in the [`polyglot example`](examples/polyglot-ci.yml). Docker builds do not push by default. Copier can opt generated projects into artifact-backed Allure 3 pull-request reports without enabling public Pages. For action-level usage, see [`examples/setup-actions.yml`](examples/setup-actions.yml).
 
+## Preview CI decisions locally with the CLI
+
+The toolkit also ships a local command, `ci-kit`. Its preview subcommands show, from a checkout and without running any build, what the toolkit workflows will decide: which Java build tool CI selects, which Node.js package manager and install strategy it uses, which languages CodeQL analyzes, and whether a pull request title and body satisfy the PR contract. The workflows stay authoritative: their automatic runs compare each decision with the installed CLI and report a difference as a warning.
+
+Install the command from an exact released tag:
+
+```bash
+python -m pip install "git+https://github.com/quokkify/ci-kit@<release>"
+```
+
+See [usage](docs/usage.md) for every preview subcommand, its inputs and exit codes.
+
 ## Documentation
 
 - **[Human guide: create, update, extend, and roll out projects](docs/human-guide.md)**
