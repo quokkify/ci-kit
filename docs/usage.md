@@ -127,6 +127,10 @@ The split is by file, not by manager: Renovate in the generated project keeps fu
 
 Java/q4j test automation is a separate template, [quokkify/java-test-automation-template](https://github.com/quokkify/java-test-automation-template). Generate it into its own folder, for example `copier copy gh:quokkify/java-test-automation-template test-automation`. Add `java` to `renovate_presets` if Renovate should maintain it.
 
+### Preview CI decisions locally
+
+The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
+
 ### CodeQL languages
 
 The generated CodeQL workflow scans `actions` plus the languages of the installed language modules. A repository that builds real source without a language module therefore gets `actions` only, and its application code is silently not scanned. Set `codeql_languages` to an explicit list to say what CodeQL should analyze:
