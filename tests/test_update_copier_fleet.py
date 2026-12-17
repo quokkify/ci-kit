@@ -3125,6 +3125,14 @@ class BoundedNetworkCommandTests(TestCase):
 
 class RenderDeterminismTests(TestCase):
     def test_the_same_release_on_the_same_base_renders_the_same_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ambient_cache = root / "ambient-cache"
+            with mock.patch.dict(os.environ, COPIER_CACHE_DIR=str(ambient_cache)):
+                self._check_render(root)
+            self.assertFalse(ambient_cache.exists(), "fixture must not populate the caller's Copier cache")
+
+    def _check_render(self, root: Path) -> None:
         # Regression guard: provenance compares trees, so a non-deterministic render would skip every PR.
         sys.path.insert(0, str(ROOT / "tests"))
         from module_test_support import git, lifecycle_template_repo, rendered_from
@@ -3138,18 +3146,24 @@ class RenderDeterminismTests(TestCase):
         git(base, "add", "-A")
         git(base, "commit", "-q", "-m", "base")
         # Copier resolves gh:quokkify/ci-kit through git; point that URL at the local template instead of the network.
-        env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{template}.insteadOf",
-               "GIT_CONFIG_VALUE_0": "https://github.com/quokkify/ci-kit.git"}
+        # Copier keys its mirror by the original URL, before Git rewrites it.
+        # Concurrent fixtures use different commits for the same release tags.
+        env = {
+            **os.environ,
+            "COPIER_CACHE_DIR": str(root / "copier-cache"),
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{template}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/quokkify/ci-kit.git",
+        }
         trees = []
-        with tempfile.TemporaryDirectory() as temporary:
-            for attempt in ("first", "second"):
-                destination = Path(temporary) / attempt
-                subprocess.run(["git", "clone", "-q", str(base), str(destination)], check=True)
-                rows = fleet.render_update(destination, "v99.1.0", template_repository="quokkify/ci-kit", env=env)
-                self.assertEqual([row["to"] for row in rows], ["v99.1.0", "v99.1.0"])
-                fleet.run(["git", "add", "--all"], cwd=destination)
-                trees.append(fleet.run(["git", "write-tree"], cwd=destination).stdout.strip())
-                self.assertNotEqual(trees[-1], git(base, "rev-parse", "HEAD^{tree}"))
+        for attempt in ("first", "second"):
+            destination = root / attempt
+            subprocess.run(["git", "clone", "-q", str(base), str(destination)], check=True)
+            rows = fleet.render_update(destination, "v99.1.0", template_repository="quokkify/ci-kit", env=env)
+            self.assertEqual([row["to"] for row in rows], ["v99.1.0", "v99.1.0"])
+            fleet.run(["git", "add", "--all"], cwd=destination)
+            trees.append(fleet.run(["git", "write-tree"], cwd=destination).stdout.strip())
+            self.assertNotEqual(trees[-1], git(base, "rev-parse", "HEAD^{tree}"))
         self.assertEqual(trees[0], trees[1])
 
 
