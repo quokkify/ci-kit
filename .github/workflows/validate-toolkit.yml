@@ -66,7 +66,7 @@ jobs:
         run: python tests/test_reconcile_ruleset.py
       - name: Validate Renovate configuration
         run: >-
-          npx --yes --package renovate@45.35.2 renovate-config-validator
+          npx --yes --package renovate@45.38.0 renovate-config-validator
           --strict --no-global renovate/default.json .github/renovate.json
       - name: Run actionlint on toolkit and examples
         run: >-
@@ -291,6 +291,16 @@ jobs:
           install -m 0755 actionlint "$HOME/.local/bin/actionlint"
       - name: Render and doctor core and java modules
         run: python scripts/validate_modules_fixture.py
+      - name: Compare installed PR contract CLI with the workflow (shadow)
+        run: |
+          status=0
+          timeout 90s python tests/pr_contract_shadow.py 2>/dev/null || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=PR contract shadow::Comparison unavailable (exit code $status)."
+          fi
+      - name: Compare installed Java build-tool CLI with the workflow (shadow)
+        run: |
+          timeout 90s python tests/java_build_tool_shadow.py 2>/dev/null || echo "::warning title=Java build tool shadow::Comparison unavailable."
 
   validation-complete:
     name: Validation pipeline complete

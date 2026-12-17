@@ -139,6 +139,47 @@ Supported names are `actions`, `c-cpp`, `csharp`, `go`, `java-kotlin`, `javascri
 
 On pull requests the derived list is the union of the modules declared by the pull request and by its base commit, so deleting a module's `.copier-answers.<module>.yml` in a pull request does not stop CodeQL from analyzing that language. The base commit's module files are read with git and planned by the pinned ci-kit; if the base commit cannot be read, the `plan` job fails instead of planning from the pull request alone. A language that only the base commit declares is skipped, with a notice, only when the pull request leaves no file that CodeQL would read for it: any file type its extractor accepts (for example `.cjs`, `.mts`, `.pyw` or `.jsp`) or an extension-less `node`/`python` script counts as source. The skip exists only so that removing a module together with all of its code stays mergeable, since CodeQL fails a language without source; when in doubt the language is analyzed. The planning scripts run with Python's isolated mode outside the checkout, so modules committed in the pull request cannot replace the ones they import. Pushes, schedules and manual runs plan from the checked-out commit only. An explicit `codeql_languages` list is used as is.
 
+With ci-kit installed, preview the ordered JSON array from a checkout using the same command as the automatic comparison step.
+
+```sh
+ci-kit codeql-languages --repo .
+```
+
+For a pull request append `--base FULL_BASE_SHA` using the exact base commit available locally. The command inspects module filenames and the current Git index. It does not fetch the base. An invalid or missing requested commit returns 2 without a decision. For local replay of an explicit list, use `--override '["actions","go"]'`.
+
+The reusable workflow still selects the matrix inline. Automatic runs compare its output with the CLI from the installed toolkit. A difference, a timeout or an older toolkit without this command produces a warning. The comparison never supplies the matrix. Explicit overrides skip the comparison, checkout and installation.
+
+### Preview a PR contract locally
+
+Save a GitHub pull request event as `event.json`. This minimal example produces a missing release note warning.
+
+```json
+{ "pull_request": { "title": "feat(core): add a preview", "body": "" } }
+```
+
+```sh
+ci-kit pr-contract --event event.json
+ci-kit pr-contract --event event.json --format json --enforce
+```
+
+The command reads the file offline. JSON includes `verdict` (`pass`, `fail` or `skip`), `skipped` (`bot` or null) and ordered `findings` with severity and title. Include `pull_request.user` and `pull_request.labels` to replay author exemptions and waivers. Warning mode exits 0. With `--enforce`, contract errors exit 1. An unreadable file, invalid JSON or a missing PR title exits 2.
+
+Only ci-kit validation compares the installed CLI with the [reusable workflow](../.github/workflows/pr-contract.yml). It replays fixtures and the toolkit's own PR event in both modes. Differences or unavailable comparisons produce a warning. The workflow retains its verdict and summary. Adoption requires a matching PR replay, no unexplained fixture differences and a separate delivery decision for consumers.
+
+### Preview Java build-tool detection
+
+Run `ci-kit java-build-tool --repo . --format json` in a Java component to preview
+`build-tool: auto` without executing a wrapper. An executable `gradlew`, a
+`build.gradle` file or a `build.gradle.kts` file selects `{"tool":"gradle"}`,
+even alongside `pom.xml`. Otherwise `pom.xml` selects `{"tool":"maven"}`.
+With no matching marker (including `mvnw` alone), the command prints
+`Could not detect Gradle or Maven` to stderr and exits 2.
+
+For compatibility with [#551](https://github.com/quokkify/ci-kit/pull/551),
+the Allure component upload path still defaults to `build/allure-results`
+when detection fails. This path does not select a build tool. The Java workflow
+remains authoritative. Toolkit validation warns if the preview differs on fixtures.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.

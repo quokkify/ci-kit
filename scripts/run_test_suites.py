@@ -18,11 +18,11 @@ EXCLUDED_SUITES: frozenset[str] = frozenset()
 
 
 SUITE_WEIGHTS: dict[str, int] = {
-    "test_v5_upgrade.py": 119,
     "test_ci_kit_update.py": 42,
     "test_modules_lifecycle.py": 30,
     "test_ci_kit_drift.py": 28,
     "test_ci_kit_plan.py": 27,
+    "test_v5_upgrade.py": 17,
     "test_allure_publisher.py": 14,
     "test_update_copier_fleet.py": 13,
     "test_composite_actions.py": 12,
