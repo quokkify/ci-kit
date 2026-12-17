@@ -90,7 +90,7 @@ Use the independent [`Python`](examples/python-ci.yml), [`Node.js`](examples/nod
 
 ## Preview CI decisions locally with the CLI
 
-The toolkit also ships a local command, `ci-kit`. Its preview subcommands show, from a checkout and without running any build, what the toolkit workflows will decide: which Java build tool CI selects, which Node.js package manager and install strategy it uses, which languages CodeQL analyzes, and whether a pull request title and body satisfy the PR contract. The workflows stay authoritative: their automatic runs compare each decision with the installed CLI and report a difference as a warning.
+The toolkit also ships a local command, `ci-kit`. Its preview subcommands show, from a checkout and without running any build, what the toolkit workflows will decide: which Java build tool CI selects, which Node.js package manager and install strategy it uses, which languages CodeQL analyzes, and whether a pull request title and body satisfy the PR contract. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning.
 
 Install the command from an exact released tag:
 
