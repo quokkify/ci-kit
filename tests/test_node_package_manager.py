@@ -142,6 +142,8 @@ class NodePackageManagerTests(TestCase):
 
     def test_dev_engine_ranges(self):
         for constraint, code in (
+            ("~=9.1", 0), ("^v=9", 0), ("~=8", 1), ("=9", 0), (">=v9.0.0", 0),
+            (">==9.0.0", 1), ("^ =9", 0), ("<=9.1.2 >=v9", 0),
             ("^=9", 0), ("^=8", 1), ("^9", 0), ("^8", 1), ("~9.1", 0), ("~9.0", 1), ("9.x", 0),
             ("8 - 9", 0), (">=9.0 <9.1", 1), ("^8 || >=9.1.2", 0), ("latest", 1),
         ):
@@ -151,6 +153,11 @@ class NodePackageManagerTests(TestCase):
                 Path(directory, "package.json").write_text(json.dumps(manifest))
                 result = run_cli(directory, "--package-manager=pnpm")
                 self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    if constraint in ("latest", ">==9.0.0"):
+                        self.assertIn("is not a valid semver range", result.stderr)
+                    else:
+                        self.assertIn("does not match", result.stderr)
 
     def test_download_classification_rejects_unrelated_errors(self):
         case = next(case for case in CASES if case.name == "missing release")

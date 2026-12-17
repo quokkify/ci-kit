@@ -100,7 +100,6 @@ for label, rule, pinned in (
     ("classic exact engine", {"name": "yarn", "version": "1.22.19"}, False),
     ("conflicting manager", {"name": "yarn"}, True),
     ("conflicting range", {"name": "pnpm", "version": "^8.0.0"}, True),
-    ("caret with equals", {"name": "pnpm", "version": "^=9"}, True),
     ("matching range", {"name": "pnpm", "version": "^9.0.0"}, True),
     ("warning only", {"name": "pnpm", "onFail": "warn"}, False),
 ):
@@ -110,6 +109,11 @@ for label, rule, pinned in (
     CASES.append(Case(label, {}, ["pnpm-lock.yaml" if pinned else "yarn.lock:classic"], json.dumps(manifest)))
 CASES.append(Case("leading v", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@v9.1.2"}'))
 
+
+for constraint in ("^=9", "~=9.1", "^v=9", "~=8", "=9", ">=v9.0.0", ">==9.0.0", "^ =9", "<=9.1.2 >=v9"):
+    rule = {"name": "pnpm", "version": constraint}
+    manifest = {"packageManager": "pnpm@9.1.2", "devEngines": {"packageManager": rule}}
+    CASES.append(Case(f"pnpm range {constraint}", {}, ["pnpm-lock.yaml"], json.dumps(manifest)))
 
 for constraint, resolved in (("^4", "4.5.0"), (">=1.22.0 <1.22.20", "1.22.19")):
     rule = {"name": "yarn", "version": constraint}
