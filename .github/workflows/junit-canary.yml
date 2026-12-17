@@ -1,0 +1,182 @@
+name: JUnit canary
+
+on:
+  push:
+    tags:
+      - "junit-canary-v*"
+  pull_request:
+    paths:
+      - .github/workflows/junit-canary.yml
+      - packages/**
+      - plugins/**
+      - pnpm-lock.yaml
+      - package.json
+      - pnpm-workspace.yaml
+      - turbo.json
+      - tsconfig.base.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: junit-canary-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PILOT_BRANCH: feat/cli-junit-pilot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check the expected canary tag
+        if: github.event_name == 'pull_request'
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          node packages/cli/canary/gate.mjs "junit-canary-v$version"
+      - name: Check the pushed tag against the package version
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: node packages/cli/canary/gate.mjs "$GITHUB_REF_NAME"
+      - name: Fetch the pilot branch anonymously
+        run: git fetch --no-tags origin "+refs/heads/$PILOT_BRANCH:refs/remotes/origin/$PILOT_BRANCH"
+      - name: Verify the pilot branch resolves to a commit
+        if: github.event_name == 'pull_request'
+        run: git rev-parse --verify "refs/remotes/origin/$PILOT_BRANCH^{commit}"
+      - name: Check that the tagged commit belongs to the pilot
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$PILOT_BRANCH"
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund pnpm@10.32.1
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          node --version
+          python3 --version
+          pnpm --version
+          time pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Build and verify incremental compilation
+        run: |
+          pnpm build
+          pnpm build
+      - name: Compare repeated builds and identify the asset
+        id: bundle
+        run: |
+          node packages/cli/build.mjs "$RUNNER_TEMP/first.mjs"
+          node packages/cli/build.mjs "$RUNNER_TEMP/second.mjs"
+          cmp "$RUNNER_TEMP/first.mjs" "$RUNNER_TEMP/second.mjs"
+          version=$(node -p "require('./packages/cli/package.json').version")
+          asset="ci-kit-junit-$version.mjs"
+          cp "$RUNNER_TEMP/first.mjs" "$asset"
+          commit=$(git rev-parse HEAD)
+          checksum=$(shasum -a 256 "$asset")
+          expected="ci-kit-preview $version commit=$commit sha256=${checksum%% *}"
+          actual=$(node "$asset" --version)
+          echo "$actual"
+          echo "$checksum"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error title=JUnit canary version::Expected $expected"
+            exit 1
+          fi
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ runner.os }}
+          path: ${{ steps.bundle.outputs.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    permissions: {}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundle-*
+      - name: Require identical Linux and macOS bundles
+        run: |
+          set -- bundle-Linux/ci-kit-junit-*.mjs
+          test "$#" -eq 1
+          cmp "$1" "bundle-macOS/${1##*/}"
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [gate, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle-Linux
+      - name: Write the checksum
+        run: |
+          asset="ci-kit-junit-${GITHUB_REF_NAME#junit-canary-v}.mjs"
+          sha256sum "$asset" > "$asset.sha256"
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#junit-canary-v}
+          asset="ci-kit-junit-$version.mjs"
+          read -r digest filename < "$asset.sha256"
+          test "$filename" = "$asset"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false \
+            --title "JUnit canary $version" \
+            --notes "Pre-release canary of the ci-kit JUnit summary as a single ESM file. Shadow use only; the JUnit Action stays authoritative. Commit: $GITHUB_SHA. SHA-256: $digest." \
+            "$asset" "$asset.sha256"
+
+  verify:
+    permissions: {}
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle-Linux
+          path: built
+      # Anonymous by design (spec); on a rate-limit failure re-run this job only.
+      - name: Verify the public downloads and release channel anonymously
+        shell: bash
+        run: |
+          asset="ci-kit-junit-${GITHUB_REF_NAME#junit-canary-v}.mjs"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
+          curl -fsSL --retry 5 --retry-all-errors "$base/$asset" -o "$asset"
+          curl -fsSL --retry 5 --retry-all-errors "$base/$asset.sha256" -o "$asset.sha256"
+          sha256sum -c "$asset.sha256"
+          cmp "built/$asset" "$asset"
+          curl -fsSL --retry 5 --retry-all-errors "$api/tags/$GITHUB_REF_NAME" | jq -e '.prerelease == true'
+          curl -fsSL --retry 5 --retry-all-errors "$api/latest" | jq -e '.tag_name | test("^v[0-9]")'

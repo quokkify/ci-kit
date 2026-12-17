@@ -1,0 +1,10 @@
+packages:
+  - packages/cli
+  - packages/core
+  - packages/plugin-api
+  - plugins/builtin/junit
+  - providers/github
+
+# Constrain the four event handler generics as required by their SaxesOptions arguments.
+patchedDependencies:
+  saxes@6.0.0: patches/saxes-6.0.0-types.patch

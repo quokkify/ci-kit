@@ -1,0 +1,92 @@
+name: CLI pilot
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify generated XML tables
+        run: |
+          python3 --version
+          python3 plugins/builtin/junit/scripts/gen-xml.py
+          git diff --exit-code -- plugins/builtin/junit/src/xml-data.ts
+      - name: Check negative controls and reference stability
+        run: |
+          python3 --version
+          python3 -m unittest discover -s tests/cli -p test_compare.py
+          python3 tests/cli/compare_junit.py --self-check
+
+  candidate:
+    needs: reference
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "24"
+          - os: ubuntu-latest
+            node: "26"
+          - os: macos-15
+            node: "24"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          python-version: "3.14.4"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund pnpm@10.32.1
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          node --version
+          python3 --version
+          pnpm --version
+          time pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Build and verify incremental compilation
+        run: |
+          pnpm build
+          pnpm build
+      - name: Check contracts
+        run: pnpm test
+      - name: Check external JUnit reporter against packed v1 contracts
+        run: |
+          consumer=$(mktemp -d "$RUNNER_TEMP/ci-reporter.XXXXXXXX")
+          sh tests/cli/pack-reporter.sh "$consumer"
+          node packages/cli/acceptance/external-reporter.mjs "$consumer/failure-share.mjs"
+      - name: Verify repeatable standalone ESM without child processes
+        run: |
+          isolated=$(mktemp -d "$RUNNER_TEMP/ci-bundle.XXXXXXXX")
+          pnpm bundle
+          cp dist/ci-kit.mjs "$isolated/"
+          pnpm bundle
+          cmp "$isolated/ci-kit.mjs" dist/ci-kit.mjs
+          python3 tests/cli/compare_junit.py --bundle "$isolated/ci-kit.mjs"
+      - name: Compare workspace JUnit results and process timings
+        run: |
+          pnpm parity
+          python3 tests/cli/compare_junit.py --measure
+          du -sk node_modules
+          git diff --exit-code
+      - name: Short differential fuzz run
+        run: python3 tests/cli/fuzz_junit.py --count 100
