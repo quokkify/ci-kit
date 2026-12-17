@@ -1,3 +1,4 @@
+import { CodecError } from "./xml-encoding.js";
 import { diagnostic } from "./filesystem.js";
 import { parts, plan } from "./patterns.js";
 import type { JUnitSummary } from "./summary.js";
@@ -87,6 +88,7 @@ export async function collectJUnit(input: JUnitInput): Promise<JUnitSummary> {
   try {
     return collect(input);
   } catch (error) {
+    if (error instanceof CodecError) throw new CollectorError(1, error.message);
     const message = diagnostic(error).replace(/[\udc80-\udcff]/gu, c => "\\u" + c.charCodeAt(0).toString(16));
     const escaped = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
     throw new CollectorError(2, "junit-step-summary: " + escaped);

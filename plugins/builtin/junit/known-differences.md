@@ -13,12 +13,6 @@ category for malformed XML and checks other diagnostics byte for byte.
   the end of a token where Expat points to its start. A byte-order mark can
   shift the column. A decoding failure reports an invalid byte sequence
   without an exact byte position.
-- Saxes uses the XML 1.0 fifth-edition name ranges. Expat's older name tables
-  can reject names accepted by Saxes, including some supplementary characters.
-- The collector recognizes UTF-8, UTF-16, UTF-16LE, UTF-16BE, ISO-8859-1
-  (also latin-1 and latin1) and US-ASCII (also ascii). The utf8 alias follows
-  pyexpat's ASCII-only fallback. Other Python codec names such as cp437 are
-  rejected explicitly, even when Python could decode them.
 
 ## Filesystem
 

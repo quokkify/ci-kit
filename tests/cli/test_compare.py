@@ -1,9 +1,10 @@
 """Mutation tests for the JUnit differential driver."""
 
+from dataclasses import replace
 import sys
 import unittest
 
-from compare_junit import INVALID, MIXED, REFERENCE, compare_case, same_diagnostic
+from compare_junit import CLI, INVALID, MIXED, REFERENCE, check_case, compare_case, encoding_cases, invoke, same_diagnostic
 
 
 def mutate(statement: str) -> list[str]:
@@ -29,6 +30,16 @@ class ComparisonTests(unittest.TestCase):
                     expected.replace(b"invalid XML", b"DTD"), expected + b"::error::extra\n"):
             self.assertFalse(same_diagnostic(expected, bad))
         self.assertFalse(same_diagnostic(b"bad count\n", b"bad duration\n"))
+
+    def test_codec_error_requires_category_and_empty_reports(self):
+        case = next(case for case in encoding_cases() if case.name == "codec-shift_jis")
+        reference = invoke(case, REFERENCE)
+        actual = replace(reference, stderr=b"ValueError: cannot decode XML encoding\n")
+        check_case(case, reference, actual, CLI)
+        for change in ({"stderr": b"LookupError: cannot decode XML encoding\n"}, {"status": 2},
+                       {"stdout": b"unexpected"}, {"output": b"tests=1"}, {"summary": b"partial"}):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                check_case(case, reference, replace(actual, **change), CLI)
 
     def test_reference_matches_itself(self):
         compare_case(MIXED, REFERENCE)

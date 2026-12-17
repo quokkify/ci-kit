@@ -1,3 +1,5 @@
+import { checkName } from "./xml-names.js";
+import { CodecError, codecTable, decodeBytes } from "./xml-encoding.js";
 import { strip } from "./text.js";
 import { Decimal } from "decimal.js";
 import { SaxesParser, type SaxesTagNS } from "saxes";
@@ -93,7 +95,11 @@ function declaration(text: string): string | undefined {
   if (!/^\uFEFF?<\?xml\s/.test(text)) return undefined;
   const end = text.indexOf("?>");
   if (end < 0) throw new Error("invalid XML: incomplete declaration");
-  return /\sencoding\s*=\s*["']([^"']+)["']/i.exec(text.slice(0, end))?.[1].toLowerCase();
+  // An ill-formed declaration fails before Expat attempts a codec lookup.
+  const header = text.slice(0, end);
+  const match = /^\uFEFF?<\?xml\s+version\s*=\s*(["'])[\w.-]*\1\s+encoding\s*=\s*(["'])([a-zA-Z][a-zA-Z0-9._-]*)\2(?:\s+standalone\s*=\s*(["'])(?:yes|no)\4)?\s*$/.exec(header);
+  if (!match && /\sencoding\s*=/.test(header)) throw new Error("invalid XML: invalid declaration");
+  return match?.[3].toLowerCase();
 }
 
 function decode(raw: Buffer) {
@@ -115,7 +121,11 @@ function decode(raw: Buffer) {
   if (wide) {
     const xml = strict(wide);
     const declared = declaration(xml);
-    if (declared && declared !== "utf-16" && declared !== wide) throw new Error(mismatch);
+    if (declared && declared !== "utf-16" && declared !== wide) {
+      // Expat consults the unknown-encoding handler before reading the body.
+      if (!["utf-8", "utf-16le", "utf-16be", "iso-8859-1", "us-ascii"].includes(declared)) codecTable(declared);
+      throw new Error(mismatch);
+    }
     return xml;
   }
   const bom = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
@@ -124,20 +134,16 @@ function decode(raw: Buffer) {
   switch (declared) {
     case "utf-8": return strict("utf-8");
     case "iso-8859-1":
-    case "latin-1":
-    case "latin1":
       // WHATWG TextDecoder aliases Latin-1 to Windows-1252.
       return body;
-    case "ascii":
     case "us-ascii":
-    case "utf8": // pyexpat's single-byte fallback only maps ASCII here.
       if (/[^\x00-\x7f]/.test(body)) throw new Error("invalid XML: invalid byte sequence");
       return body;
     case "utf-16":
     case "utf-16le":
     case "utf-16be":
       throw new Error(mismatch);
-    default: throw new Error("invalid XML: unsupported encoding");
+    default: return decodeBytes(body, codecTable(declared));
   }
 }
 
@@ -153,7 +159,10 @@ function parse(xml: string): Stats {
   parser.on("error", () => {
     throw new Error("invalid XML: malformed document at line " + parser.line + ", column " + parser.column);
   });
+  parser.on("processinginstruction", ({ target }) => checkName(target));
+  parser.on("attribute", attr => checkName(attr.name));
   parser.on("opentag", (tag: SaxesTagNS) => {
+    checkName(tag.name);
     const parent = stack.at(-1);
     const attrs = tag.attributes;
     const frame: typeof stack[number] = {};
@@ -199,6 +208,7 @@ export function parseJUnit(raw: Buffer, source: string) {
   try {
     return parse(decode(raw));
   } catch (error) {
+    if (error instanceof CodecError) throw error;
     throw new Error(source + ": " + (error instanceof Error ? error.message : "invalid XML"));
   }
 }
