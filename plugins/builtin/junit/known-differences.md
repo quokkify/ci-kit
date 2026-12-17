@@ -11,9 +11,11 @@ category for malformed XML and checks other diagnostics byte for byte.
 
 The compatibility target is the runner's default `python3` used by the
 Action on `ubuntu-latest`. The current tables were generated with CPython
-3.12.15 and Expat 2.7.4. Codec aliases, byte mappings and exception types
-can change across Python versions. The pilot checks for drift before
-`setup-python` changes the interpreter on PATH.
+3.14.4 and Expat 2.6.3. The Ubuntu runner produced identical data with
+Expat 2.7.4. Codec aliases, byte mappings and exception types can change
+even between Python patch releases. Run the comparisons with CPython
+3.14.4. Ubuntu uses the runner interpreter for both drift detection and
+comparison. Only the macOS job uses `setup-python` to match that version.
 
 - Saxes and Expat can describe malformed markup differently. Saxes may report
   the end of a token where Expat points to its start. A byte-order mark can

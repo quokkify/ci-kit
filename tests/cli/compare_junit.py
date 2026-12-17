@@ -138,12 +138,13 @@ def encoding_cases() -> Iterator[Case]:
         yield Case(name, {FILE: (fixtures / name / "junit.xml").read_bytes()}, expected, error=b"invalid XML")
     for declared, error in (("shift_jis", b"ValueError"), ("utf-7", b"ValueError"),
                             ("x-unknown", b"LookupError"), ("base64", b"LookupError"),
-                            ("idna", b"UnicodeError"), ("punycode", b"UnicodeDecodeError")):
+                            ("idna", b"UnicodeError"), ("punycode", b"ValueError"),
+                            ("cseuckr", b"ValueError"), ("cp00858", b"LookupError")):
         xml = f'<?xml version="1.0" encoding="{declared}"?><testsuite tests="1"/>'
         yield Case("codec-" + declared, {FILE: xml.encode()}, codec_error=error)
     for declared, byte, ok in (("cp1252", 0x81, False), ("cp1253", 0x81, False),
                                ("WiNdOwS--1252", 0x92, True), ("cp437", 0x81, True),
-                               ("cp037", 65, False), ("cp864", 65, False), ("hz", 126, False),
+                               ("windows-874", 0xA1, True), ("cp037", 65, False), ("cp864", 65, False), ("hz", 126, False),
                                ("iso.8859.1", 0x80, True), ("utf_8", 0x81, False)):
         prefix = f'<?xml version="1.0" encoding="{declared}"?><testsuite tests="1">'
         yield Case("byte-" + declared, {FILE: prefix.encode() + bytes([byte]) + b"</testsuite>"},
