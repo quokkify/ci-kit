@@ -180,6 +180,23 @@ the Allure component upload path still defaults to `build/allure-results`
 when detection fails. This path does not select a build tool. The Java workflow
 remains authoritative. Toolkit validation warns if the preview differs on fixtures.
 
+### Preview the Node.js package manager
+
+Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. After input validation, a nonempty `--install-command` overrides even an explicit manager and selects npm with the `custom` strategy. Otherwise `--package-manager auto` selects pnpm for `pnpm-lock.yaml`, then Yarn for `yarn.lock`, then npm. npm uses `ci` with a package lock or shrinkwrap and `install` otherwise.
+
+```sh
+ci-kit node-package-manager --repo .
+ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
+```
+
+A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
+
+`--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
+
+For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. Resolving ranges against a registry, checking package availability and verifying downloads stay in CI.
+
+Toolkit validation compares both YAML definitions with the preview using real Corepack and an isolated local registry. It reports differences as warnings.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.

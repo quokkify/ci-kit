@@ -73,6 +73,30 @@ def _java_build_tool(args: argparse.Namespace) -> int:
     return 0
 
 
+def _node_package_manager(args: argparse.Namespace) -> int:
+    from .node_package_manager import DecisionError, preview
+
+    def boolean(value: str | None) -> bool | str:
+        if value is None or value == "true":
+            return True
+        return False if value == "false" else value
+
+    try:
+        result = preview(
+            args.repo,
+            package_manager=args.package_manager,
+            install_command=args.install_command,
+            corepack_version=args.corepack_version,
+            cache_dependencies=boolean(args.cache_dependencies),
+            install_dependencies=boolean(args.install_dependencies),
+        )
+    except DecisionError as error:
+        print(error.message, file=sys.stderr)
+        return error.code
+    print(_compact(result))
+    return 0
+
+
 def _pr_contract(args: argparse.Namespace) -> int:
     from .pr_contract import evaluate
 
@@ -317,6 +341,15 @@ def main(argv: list[str] | None = None) -> int:
     java.add_argument("--repo", type=Path, default=Path("."))
     java.add_argument("--format", choices=["json"], default="json")
     java.set_defaults(func=_java_build_tool)
+    node = sub.add_parser("node-package-manager", help="preview the Node.js package manager and install strategy")
+    node.add_argument("--repo", type=Path, default=Path("."))
+    node.add_argument("--format", choices=["json"], default="json")
+    node.add_argument("--package-manager", default="auto")
+    node.add_argument("--install-command", default="")
+    node.add_argument("--corepack-version", default="0.37.0")
+    node.add_argument("--cache-dependencies", default="true", help="true or false")
+    node.add_argument("--install-dependencies", default=None, help="true or false (setup-node input)")
+    node.set_defaults(func=_node_package_manager)
     contract = sub.add_parser("pr-contract", help="preview PR contract findings from a local event")
     contract.add_argument("--event", required=True, type=Path)
     contract.add_argument("--format", choices=["json"], default="json")
