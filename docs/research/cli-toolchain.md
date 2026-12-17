@@ -43,7 +43,7 @@ the notes shared by the PR, root changelog and GitHub Release.
 
 Keep the existing workflow as sole owner of toolkit versions, tags and notes.
 Run the pilot from its build path to avoid shadowing the [Python entry
-point](../../pyproject.toml). Defer Changesets while packages stay private.
+point](../../pyproject.toml). Defer Changesets while packages stay private (the canary ships one release asset, not a package).
 
 For the chosen grouped release cadence, use a [Changesets fixed
 group](https://changesets.dev/guide/config#fixed) for packages that must ship
