@@ -193,7 +193,9 @@ A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --f
 
 `--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
 
-By default, CI checks package availability and integrity. To simulate a finite offline registry, set `CI_KIT_NODE_REGISTRY_SNAPSHOT` to a JSON file such as `{"registry":"http://127.0.0.1:4873","releases":{"pnpm/9.1.2":{"sha512":"<hex digest>"}}}`. Omitted releases count as missing. The URL is used only in diagnostics. Toolkit validation uses a local registry and real Corepack to compare fixtures against both YAML copies and warns on differences.
+For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. Resolving ranges against a registry, checking package availability and verifying downloads stay in CI.
+
+Toolkit validation compares both YAML definitions with the preview using real Corepack and an isolated local registry. It reports differences as warnings.
 
 ### Repository options
 

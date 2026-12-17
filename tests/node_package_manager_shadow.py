@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/node-ci.yml"
 ACTION = ROOT / "actions/setup-node/action.yml"
 WORKER = ROOT / "tests/node_package_manager_reference.py"
-WARNING = "::warning title=Node package manager shadow::Comparison failed."
+IMAGE = "node:22@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31"
+WARNING = "::warning title=Node package manager shadow::Comparison failed on {case}."
 YARN_V1 = b"# generated\n# yarn lockfile v1\n"
 
 PIN_PNPM = '{"name":"x","packageManager":"pnpm@9.1.2+sha512.HASH"}'
@@ -23,11 +23,13 @@ NO_PIN = '{"name":"x"}'
 
 
 class Case:
-    def __init__(self, name, inputs, files, manifest):
+    def __init__(self, name, inputs, files, manifest, *, parent=None, download_version=None):
         self.name = name
         self.inputs = inputs
         self.files = files
         self.manifest = manifest
+        self.parent = parent
+        self.download_version = download_version
 
 
 CASES = [
@@ -67,8 +69,8 @@ CASES = [
          ["pnpm-lock.yaml"], NO_PIN),
     Case("invalid ASCII version", {"corepack-version": "0.37.٠"}, ["yarn.lock:classic"], None),
     Case("invalid fullwidth version", {"corepack-version": "１.0.0"}, ["pnpm-lock.yaml"], PIN_PNPM),
-    Case("invalid hash", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2+sha512.deadbeef"}'),
-    Case("missing release", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@99.0.0"}'),
+    Case("invalid hash", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2+sha512.deadbeef"}', download_version="9.1.2"),
+    Case("missing release", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@99.0.0"}', download_version="99.0.0"),
     Case("NaN", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2","x":NaN}'),
     Case("pin order", {"corepack-version": "bad"}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@"}'),
     Case("hash order", {"corepack-version": "bad"}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@+sha512.abc"}'),
@@ -81,6 +83,30 @@ for lock, manager in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("yarn.
 for suffix in (" ", "\n"):
     CASES.append(Case(f"trailing {ord(suffix)}", {}, ["pnpm-lock.yaml"],
                       json.dumps({"packageManager": "pnpm@9.1.2" + suffix})))
+
+for label, parent, local, lock in (
+    ("ancestor Yarn", '{"packageManager":"yarn@1.22.19"}', NO_PIN, "yarn.lock:classic"),
+    ("no local manifest", '{"packageManager":"yarn@1.22.19"}', None, "yarn.lock:classic"),
+    ("ancestor pnpm", PIN_PNPM_NOSHA, NO_PIN, "yarn.lock:classic"),
+    ("invalid ancestor", "{", NO_PIN, "yarn.lock:classic"),
+    ("local Berry", PIN_PNPM_NOSHA, PIN_YARN, "yarn.lock"),
+    ("local pnpm", PIN_YARN, PIN_PNPM, "pnpm-lock.yaml"),
+):
+    CASES.append(Case(label, {"working-directory": "sub"}, [lock], local, parent=parent))
+
+for label, rule, pinned in (
+    ("classic foreign engine", {"name": "pnpm"}, False),
+    ("classic exact engine", {"name": "yarn", "version": "1.22.19"}, False),
+    ("conflicting manager", {"name": "yarn"}, True),
+    ("conflicting range", {"name": "pnpm", "version": "^8.0.0"}, True),
+    ("matching range", {"name": "pnpm", "version": "^9.0.0"}, True),
+    ("warning only", {"name": "pnpm", "onFail": "warn"}, False),
+):
+    manifest = {"devEngines": {"packageManager": rule}}
+    if pinned:
+        manifest["packageManager"] = "pnpm@9.1.2"
+    CASES.append(Case(label, {}, ["pnpm-lock.yaml" if pinned else "yarn.lock:classic"], json.dumps(manifest)))
+CASES.append(Case("leading v", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@v9.1.2"}'))
 
 
 def fragments():
@@ -101,11 +127,15 @@ def files(case):
     data = {lock.split(":")[0]: locks.get(lock, b"") for lock in case.files}
     if case.manifest is not None:
         data["package.json"] = case.manifest.encode()
+    if case.parent is not None:
+        data = {f"sub/{name}": contents for name, contents in data.items()}
+        data["package.json"] = case.parent.encode()
     return data
 
 
 def materialize(repo, case, digest=None):
     for name, data in files(case).items():
+        (repo / name).parent.mkdir(exist_ok=True)
         (repo / name).write_bytes(data.replace(b"+sha512.HASH", b"+sha512." + digest.encode() if digest else b""))
 
 
@@ -136,17 +166,16 @@ def job(case, source, scripts):
 def reference(jobs):
     # No checkout mount, credentials or external network in the reference process.
     result = subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", "-i", "node:22", "python3", "-c", WORKER.read_text()],
+        ["docker", "run", "--rm", "--network", "none", "-i", IMAGE, "python3", "-c", WORKER.read_text()],
         input=json.dumps(jobs), capture_output=True, text=True, timeout=160, check=True,
     )
     return json.loads(result.stdout)
 
 
-def candidate(repo, inputs, snapshot):
+def candidate(repo, inputs):
     argv = ["ci-kit", "node-package-manager", "--repo", str(repo)]
     argv.extend(f"--{key}={value}" for key, value in inputs.items() if key != "working-directory")
-    return subprocess.run(argv, capture_output=True, text=True, timeout=10,
-                          env={"PATH": os.environ["PATH"], "CI_KIT_NODE_REGISTRY_SNAPSHOT": str(snapshot)})
+    return subprocess.run(argv, capture_output=True, text=True, timeout=10)
 
 
 def matches(row, result, repo):
@@ -170,32 +199,58 @@ def matches(row, result, repo):
     return not result.stderr and json.loads(result.stdout) == expected
 
 
+def download_matches(case, row, result, catalog):
+    # These failures occur after selection. Verify the precise registry failure
+    # and the offline decision separately, without teaching the CLI about it.
+    version = case.download_version
+    if version == "9.1.2":
+        digest = catalog["releases"]["pnpm/9.1.2"]["sha512"]
+        error = f"Error: Mismatch hashes. Expected deadbeef, got {digest}"
+    else:
+        error = (f"Error: Server answered with HTTP 404 when performing the request to {catalog['registry']}/pnpm/{version}; "
+                 "for troubleshooting help, see https://github.com/nodejs/corepack#troubleshooting")
+    expected = {"name": "pnpm", "classic": False, "version": version,
+                "strategy": "pnpm install --frozen-lockfile", "cache-path": None}
+    return (row["code"] == 1 and error in row["error"].splitlines()
+            and result.returncode == 0 and not result.stderr and json.loads(result.stdout) == expected)
+
+
 def compare(cases, scripts):
     pairs = [(case, job(case, source, scripts)) for case in cases for source in ("workflow", "action")]
     batch = reference([request for _, request in pairs])
     digest = batch["catalog"]["releases"]["pnpm/9.1.2"]["sha512"]
+    failures = []
     with tempfile.TemporaryDirectory() as directory:
-        snapshot = Path(directory) / "registry.json"
-        snapshot.write_text(json.dumps(batch["catalog"]))
         for index, ((case, request), row) in enumerate(zip(pairs, batch["rows"], strict=True)):
             repo = Path(directory) / str(index)
             repo.mkdir()
             materialize(repo, case, digest)
-            result = candidate(repo, request["inputs"], snapshot)
-            if not matches(row, result, repo):
-                return False
-    return True
+            result = candidate(repo / request["inputs"]["working-directory"], request["inputs"])
+            try:
+                if case.download_version:
+                    ok = download_matches(case, row, result, batch["catalog"])
+                else:
+                    ok = matches(row, result, repo)
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            if not ok:
+                source = "action" if index % 2 else "workflow"
+                failures.append(f"{case.name} ({source})")
+    return failures
 
 
 def main(cases=CASES, scripts=None):
     try:
-        if compare(cases, scripts or fragments()):
-            print(f"Node package manager shadow matched {len(cases)} fixtures across both YAML copies.")
-            return
+        failures = compare(cases, scripts or fragments())
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print("::warning title=Node package manager shadow::Comparison unavailable.")
         return
-    print(WARNING)
+    if failures:
+        print(WARNING.format(case=failures[0]))
+    else:
+        downloads = sum(case.download_version is not None for case in cases)
+        print(f"Node package manager shadow matched {len(cases) - downloads} fixtures across both YAML copies. "
+              f"Checked {downloads} download failures separately.")
 
 
 if __name__ == "__main__":

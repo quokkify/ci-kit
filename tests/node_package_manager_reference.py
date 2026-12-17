@@ -94,6 +94,7 @@ def run(job, catalog, root):
     repo.mkdir()
     for name, encoded in job["files"].items():
         data = base64.b64decode(encoded)
+        (repo / name).parent.mkdir(exist_ok=True)
         (repo / name).write_bytes(data.replace(b"HASH", catalog["releases"]["pnpm/9.1.2"]["sha512"].encode()))
     npm = root / "npm"
     npm.write_text(NPM)

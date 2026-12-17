@@ -1,9 +1,9 @@
-import json
 import io
-from contextlib import redirect_stdout
+import json
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -98,6 +98,53 @@ class NodePackageManagerTests(TestCase):
                 data = json.loads(result.stdout)
                 self.assertEqual((data["name"], data["version"], data["strategy"]), want)
 
+    def test_nested_projects_and_engines(self):
+        cases = {
+            "ancestor Yarn": (0, "1.22.19"),
+            "no local manifest": (0, "1.22.19"),
+            "ancestor pnpm": (1, 'has a "packageManager" field'),
+            "invalid ancestor": (1, "Invalid package.json in package.json"),
+            "local Berry": (0, "4.5.0"),
+            "local pnpm": (0, "9.1.2"),
+            "classic foreign engine": (1, 'has a "devEngines.packageManager" field'),
+            "classic exact engine": (0, "1.22.19"),
+            "conflicting manager": (1, 'field set to "yarn"'),
+            "conflicting range": (1, 'for "pnpm" of "^8.0.0"'),
+            "matching range": (0, "9.1.2"),
+            "warning only": (0, "1.22.22"),
+            "leading v": (0, "9.1.2"),
+        }
+        by_name = {case.name: case for case in CASES}
+        for name, (code, expected) in cases.items():
+            case = by_name[name]
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                materialize(root, case)
+                result = run_cli(root / case.inputs.get("working-directory", "."))
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertTrue(result.stderr.rstrip().endswith(expected), result.stderr)
+                else:
+                    self.assertEqual(json.loads(result.stdout)["version"], expected)
+
+    def test_dev_engine_ranges(self):
+        for constraint, code in (
+            ("^9", 0), ("^8", 1), ("~9.1", 0), ("~9.0", 1), ("9.x", 0),
+            ("8 - 9", 0), (">=9.0 <9.1", 1), ("^8 || >=9.1.2", 0), ("latest", 1),
+        ):
+            with self.subTest(constraint=constraint), tempfile.TemporaryDirectory() as directory:
+                rule = {"name": "pnpm", "version": constraint}
+                manifest = {"packageManager": "pnpm@9.1.2", "devEngines": {"packageManager": rule}}
+                Path(directory, "package.json").write_text(json.dumps(manifest))
+                result = run_cli(directory, "--package-manager=pnpm")
+                self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_download_classification_rejects_unrelated_errors(self):
+        case = next(case for case in CASES if case.name == "missing release")
+        row = dict(code=1, error="Error: Invalid package manager specification")
+        result = subprocess.CompletedProcess([], 0, "{}", "")
+        self.assertFalse(shadow.download_matches(case, row, result, {"registry": "http://localhost"}))
+
     def test_sabotaged_candidate_prints_exactly_one_warning(self):
         row = dict(code=0, outputs=dict(name="npm", classic="false"), commands=["npm install"])
         batch = dict(rows=[row, row], catalog={"releases": {"pnpm/9.1.2": {"sha512": "aa"}}})
@@ -106,4 +153,4 @@ class NodePackageManagerTests(TestCase):
         with patch.object(shadow, "reference", return_value=batch), patch.object(shadow, "candidate", return_value=bad):
             with redirect_stdout(io.StringIO()) as stream:
                 shadow.main([CASES[6]])
-        self.assertEqual(stream.getvalue(), shadow.WARNING + "\n")
+        self.assertEqual(stream.getvalue(), shadow.WARNING.format(case="npm empty directory (workflow)") + "\n")

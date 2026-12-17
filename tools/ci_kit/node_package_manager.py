@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
+
+from .node_semver import parse_version, satisfies
 
 
 class DecisionError(Exception):
@@ -61,49 +62,67 @@ def _manifest(path: Path, *, node: bool) -> dict:
     raise DecisionError("Invalid package.json in package.json")
 
 
-def _semver(raw: str) -> str | None:
-    # node-semver's strict form accepts a leading v and trims the range.
-    if len(raw) > 256:
-        return None
-    version, plus, build = raw.strip().removeprefix("v").partition("+")
-    core, dash, pre = version.partition("-")
-    parts = core.split(".")
-    if len(parts) != 3 or any(not re.fullmatch(r"0|[1-9][0-9]*", p) or int(p) > 2**53 - 1 for p in parts):
-        return None
-    for marker, value in ((dash, pre), (plus, build)):
-        if marker:
-            for part in value.split("."):
-                if not re.fullmatch(r"[a-zA-Z0-9-]+", part) or (marker == "-" and re.fullmatch(r"0[0-9]+", part)):
-                    return None
-    return version
+def _project(repo: Path) -> tuple[Path, dict]:
+    # Corepack replaces the selection at each manifest until it sees a truthy
+    # packageManager. devEngines alone does not stop the search.
+    selected = (repo / "package.json", {})
+    for directory in (repo, *repo.parents):
+        if re.search(r"/node_modules/(?:@[^/]*/)?[^@/][^/]*$", directory.as_posix()):
+            continue
+        path = directory / "package.json"
+        if path.exists():
+            data = _manifest(path, node=False)
+            selected = path, data
+            pin = data.get("packageManager")
+            if pin or isinstance(pin, (dict, list)):
+                break
+    return selected
 
 
-def _check_registry(manager: str, version: str, pin: str) -> None:
-    """Check availability and integrity only against an explicitly supplied offline catalog."""
-    snapshot = os.environ.get("CI_KIT_NODE_REGISTRY_SNAPSHOT")
-    if not snapshot:
-        return
-    try:
-        catalog = json.loads(Path(snapshot).read_text(encoding="utf-8"))
-        base = catalog["registry"].rstrip("/")
-        releases = catalog["releases"]
-        if not isinstance(releases, dict):
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise DecisionError("Invalid Node registry snapshot", 2) from error
-    package = "@yarnpkg/cli-dist" if manager == "yarn" and int(version.split(".")[0]) >= 2 else manager
-    key = f"{package}/{version}"
-    if key not in releases:
-        raise DecisionError(f"Server answered with HTTP 404 when performing the request to {base}/{key}; "
-                            "for troubleshooting help, see https://github.com/nodejs/corepack#troubleshooting")
-    build = pin.partition("+")[2].strip().split(".")
-    if len(build) >= 2:
-        digests = releases[key]
-        if not isinstance(digests, dict) or build[0] not in digests:
-            raise DecisionError("Missing digest in Node registry snapshot", 2)
-        actual = digests[build[0]]
-        if build[1] != actual:
-            raise DecisionError(f"Mismatch hashes. Expected {build[1]}, got {actual}")
+def _engine(manifest: dict, manager: str, path: Path) -> str | None:
+    engines = manifest.get("devEngines")
+    rule = engines.get("packageManager") if isinstance(engines, dict) else None
+    if not isinstance(rule, dict):
+        return None
+
+    def reject(message: str) -> None:
+        if rule.get("onFail", "error") == "error":
+            raise DecisionError(message)
+
+    def quote(value: object) -> str:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+    name, constraint = rule.get("name"), rule.get("version")
+    if not isinstance(name, str) or "@" in name:
+        value = quote(name) if "name" in rule else "undefined"
+        reject(f"The value of devEngines.packageManager.name {value} is not a supported string value")
+        return None
+    pin = manifest.get("packageManager")
+    raw = pin.partition("@")[2] if isinstance(pin, str) else ""
+    if constraint is not None:
+        try:
+            if not isinstance(constraint, str):
+                raise ValueError
+            matches = satisfies(parse_version(raw), constraint)
+        except ValueError:
+            reject(f"The value of devEngines.packageManager.version {quote(constraint)} is not a valid semver range")
+            return None
+    if pin:
+        prefix = f'"packageManager" field is set to {quote(pin)} which does not match the '
+        if not isinstance(pin, str) or not pin.startswith(name + "@"):
+            reject(prefix + f'"devEngines.packageManager" field set to {quote(name)}')
+        elif constraint is not None and not matches:
+            reject(prefix + f'value defined in "devEngines.packageManager" for {quote(name)} of {quote(constraint)}')
+        return None
+
+    exact = parse_version(constraint) if constraint else None
+    if name != manager:
+        message = f'This project is configured to use {name} because {path} has a "devEngines.packageManager" field'
+        if exact:
+            raise DecisionError(message)
+        reject(message)
+        return None
+    return exact
 
 
 def _version(repo: Path, manager: str, classic: bool, corepack: str) -> str:
@@ -116,21 +135,24 @@ def _version(repo: Path, manager: str, classic: bool, corepack: str) -> str:
         raise DecisionError("corepack-version must be an exact version", 2)
 
     # The activated Yarn release is a fallback. The shim still reads the project.
-    manifest = _manifest(path, node=False)
+    path, manifest = _project(repo.resolve())
+    engine_version = _engine(manifest, manager, path)
+    if engine_version:
+        return engine_version
+    source = path.relative_to(repo.resolve(), walk_up=True).as_posix()
     pin = manifest.get("packageManager", "yarn@1.22.22")
     if not isinstance(pin, str):
-        raise DecisionError("Invalid package manager specification in package.json; expected a string")
+        raise DecisionError(f"Invalid package manager specification in {source}; expected a string")
     name, _, raw = pin.partition("@")
     if not raw:
-        raise DecisionError(f'No version specified for {pin} in "packageManager" of package.json')
-    version = _semver(raw)
+        raise DecisionError(f'No version specified for {pin} in "packageManager" of {source}')
+    version = parse_version(raw)
     if version is None:
-        raise DecisionError(f"Invalid package manager specification in package.json ({pin}); expected a semver version")
+        raise DecisionError(f"Invalid package manager specification in {source} ({pin}); expected a semver version")
     if name not in ("pnpm", "yarn", "npm"):
         raise DecisionError(f"Unsupported package manager specification ({pin})")
     if name != manager:
         raise DecisionError(f'This project is configured to use {name} because {path} has a "packageManager" field')
-    _check_registry(manager, version, pin)
     return version
 
 
