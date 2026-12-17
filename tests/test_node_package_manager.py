@@ -147,6 +147,12 @@ class NodePackageManagerTests(TestCase):
             ("~  v = 9", 1), ("< = 9.1.2", 1), ("> =9", 0), ("~> v9", 0), ("<v=9.2", 0),
             ("^vv9", 0), ("^==9", 0), (">= v9.0.0", 0), ("^9 <v=9.2", 0), ("> =9.1.1", 0),
             ("^v=8 || ~= 9", 0), ("=v=9.1.2", 1), ("v=v9.1.2", 1),
+            (">=  9", 0), ("<= 9.1.2", 0), ("~ 9", 0), ("^ v9", 0),
+            ("9 - 10", 0), ("9.x || >= 10", 0), (">=\t9", 0), ("^\tv9", 0),
+            ("~>\t9.1", 0), ("^= 9", 0), ("~= 9.1", 0), ("~> 9.1", 0),
+            (">= =9", 0), ("< =9.2", 0), ("=  9.1.2", 0), ("9.1.2 -  9.2.0", 0),
+            ("^ 8 || ~ 9", 0), ("> = 9.1.1", 1), ("<\t=\t9.2", 1), ("~ v=9", 0),
+            ("^  =  9", 0),
             ("^=9", 0), ("^=8", 1), ("^9", 0), ("^8", 1), ("~9.1", 0), ("~9.0", 1), ("9.x", 0),
             ("8 - 9", 0), (">=9.0 <9.1", 1), ("^8 || >=9.1.2", 0), ("latest", 1),
         ):
@@ -157,7 +163,10 @@ class NodePackageManagerTests(TestCase):
                 result = run_cli(directory, "--package-manager=pnpm")
                 self.assertEqual(result.returncode, code, result.stderr)
                 if code:
-                    if constraint in ("latest", ">==9.0.0", "~  v = 9", "< = 9.1.2", "=v=9.1.2", "v=v9.1.2"):
+                    if constraint in (
+                        "latest", ">==9.0.0", "~  v = 9", "< = 9.1.2", "=v=9.1.2", "v=v9.1.2",
+                        "> = 9.1.1", "<\t=\t9.2",
+                    ):
                         self.assertIn("is not a valid semver range", result.stderr)
                     else:
                         self.assertIn("does not match", result.stderr)
