@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,4 +44,11 @@ test("input errors leave runner files intact, then GitHub appends", async t => {
   assert.equal((await invoke("--format", "github", "--paths", "*.xml")).stdout, "");
   assert.match(await readFile(output, "utf8"), /^previous=1\nfiles=1\ntests=2\n/);
   assert.match(await readFile(summary, "utf8"), /^previous\n### Test results \(failures\)/);
+});
+
+test("--version names the workspace build and its file digest", async () => {
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "--version"]);
+  const digest = createHash("sha256").update(await readFile(cli)).digest("hex");
+  assert.equal(stdout, `ci-kit-preview workspace commit=unknown sha256=${digest}\n`);
+  assert.equal(stderr, "");
 });
