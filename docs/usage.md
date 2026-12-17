@@ -166,6 +166,20 @@ The command reads the file offline. JSON includes `verdict` (`pass`, `fail` or `
 
 Only ci-kit validation compares the installed CLI with the [reusable workflow](../.github/workflows/pr-contract.yml). It replays fixtures and the toolkit's own PR event in both modes. Differences or unavailable comparisons produce a warning. The workflow retains its verdict and summary. Adoption requires a matching PR replay, no unexplained fixture differences and a separate delivery decision for consumers.
 
+### Preview Java build-tool detection
+
+Run `ci-kit java-build-tool --repo . --format json` in a Java component to preview
+`build-tool: auto` without executing a wrapper. An executable `gradlew`, a
+`build.gradle` file or a `build.gradle.kts` file selects `{"tool":"gradle"}`,
+even alongside `pom.xml`. Otherwise `pom.xml` selects `{"tool":"maven"}`.
+With no matching marker (including `mvnw` alone), the command prints
+`Could not detect Gradle or Maven` to stderr and exits 2.
+
+For compatibility with [#551](https://github.com/quokkify/ci-kit/pull/551),
+the Allure component upload path still defaults to `build/allure-results`
+when detection fails. This path does not select a build tool. The Java workflow
+remains authoritative. Toolkit validation warns if the preview differs on fixtures.
+
 ### Repository options
 
 These answers belong to the owning module (`security` or `allure`). Their defaults render the workflows exactly as before they existed.
