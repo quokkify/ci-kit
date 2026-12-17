@@ -131,25 +131,27 @@ Java/q4j test automation is a separate template, [quokkify/java-test-automation-
 
 The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
 
-The full command list, from `ci-kit --help`:
+The command names come from `ci-kit --help`; the purposes come from this documentation and the code.
 
-| Command               | Purpose                                                        | Described                                                   |
-| --------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| `plan`                | Render the module declarations of a repository and report findings. | [modules](modules.md)                                       |
-| `java-build-tool`     | Preview which build tool Java CI selects.                     | [Preview Java build-tool detection](#preview-java-build-tool-detection) |
-| `node-package-manager` | Preview the Node.js package manager and install strategy. | [Preview the Node.js package manager](#preview-the-nodejs-package-manager) |
-| `pr-contract`         | Preview PR contract findings from a local event.              | [Preview a PR contract locally](#preview-a-pr-contract-locally) |
-| `codeql-languages`    | Print the CodeQL language array for a checkout.               | [CodeQL languages](#codeql-languages)                       |
-| `doctor`              | Check a generated repository against its template.            | the generated `docs/ci-kit.md`                              |
-| `update`              | Update every installed module of a repository.                | [Copier](#copier)                                           |
-| `add`                 | Install one module into a repository.                         | [modules](modules.md#adding-a-module)                        |
-| `gate`                | Verify the `Validate` gate from CI inputs.                    | see `ci-kit gate --help`                                    |
-| `release`             | Cut, guard, tag and back-merge dev/main releases.             | [versioning](versioning.md)                                 |
+| Command                | Purpose                                                             | Described                                                                  |
+| ---------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `plan`                 | Render the module declarations of a repository and report findings. | [modules](modules.md)                                                      |
+| `java-build-tool`      | Preview which build tool Java CI selects.                           | [Preview Java build-tool detection](#preview-java-build-tool-detection)    |
+| `node-package-manager` | Preview the Node.js package manager and install strategy.           | [Preview the Node.js package manager](#preview-the-nodejs-package-manager) |
+| `pr-contract`          | Preview PR contract findings from a local event.                    | [Preview a PR contract locally](#preview-a-pr-contract-locally)            |
+| `codeql-languages`     | Print the CodeQL language array for a checkout.                     | [CodeQL languages](#codeql-languages)                                      |
+| `doctor`               | Check a generated repository against its template.                  | the generated `docs/ci-kit.md`                                             |
+| `update`               | Update every installed module of a repository.                      | [Copier](#copier)                                                          |
+| `add`                  | Install one module into a repository.                               | [modules](modules.md#adding-a-module)                                      |
+| `gate`                 | Verify the `Validate` gate from CI inputs.                          | see `ci-kit gate --help`                                                   |
+| `release`              | Cut, guard, tag and back-merge dev/main releases.                   | [versioning](versioning.md)                                                |
 
-Without `--format json` the preview commands print their JSON decision on one line (`{"tool":"maven"}`, `["actions"]`); `pr-contract` prints GitHub annotation lines instead:
+Every preview command prints its decision as one line of JSON; `--format json` is the only format and the default:
 
 ```text
-::warning title=PR contract::Release note missing
+{"tool":"maven"}
+["actions"]
+{"verdict":"pass","skipped":null,"findings":[{"severity":"warning","title":"Release note missing"}]}
 ```
 
 ### CodeQL languages
@@ -339,7 +341,6 @@ The repository also manages versions that are easy to miss with Renovate's built
 - The documented Compose health action release follows the same GitHub tag as the pinned action implementation.
 
 This keeps the version shown to readers consistent with the version executed by CI. Review the generated PR as usual; Renovate never automerges these changes.
-
 
 ## Action pins and project updates
 
