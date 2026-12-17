@@ -122,12 +122,17 @@ Existing managed repositories are updated by the fleet automation: `scripts/upda
 
 A repository that has no ci-kit answers yet is adopted by hand with section 1.
 
+## 5. Preview CI decisions locally
+
+The `ci-kit` command can show, from a checkout and without running any build, what the toolkit workflows will decide — the Java build tool, the Node.js package manager and install strategy, the CodeQL languages, or the PR contract verdict. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning. Install the command from the released toolkit tag and see [usage](usage.md) for each preview subcommand, its inputs and exit codes.
+
 ## Which command do I need?
 
 - **Brand-new repository:** `copier copy` from section 1.
 - **One managed repository:** `ci-kit update` from section 2.
 - **New shared generated behavior:** change the template and release it using section 3.
 - **Many existing repositories:** the fleet update in section 4.
+- **See what CI will decide before pushing:** the `ci-kit` preview subcommands from section 5.
 
 For an optional read-only adoption and exact-revision CI snapshot, use
 `--include-health`; see [fleet health](fleet-health.md). JSON schema version 4
