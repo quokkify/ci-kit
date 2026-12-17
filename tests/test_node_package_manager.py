@@ -127,9 +127,22 @@ class NodePackageManagerTests(TestCase):
                 else:
                     self.assertEqual(json.loads(result.stdout)["version"], expected)
 
+    def test_classic_yarn_range_needs_registry(self):
+        for constraint in ("^4", ">=1.22.0 <1.22.20", "^1.22.0"):
+            with self.subTest(constraint=constraint), tempfile.TemporaryDirectory() as directory:
+                rule = {"name": "yarn", "version": constraint}
+                Path(directory, "package.json").write_text(json.dumps({"devEngines": {"packageManager": rule}}))
+                Path(directory, "yarn.lock").write_bytes(shadow.YARN_V1)
+                result = run_cli(directory)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "name": "yarn", "classic": True, "version": None,
+                    "strategy": "yarn install --frozen-lockfile", "cache-path": None,
+                })
+
     def test_dev_engine_ranges(self):
         for constraint, code in (
-            ("^9", 0), ("^8", 1), ("~9.1", 0), ("~9.0", 1), ("9.x", 0),
+            ("^=9", 0), ("^=8", 1), ("^9", 0), ("^8", 1), ("~9.1", 0), ("~9.0", 1), ("9.x", 0),
             ("8 - 9", 0), (">=9.0 <9.1", 1), ("^8 || >=9.1.2", 0), ("latest", 1),
         ):
             with self.subTest(constraint=constraint), tempfile.TemporaryDirectory() as directory:

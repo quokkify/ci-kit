@@ -32,6 +32,9 @@ def _key(version: str) -> tuple:
 
 
 def _bounds(token: str):
+    # node-semver permits an equals prefix on the operand of a caret range.
+    if token.startswith("^="):
+        token = "^" + token[2:]
     match = re.fullmatch(r"(<=|>=|<|>|=|~>?|\^)?v?([0-9xX*.]+)([-+].*)?", token)
     if not match:
         raise ValueError
