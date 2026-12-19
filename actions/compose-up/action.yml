@@ -311,7 +311,7 @@ runs:
 
     - id: compose-health
       name: Start Compose with standalone health engine
-      uses: quokkify/compose-health-check-action@6a98a184b6d18659c1829231ada5dcbc2ef13184 # v2.4.1
+      uses: quokkify/compose-health-check-action@67ae4de970a47d7740ef0b04441c7668bb910bdc # v2.4.2
       with:
         compose-files: ${{ env.COMPOSE_FILES_NORMALIZED }}
         compose-services: ${{ env.COMPOSE_SERVICES_NORMALIZED }}
