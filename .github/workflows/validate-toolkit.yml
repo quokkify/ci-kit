@@ -122,6 +122,15 @@ jobs:
             echo 'Checkout unexpectedly persisted authentication configuration' >&2
             exit 1
           fi
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund "$(node -p 'require("./package.json").packageManager')"
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Check the generated workflow steps
+        run: node scripts/render-workflow-steps.mjs --check
 
   unit-tests:
     name: Unit tests (shard ${{ matrix.shard }}/4)
