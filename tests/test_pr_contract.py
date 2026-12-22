@@ -442,6 +442,21 @@ class GeneratedStepTests(TestCase):
                 self.assertEqual(parsed, edited)
                 self.assert_stale()
 
+    def test_a_second_script_needs_an_entry_of_its_own(self):
+        path = self.root / WORKFLOW_NAME
+        original = path.read_text(encoding="utf-8")
+        block = textwrap.indent(self.edited_with_its_own_hash(), " " * 10)
+        entry = {"workflow": WORKFLOW_NAME, "step": STEP, "entry": "plugins/builtin/decisions/src/pr-contract-workflow.ts"}
+        for name, entries, script in (
+            ("repeated entry", (entry, entry), block),
+            ("changed header", (entry,), block.replace("// Generated", "//  Generated", 1)),
+        ):
+            with self.subTest(name):
+                self.write_list(*entries)
+                path.write_text(f"{original}      - name: Other\n        shell: node {{0}}\n        run: |\n{script}",
+                                encoding="utf-8")
+                self.assert_stale()
+
     def test_missing_files_are_reported(self):
         (self.root / RENDERER).unlink()
         self.assert_stale()
