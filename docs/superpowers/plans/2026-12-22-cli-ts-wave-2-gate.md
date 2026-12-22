@@ -14,7 +14,7 @@
 
 The `gate` job of `validate.yml` runs in every consumer pull request. It checks out ci-kit and installs it with pip, Copier included, to turn two JSON values into a table. In one recent run of each of six public repositories the job took 14 to 29 seconds, and the installation took 8 to 13 of them. After the switch the job needs one verified file. The rules themselves (126 lines) get no shorter.
 
-`tools/ci_kit/gate.py` can be deleted after the switch: only `cli.py` and two test files import it. The table of modules and their jobs then exists in `modules.py` and in `gate.ts`. An older pinned gate would not know a new module and would fail every consumer that enables it, so the switch adds a check that compares `modules.py` with the table in the pinned file.
+`tools/ci_kit/gate.py` can be deleted after the switch: only `cli.py` and two test files import it. The table of modules and their jobs then exists in `modules.py` and in `gate.ts`. An older pinned gate would fail every consumer that enables a new module without a job, or with a job of another name. So the switch adds a check that compares `modules.py` with the table in the pinned file.
 
 ## Why `plan` is not in this plan
 
@@ -24,11 +24,11 @@ A port has one more risk than `gate`. `plan` reads YAML with PyYAML, which follo
 
 | Option | Gain | Cost |
 | --- | --- | --- |
-| **A. Move `plan` to T5**, next to the Copier decision. T2 is `gate` only | T3 and T4 can start after `gate`. No rule exists twice | The `plan` job keeps installing ci-kit with pip (7 to 19 seconds in 16 public repositories) |
-| **B. Port `plan --no-drift` now**, and move the drift check to a parallel Python job that `gate` also needs | Language jobs no longer wait for pip | `build_plan` exists twice until T5. A drift finding no longer stops the language jobs |
-| **C. Port all of `plan` now** and call Copier from TypeScript | One entry point for the workflow | As B, and the `plan` job still needs Python and Copier |
+| **A. Move `plan` to T5**, next to the Copier decision. T2 is `gate` only | T3 and T4 can start after `gate`. No rule of `plan` exists twice | The `plan` job keeps installing ci-kit with pip (7 to 19 seconds in 16 public repositories). If T5 keeps Copier, the same question comes back |
+| **B. Port `plan --no-drift` now**, and move the drift check to a parallel Python job that `gate` also needs | Language jobs should start earlier by most of those 7 to 19 seconds | `build_plan` exists twice until T5. Python needs a new drift-only command, and each run one more job with its own pip installation. A drift finding no longer stops the language jobs. `gate` must learn the new job, or its table loses the codes and links of drift findings |
+| **C. Port all of `plan` now** and call Copier from TypeScript | The workflow calls one TypeScript command | `build_plan` exists twice until T5. The `plan` job still needs Python and Copier, so it saves no time |
 
-**Recommendation: A**, because the owner wants no long period with two implementations. B is worth a second look at T5: it shortens every consumer's `Validate` run. The roadmap changes after the decision. As written, T3 and T4 wait for all of T2, so leaving `plan` open would block them.
+**Recommendation: A**, because the [migration rules](../../decisions/cli-platform.md#how-the-migration-works) allow no lasting duplicates. `release` does not depend on `plan`, so T4 can go first. B is worth a second look at T5: it should shorten every consumer's `Validate` run. The roadmap changes after the decision. As written, T3 and T4 wait for all of T2, so leaving `plan` open would block them.
 
 ## Global Constraints
 
@@ -106,8 +106,8 @@ export const gatePlugin: Plugin;
 - [ ] **Step 5: Implement.** Decisions the tests do not fix:
   - Keep modules, toolkit steps and result labels in a `Map` or `Set`. Read `needs` and `templateCommits` with `Object.hasOwn`.
   - Check the arguments in Python's order: `--enabled` and `--needs` as JSON, then their types, then `--plan-codes` and `--template-commits` as JSON, then their types. Each problem is a `Failure` with code 1 and Python's sentence. The reason after `is not valid JSON:` is the one of `JSON.parse`, an accepted difference.
-  - Decode the jobs file as strict UTF-8 without removing a byte order mark, like `readJson` in the `pr-contract` port. It is valid when it is a list of objects, or an object with such a list under `jobs`, and in every job `name` is a string, `steps` is absent, null or a list of objects, and in every step `name` is a string and `number` is absent or a number. Anything else makes the whole file unreadable, and every category is `unknown`. Python answers some of these files differently or crashes. That is one accepted difference, and it never changes a result into a pass.
-  - Refuse output that is not well-formed Unicode (`isWellFormed()`) with exit 1. Python fails on it too, with a traceback.
+  - Decode the jobs file as strict UTF-8 without removing a byte order mark, with the decoder options that `pr-contract.ts` uses for the event. It is valid when it is a list of objects, or an object with such a list under `jobs`, and in every job `name` is a string, `steps` is absent, null or a list of objects, and in every step `name` is a string and `number` is absent or a number. Anything else makes the whole file unreadable, and every category is `unknown`. Python answers some of these files differently or crashes. That is one accepted difference, and it never changes a result into a pass.
+  - Test the rendered table and findings with `/\p{Surrogate}/u` before writing anything. If one holds a lone surrogate, write nothing to stdout or the summary, write `ci-kit gate: the output is not valid Unicode` to stderr and exit with 1. This is an accepted difference with `code=1` and the fixture `\ud800` in `--template-commits`: Python stops with a traceback. (`isWellFormed()` does not compile with the ES2022 target.)
   - List three more differences with their exit codes. An integer of more than 4,300 digits and very deep nesting fail in Python and are accepted by `JSON.parse`. `NaN` is accepted by Python and refused by `JSON.parse`. Very deep nesting gets no fixture, because the limit depends on the machine.
   - The CLI writes stdout, then the summary, then the findings. If the summary fails, it writes `ci-kit gate: cannot write --summary <path>: <reason>` to stderr, exits with 1 and writes no findings. The reason is the one of Node.js, an accepted difference. Its fixture uses a missing parent directory, which gives the same error on every system.
   - `ref` in the table is cut to 12 code points, not UTF-16 units.
