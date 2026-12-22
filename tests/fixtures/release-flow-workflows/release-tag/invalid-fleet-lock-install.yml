@@ -48,8 +48,8 @@ jobs:
       # modules in the caller repository (a root pip/, json.py, yaml.py) are
       # never imported in place of the interpreter's or the toolkit's own.
       # The token minted next can write tags and releases, so everything
-      # installed is hash-locked (the fleet locks, kept current by Renovate)
-      # and the toolkit itself brings no unpinned dependency.
+      # installed is hash-locked (the build and release locks, kept current by
+      # Renovate) and the toolkit itself brings no unpinned dependency.
       - name: Install ci-kit
         working-directory: ${{ runner.temp }}
         run: |

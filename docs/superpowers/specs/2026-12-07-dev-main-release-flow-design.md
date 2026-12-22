@@ -316,7 +316,7 @@ it refuses when the checkout tracks the renderer's original path.
 with `python -I -m pip install` from `runner.temp`, mints an App token where needed, and runs
 one command. All four workflows install only hash-locked code: the locks
 `requirements/fleet-build.lock` and `requirements/release.lock` with
-`--require-hashes --no-deps`, then the toolkit with `--no-deps --no-build-isolation`.
+`--require-hashes --no-deps --only-binary=:all:`, then the toolkit with `--no-deps --no-build-isolation`.
 
 | Workflow | Inputs | Secrets | Outputs | Command |
 |---|---|---|---|---|

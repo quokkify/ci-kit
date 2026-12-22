@@ -207,7 +207,7 @@ RELEASE_WORKFLOWS = (*RELEASE_TOKEN_WORKFLOWS, "release-guard.yml")
 RELEASE_LOCKED_INSTALL_COMMANDS = [
     'python -I -m pip install --require-hashes --no-deps --only-binary=:all: '
     '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"',
-    'python -I -m pip install --require-hashes --no-deps --no-build-isolation '
+    'python -I -m pip install --require-hashes --no-deps --only-binary=:all: '
     '-r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"',
     'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"',
 ]
@@ -239,26 +239,21 @@ class ReleaseFlowLockedInstallTests(unittest.TestCase):
 
 
 class ReleaseLockContentTests(unittest.TestCase):
-    """The release lock holds what the release commands import, at the versions of the fleet lock."""
+    """release.lock is a part of fleet.lock, and release.in pins the runtime dependencies without Copier.
+
+    tests/test_release_install.py checks that this part is enough for the release commands."""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        for part in ("tools/ci_kit", "requirements"):
-            shutil.copytree(ROOT / part, self.root / part, ignore=shutil.ignore_patterns("__pycache__"))
-        (self.root / "scripts").mkdir()
-        for part in ("pyproject.toml", "scripts/enrich_release_notes.py"):
-            shutil.copyfile(ROOT / part, self.root / part)
+        shutil.copytree(ROOT / "requirements", self.root / "requirements")
+        shutil.copyfile(ROOT / "pyproject.toml", self.root / "pyproject.toml")
 
     def edit(self, path: str, old: str, new: str) -> None:
         text = (self.root / path).read_text(encoding="utf-8")
         self.assertIn(old, text)
         (self.root / path).write_text(text.replace(old, new, 1), encoding="utf-8")
-
-    def append(self, path: str, line: str) -> None:
-        with (self.root / path).open("a", encoding="utf-8") as handle:
-            handle.write(f"\n{line}\n")
 
     def assert_rejected(self, fragment: str) -> None:
         errors = release_lock_errors(self.root)
@@ -268,48 +263,47 @@ class ReleaseLockContentTests(unittest.TestCase):
         self.assertEqual(release_lock_errors(ROOT), [])
         self.assertEqual(release_lock_errors(self.root), [])
 
-    def test_an_unlocked_import_on_a_release_path_is_rejected(self) -> None:
+    def test_a_line_that_fleet_lock_does_not_have_is_rejected(self) -> None:
+        digest = "--hash=sha256:" + "0" * 64
         cases = {
-            "a release module": ("tools/ci_kit/release/flow.py", "import requests", "requests"),
-            "a lazy import": ("tools/ci_kit/release/gh.py", "def later():\n    from copier import run_copy", "copier"),
-            "a module the CLI loads": ("tools/ci_kit/gate.py", "import requests", "requests"),
-            "a lazy import behind one": ("tools/ci_kit/drift.py", "def later():\n    import requests", "requests"),
-            "the renderer": ("scripts/enrich_release_notes.py", "import requests", "requests"),
+            "a package of its own": (f"requests==2.0.0 \\\n    {digest}\n", "requests==2.0.0"),
+            "an indented package": (f"    requests==2.0.0 {digest}\n", "requests==2.0.0"),
+            "an indented option": ("    --extra-index-url https://example.invalid/simple\n", "--extra-index-url"),
+            "an option after a comment": ("# x \\\n--extra-index-url https://example.invalid/simple\n", "--extra-index-url"),
         }
-        for label, (path, line, module) in cases.items():
+        original = (self.root / "requirements/release.lock").read_text(encoding="utf-8")
+        for label, (addition, fragment) in cases.items():
+            with self.subTest(label):
+                (self.root / "requirements/release.lock").write_text(original + addition, encoding="utf-8")
+                self.assert_rejected(fragment)
+
+    def test_a_changed_block_is_rejected(self) -> None:
+        original = (self.root / "requirements/release.lock").read_text(encoding="utf-8")
+        digest = re.search(r"attrs==26\.1\.0 \\\n    --hash=sha256:([0-9a-f]{64})", original).group(1)
+        for label, old, new in (("hash", digest, "0" * 64), ("version", "attrs==26.1.0", "attrs==26.0.0"),
+                                ("marker", "attrs==26.1.0", "attrs==26.1.0 ; sys_platform == 'win32'")):
+            with self.subTest(label):
+                (self.root / "requirements/release.lock").write_text(original.replace(old, new, 1), encoding="utf-8")
+                self.assert_rejected("attrs==26.")
+
+    def test_release_in_pins_the_runtime_dependencies_without_copier(self) -> None:
+        cases = {
+            "differs from pyproject": ("pyproject.toml", "PyYAML==6.0.4", "PyYAML==6.0.3"),
+            "differs in release.in": ("requirements/release.in", "PyYAML==6.0.4", "PyYAML==6.0.3"),
+            "missing": ("requirements/release.in", "PyYAML==6.0.4\n", ""),
+            "a new dependency": ("pyproject.toml", '"copier==', '"requests==2.0.0",\n    "copier=='),
+            "Copier": ("requirements/release.in", "PyYAML", "copier==9.19.1\nPyYAML"),
+        }
+        for label, (path, old, new) in cases.items():
             with self.subTest(label):
                 original = (self.root / path).read_text(encoding="utf-8")
-                self.append(path, line)
-                self.assert_rejected(f"{path} imports {module}")
-                (self.root / path).write_text(original, encoding="utf-8")
-
-    def test_an_unlocked_import_in_a_release_handler_is_rejected(self) -> None:
-        self.edit("tools/ci_kit/cli.py", "    from .release import doctor\n", "    import copier\n    from .release import doctor\n")
-        self.assert_rejected("tools/ci_kit/cli.py imports copier")
-
-    def test_a_pin_that_differs_from_pyproject_is_rejected(self) -> None:
-        for path in ("pyproject.toml", "requirements/release.in"):
-            with self.subTest(path=path):
-                original = (self.root / path).read_text(encoding="utf-8")
-                self.edit(path, "PyYAML==6.0.4", "PyYAML==6.0.3")
+                self.edit(path, old, new)
                 self.assert_rejected("must pin exactly")
                 (self.root / path).write_text(original, encoding="utf-8")
-
-    def test_a_missing_or_extra_pin_is_rejected(self) -> None:
-        for label, old, new in (("missing", "PyYAML==6.0.4\n", ""), ("extra", "PyYAML", "copier==9.19.1\nPyYAML")):
-            with self.subTest(label):
-                original = (self.root / "requirements/release.in").read_text(encoding="utf-8")
-                self.edit("requirements/release.in", old, new)
-                self.assert_rejected("must pin exactly")
-                (self.root / "requirements/release.in").write_text(original, encoding="utf-8")
 
     def test_a_pin_absent_from_the_lock_is_rejected(self) -> None:
         self.edit("requirements/release.lock", "pyyaml==6.0.4", "pyyaml==6.0.3")
         self.assert_rejected("does not contain pyyaml==6.0.4")
-
-    def test_a_version_that_differs_from_the_fleet_lock_is_rejected(self) -> None:
-        self.edit("requirements/release.lock", "attrs==26.1.0", "attrs==26.0.0")
-        self.assert_rejected("attrs must have the same version")
 
 
 class ReleaseFleetSecretTests(unittest.TestCase):

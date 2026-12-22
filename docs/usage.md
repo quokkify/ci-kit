@@ -336,9 +336,12 @@ The repository also manages versions that are easy to miss with Renovate's built
   `release-back-merge.yml` and `release-guard.yml`) install `requirements/fleet-build.lock` and then
   `requirements/release.lock`, read from the toolkit checkout, and then the toolkit itself with
   `--no-deps --no-build-isolation`, so no release job runs an unpinned package. The release lock
-  holds only the runtime dependencies that the release commands import (not Copier) and their
-  dependencies. `scripts/validate.py` fails when a release command imports something else, or when a
-  package has another version here than in `requirements/fleet.lock`.
+  holds the runtime dependencies of `pyproject.toml` without Copier, and their dependencies.
+  `scripts/validate.py` fails when `requirements/release.in` pins anything else, or when a
+  requirement of `requirements/release.lock` is not in `requirements/fleet.lock` with the same
+  version, marker and hashes. `tests/test_release_install.py` installs as the release jobs do,
+  fails when the installed packages are not exactly what `release.in` needs, and runs the release
+  suites there, so an import of something else fails on the paths that the suites run.
 - Toolkit release tags in Markdown and example YAML use the GitHub tags datasource.
 - The documented Compose health action release follows the same GitHub tag as the pinned action implementation.
 

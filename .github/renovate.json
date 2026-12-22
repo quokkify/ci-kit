@@ -137,7 +137,7 @@
     },
     {
       "customType": "regex",
-      "description": "Update pinned Python validation dependencies in pyproject.toml and every workflow that installs them, including the module templates; requirements/fleet.in and requirements/release.in belong to the pip-compile manager and is grouped with these pins.",
+      "description": "Update pinned Python validation dependencies in pyproject.toml and every workflow that installs them, including the module templates; requirements/fleet.in and requirements/release.in belong to the pip-compile manager and are grouped with these pins.",
       "managerFilePatterns": [
         "/^pyproject\\.toml$/",
         "/^\\.github/workflows/[^/]+\\.ya?ml$/",

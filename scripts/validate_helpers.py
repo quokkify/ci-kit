@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import re
-import sys
 import tomllib
 from collections import Counter
 from pathlib import Path
@@ -25,101 +23,58 @@ def repository_files(root: Path, *patterns: str) -> list[Path]:
     )
 
 
-# The distribution behind each third-party import that a release command may use.
-IMPORT_DISTRIBUTIONS = {"copier": "copier", "jsonschema": "jsonschema", "yaml": "pyyaml"}
+# Runtime dependencies of pyproject.toml that no release command uses.
+FLEET_ONLY_DEPENDENCIES = {"copier"}
 
 
-def _imported_names(tree: ast.Module, package: list[str], only_release_functions: bool) -> list[str]:
-    """Return the dotted names a module imports; `from a import b` also gives `a.b`, which may be a module."""
-    names: list[str] = []
-    pending: list[ast.AST] = [tree]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.Import):
-            names.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = package[: len(package) - node.level + 1] if node.level else []
-            module = ".".join([*base, *([node.module] if node.module else [])])
-            names.extend([module, *(f"{module}.{alias.name}" for alias in node.names)])
-        elif (only_release_functions and isinstance(node, ast.FunctionDef)
-                and "release" not in node.name and node.name != "main"):
+def _lock_lines(text: str) -> list[str]:
+    """Return the lines of a lock as pip reads them: continuations joined, comments and blank lines gone."""
+    lines: list[str] = []
+    pending = ""
+    for line in text.splitlines():
+        comment = re.match(r"\s*#", line)
+        if line.endswith("\\") and not comment:
+            pending += line.strip("\\")
             continue
-        pending.extend(ast.iter_child_nodes(node))
-    return names
-
-
-def release_imports(root: Path) -> dict[str, str]:
-    """Map each third-party module that the release commands import to a file that imports it.
-
-    The walk starts at the CLI, the release package and the renderer and follows every ci_kit import,
-    lazy ones too. In cli.py a lazy import counts only in `main` and in the functions named for release.
-    """
-    tools = root / "tools"
-    cli = tools / "ci_kit/cli.py"
-    pending = [cli, tools / "ci_kit/__init__.py", root / "scripts/enrich_release_notes.py",
-               *sorted((tools / "ci_kit/release").glob("*.py"))]
-    seen: set[Path] = set()
-    third_party: dict[str, str] = {}
-    while pending:
-        path = pending.pop()
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        package = list(path.relative_to(tools).parts[:-1]) if path.is_relative_to(tools) else []
-        for name in _imported_names(ast.parse(path.read_text(encoding="utf-8")), package, path == cli):
-            parts = name.split(".")
-            if parts[0] == "ci_kit":
-                for end in range(1, len(parts) + 1):
-                    target = tools.joinpath(*parts[:end])
-                    pending.extend([target.with_suffix(".py"), target / "__init__.py"])
-            elif parts[0] not in sys.stdlib_module_names:
-                third_party.setdefault(parts[0], path.relative_to(root).as_posix())
-    return third_party
-
-
-def _locked_versions(text: str) -> dict[str, set[str]]:
-    """Map each package of a lock to its `version ; marker` texts."""
-    versions: dict[str, set[str]] = {}
-    for name, version in re.findall(r"^([A-Za-z0-9][\w.-]*)==([^\\\n]+)", text, re.MULTILINE):
-        versions.setdefault(name.lower(), set()).add(version.strip())
-    return versions
+        lines.append(pending + (f" {line}" if comment else line))
+        pending = ""
+    lines.append(pending)
+    return [bare for line in lines if (bare := " ".join(re.sub(r"(^|\s+)#.*$", "", line).split()))]
 
 
 def release_lock_errors(root: Path) -> list[str]:
-    """Require the release lock to hold what the release commands import, at the fleet lock's versions."""
+    """Require the release lock to be a part of the fleet lock and release.in to pin what it must.
+
+    That this part is enough for the release commands is checked by tests/test_release_install.py.
+    """
     errors: list[str] = []
     try:
         project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
         pins = (root / "requirements/release.in").read_text(encoding="utf-8").split()
-        release = _locked_versions((root / "requirements/release.lock").read_text(encoding="utf-8"))
-        fleet = _locked_versions((root / "requirements/fleet.lock").read_text(encoding="utf-8"))
-        imports = release_imports(root)
-    except (OSError, UnicodeDecodeError, SyntaxError, tomllib.TOMLDecodeError) as exc:
+        release = _lock_lines((root / "requirements/release.lock").read_text(encoding="utf-8"))
+        fleet = _lock_lines((root / "requirements/fleet.lock").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         return [f"requirements/release.lock: cannot check the release lock: {exc}"]
 
-    dependencies = {pin.split("==")[0].lower(): pin for pin in project["project"]["dependencies"]}
-    needed: list[str] = []
-    for module, path in sorted(imports.items()):
-        pin = dependencies.get(IMPORT_DISTRIBUTIONS.get(module, ""))
-        if pin is None or pin not in pins:
-            errors.append(f"{path} imports {module}, which the release lock does not contain")
-        if pin is not None:
-            needed.append(pin)
+    needed = [
+        pin for pin in project["project"]["dependencies"] if pin.split("==")[0].lower() not in FLEET_ONLY_DEPENDENCIES
+    ]
     if sorted(pins) != sorted(needed):
         errors.append(
             "requirements/release.in must pin exactly the pyproject.toml runtime dependencies "
-            f"that the release commands import: {sorted(needed)}, not {sorted(pins)}"
+            f"without {', '.join(sorted(FLEET_ONLY_DEPENDENCIES))}: {sorted(needed)}, not {sorted(pins)}"
         )
+    blocks = {line for line in fleet if re.match(r"[A-Za-z0-9][\w.-]*==", line)}
+    for line in release:
+        if line not in blocks:
+            errors.append(
+                f"requirements/release.lock: {line.split(' --hash')[0]!r} is not in requirements/fleet.lock "
+                "with the same version, marker and hashes"
+            )
     for pin in pins:
         name, _, version = pin.partition("==")
-        if version not in release.get(name.lower(), set()):
+        if not any(line.startswith(f"{name.lower()}=={version} ") for line in release):
             errors.append(f"requirements/release.lock: does not contain {name.lower()}=={version}; regenerate it")
-    for name in sorted(release.keys() & fleet.keys()):
-        if release[name] != fleet[name]:
-            errors.append(
-                f"requirements/release.lock: {name} must have the same version as in requirements/fleet.lock, "
-                f"{sorted(fleet[name])}, not {sorted(release[name])}"
-            )
     return errors
 
 

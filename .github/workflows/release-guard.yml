@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"
-          python -I -m pip install --require-hashes --no-deps --no-build-isolation -r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"
+          python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"
           python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"
       - name: Run release command
         id: release

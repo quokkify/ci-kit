@@ -1383,7 +1383,7 @@ RELEASE_FLOW_LOCKED_INSTALL_RUN = (
     "set -euo pipefail\n"
     "python -I -m pip install --require-hashes --no-deps --only-binary=:all: "
     '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"\n'
-    "python -I -m pip install --require-hashes --no-deps --no-build-isolation "
+    "python -I -m pip install --require-hashes --no-deps --only-binary=:all: "
     '-r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"\n'
     'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"\n'
 )
