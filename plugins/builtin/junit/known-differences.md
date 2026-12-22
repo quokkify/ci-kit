@@ -1,11 +1,13 @@
 # Known differences
 
-The pilot compares the Node collector with the Python Action using
-[the differential suite](../../../tests/cli/compare_junit.py). Exit codes,
+The pilot compares the Node collector with the Python Action using [the
+differential suite](../../../tests/cli/compare_junit.py). Exit codes,
 numeric outputs, output bytes, Markdown and warnings must agree, apart from
 the existing routing of the missing-file warning to CLI stderr. Rejections
-must produce no reports. The comparison keeps the source path and error
-category for malformed XML and checks other diagnostics byte for byte.
+must produce no reports. On success the Action also prints a one-line total
+(`Aggregated 1 JUnit file(s): tests=...`) to the job log. The CLI with
+`--format github` prints nothing. The comparison keeps the source path and
+error category for malformed XML and checks other diagnostics byte for byte.
 
 ## XML
 
