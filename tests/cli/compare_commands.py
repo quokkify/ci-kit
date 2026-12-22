@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 COMMANDS = Path(__file__).resolve().parent / "commands"
 KNOWN = ROOT / "plugins/builtin/decisions/known-differences"
 REFERENCE = [sys.executable, "-m", "ci_kit.cli"]
+# A Node.js stack trace, or what the host prints when a command breaks instead of deciding.
+CRASH = re.compile(
+    rb"^\s+at .+:\d+:\d+\)?$|^Node\.js v\d"
+    rb"|^(Command execution failed|Invalid command outcome|Could not complete the command)$", re.MULTILINE)
+NOT_DECISIONS = {"junit", "help"}
 # Fixture modules import this file by name and reuse the fixtures of the shadow scripts.
 sys.modules.setdefault("compare_commands", sys.modules[__name__])
 sys.path.append(str(ROOT / "tests"))
@@ -64,6 +70,8 @@ def check(command: str, case: Case, candidate: list[str], known: Path) -> str | 
         results = [run(side + args, cwd) for side in (REFERENCE, candidate)]
     reference, result = ((item.returncode, item.stdout, item.stderr) for item in results)
     if case.difference:
+        if result[0] < 0 or CRASH.search(result[2]):
+            return f"candidate crashed: (code, stdout, stderr) {result}"
         return "unused difference: the results are equal" if reference == result else None
     if b"Traceback (most recent call last)" in reference[2]:
         return f"reference traceback: {reference[2].decode(errors='replace').strip().splitlines()[-1]}"
@@ -72,13 +80,34 @@ def check(command: str, case: Case, candidate: list[str], known: Path) -> str | 
     return None
 
 
+def unfixtured(candidate: list[str], modules: Mapping) -> list[str]:
+    with tempfile.TemporaryDirectory() as cwd:
+        result = run([*candidate, "--help"], cwd)
+    _, found, listing = result.stdout.decode(errors="replace").partition("\nCommands:\n")
+    if result.returncode or not found:
+        print("Cannot read the command list in the --help of the candidate")
+        return ["--help"]
+    missing = [name for name in re.findall(r"(?m)^  ([a-z][\w-]*)", listing)
+               if name not in NOT_DECISIONS and name not in modules]
+    for name in missing:
+        print(f"{name}: registered command without a fixture module")
+    return missing
+
+
+def checked(command: str, case: Case, candidate: list[str], known: Path) -> str | None:
+    try:
+        return check(command, case, candidate, known)
+    except Exception as error:  # a broken fixture or a hang must not hide the other results
+        return f"{type(error).__name__}: {error}"
+
+
 def compare(candidate: list[str], name: str | None = None, commands: Path = COMMANDS, known: Path = KNOWN) -> list[str]:
     modules = load_commands(commands)
     selected = [name] if name else list(modules)
-    failures = []
     if not selected:
         print(f"No fixture modules in {commands}")
         return [str(commands)]
+    failures = [] if name else unfixtured(candidate, modules)
     for command in selected:
         if command not in modules:
             print(f"{command}: no fixture module")
@@ -91,8 +120,12 @@ def compare(candidate: list[str], name: str | None = None, commands: Path = COMM
             failures.append(command)
             continue
         cases = modules[command].CASES
+        if not cases:
+            print(f"{command}: no cases")
+            failures.append(command)
+            continue
         with ThreadPoolExecutor(max_workers=8) as pool:
-            problems = list(pool.map(lambda case: check(command, case, candidate, known), cases))
+            problems = list(pool.map(lambda case: checked(command, case, candidate, known), cases))
         for case, problem in zip(cases, problems, strict=True):
             if problem:
                 print(f"{command}/{case.name}: {problem}")

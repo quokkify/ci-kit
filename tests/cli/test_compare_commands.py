@@ -1,5 +1,6 @@
 import contextlib
 import io
+import shutil
 import sys
 import tempfile
 import unittest
@@ -48,9 +49,9 @@ class CompareCommandsTests(unittest.TestCase):
         return {"commands": commands, "known": known}
 
     def test_reference_on_both_sides_has_no_mismatches(self):
-        failures, output = self.run_compare(REFERENCE)
+        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **self.fixtures())
         self.assertEqual(failures, [])
-        self.assertIn("java-build-tool: 10 cases, 0 mismatches\n", output)
+        self.assertIn("java-build-tool: 1 cases, 0 mismatches\n", output)
 
     def test_a_wrong_result_names_the_fixture(self):
         candidate = self.stub(HELP + """print('{"tool":"maven"}')\n""")
@@ -69,13 +70,14 @@ class CompareCommandsTests(unittest.TestCase):
                 self.assertEqual(len(failures), 10)
 
     def test_a_difference_that_no_longer_happens_fails(self):
-        failures, output = self.run_compare(REFERENCE, **self.fixtures("Stated"))
+        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **self.fixtures("Stated"))
         self.assertEqual(failures, ["java-build-tool/maven"])
         self.assertIn("unused difference", output)
 
     def test_a_named_difference_is_accepted_only_under_an_existing_heading(self):
         options = self.fixtures("Stated")
         candidate = self.stub(HELP + "print('other')\n")
+        options["name"] = "java-build-tool"
         self.assertEqual(self.run_compare(candidate, **options)[0], [])
         (options["known"] / "java-build-tool.md").write_text("## Another\n", encoding="utf-8")
         failures, output = self.run_compare(candidate, **options)
@@ -87,14 +89,68 @@ class CompareCommandsTests(unittest.TestCase):
         original = compare_commands.REFERENCE
         self.addCleanup(setattr, compare_commands, "REFERENCE", original)
         compare_commands.REFERENCE = self.stub(HELP + 'raise RuntimeError("boom")\n')
-        failures, output = self.run_compare(compare_commands.REFERENCE, **options)
+        failures, output = self.run_compare(compare_commands.REFERENCE, name="java-build-tool", **options)
         self.assertEqual(failures, ["java-build-tool/maven"])
         self.assertIn("traceback", output)
 
+    def test_a_crash_is_not_an_accepted_difference(self):
+        options = self.fixtures("Stated")
+        stub = self.directory / "stub.mjs"
+        help_text = 'if (process.argv.includes("--help")) console.log("Usage: stub java-build-tool [options]");\n'
+        for crash in (
+            'throw new TypeError("boom");',
+            'console.error(new TypeError("boom"));',
+            'process.kill(process.pid, "SIGKILL");',
+            'console.error("Command execution failed"); process.exitCode = 1;',
+            'console.error("Invalid command outcome"); process.exitCode = 2;',
+            'console.error("Could not complete the command"); process.exitCode = 1;',
+        ):
+            with self.subTest(crash=crash):
+                stub.write_text(f"{help_text}else {{ {crash} }}\n", encoding="utf-8")
+                candidate = [shutil.which("node"), str(stub)]
+                failures, output = self.run_compare(candidate, name="java-build-tool", **options)
+                self.assertEqual(failures, ["java-build-tool/maven"])
+                self.assertIn("candidate crashed", output)
+
+    def test_a_command_with_no_cases_fails(self):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text("CASES = []\nSHADOWS = []\n", encoding="utf-8")
+        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **options)
+        self.assertEqual(failures, ["java-build-tool"])
+        self.assertIn("no cases", output)
+
     def test_fixtures_of_an_unregistered_command_fail(self):
-        failures, output = self.run_compare(REFERENCE, **self.fixtures(module="no_such_command"))
+        options = self.fixtures(module="no_such_command")
+        failures, output = self.run_compare(REFERENCE, name="no-such-command", **options)
         self.assertEqual(failures, ["no-such-command"])
         self.assertIn("not a registered command", output)
+
+    def test_a_broken_fixture_is_named_and_the_others_still_run(self):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text("""from compare_commands import Case
+
+CASES = [Case("broken", (), lambda repo: (repo / "no" / "such").touch()),
+         Case("maven", ("--repo", "{repo}"), lambda repo: (repo / "pom.xml").touch())]
+SHADOWS = []
+""", encoding="utf-8")
+        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **options)
+        self.assertEqual(failures, ["java-build-tool/broken"])
+        self.assertIn("FileNotFoundError", output)
+        self.assertIn("java-build-tool: 2 cases, 1 mismatches\n", output)
+
+    def test_a_registered_command_without_fixtures_fails_a_full_run(self):
+        listing = "Commands:\\n  junit\\n  java-build-tool [options]  Preview\\n  other [options]\\n  help [command]"
+        candidate = self.stub(f"""import subprocess, sys
+if sys.argv[1:] == ["--help"]:
+    print("Usage: stub\\n\\n{listing}")
+elif "--help" in sys.argv:
+    print("usage: stub java-build-tool [-h]")
+else:
+    raise SystemExit(subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]]).returncode)
+""")
+        failures, output = self.run_compare(candidate, **self.fixtures())
+        self.assertEqual(failures, ["other"])
+        self.assertIn("without a fixture module", output)
 
     def test_a_command_without_fixtures_fails(self):
         failures, _ = self.run_compare(REFERENCE, name="no-such-command")

@@ -30,7 +30,7 @@ test("a refused decision prints only its message and exits with its code", async
 
 test("usage errors exit with two", async t => {
   const invoke = await setup(t, ["pom.xml"]);
-  for (const args of [["--format", "yaml"], ["--unknown"], ["extra"]]) {
+  for (const args of [["--format", "yaml"], ["--unknown"], ["extra"], ["--version"]]) {
     await assert.rejects(invoke(...args), { code: 2, stdout: "", stderr: "Invalid arguments. See --help\n" });
   }
 });

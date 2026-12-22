@@ -47,6 +47,8 @@ async function summary(options: Options): Promise<void> {
 }
 
 const cli = new Command().name("ci-kit-preview").exitOverride()
+  // Keeps --version a root option: after a command it is a usage error, as in Python.
+  .enablePositionalOptions()
   .option("--version", "Print the version, build commit and SHA-256 of this file")
   .on("option:version", () => {
     console.log(versionLine(new URL(import.meta.url)));
