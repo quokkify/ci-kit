@@ -37,7 +37,7 @@ Checked on 22 December 2026 against `dev` at `7d89795`, under the [migration rul
 
 - **Simpler:** the engine imports the renderer from a file path at run time and first [copies it outside the checkout](../../tools/ci_kit/release/prepare.py), so that a release branch cannot replace it. One bundled file removes `CI_KIT_RENDERER`, the dynamic import and the copy. The PR contract and the renderer read the same PR sections; today [an equivalence script](../../tests/cli/pr_contract_equivalence.py) compares the two parsers across two languages.
 - **Size:** 917 lines and two dedicated test files of about 940 lines. `tools/ci_kit/release/` has another 2,615 lines. The roadmap's "about 2,600 lines" for T4 therefore leaves the renderer out: the real size is about 3,500.
-- **Main risk:** one changed byte. The release check compares rendered notes with the committed `CHANGELOG.md` section, so a branch cut by Python and checked by TypeScript can fail. The regular expressions and line splitting need Python's behavior.
+- **Main risk:** one changed byte. `refresh` renders the notes again, so any difference between the two versions pushes an extra commit to the release branch and restarts its checks. The release check itself does not compare the text. The regular expressions and line splitting need Python's behavior.
 - **Depends on:** T4, the first CLI release and its tag ruleset (ADR 04). It cannot move first: the Python engine calls it in-process, so an early port needs a bridge or a second copy.
 
 This is the only script that consumers run. The reusable release workflows would download the pinned CLI file in place of `pip install`; no consumer needs a `package.json`. On 22 December, 13 public consumers had release module answers.

@@ -102,7 +102,7 @@ Every item follows the [migration rules](../../decisions/cli-platform.md#how-the
 
 ### T4 · `release`
 
-**Work:** port the release commands, about 2,600 lines of Python. Rehearse cut, refresh, guard, tag and back-merge in `ci-kit-sandbox-release` before ci-kit uses them.
+**Work:** port the release commands (about 2,600 lines of Python) and the notes renderer `scripts/enrich_release_notes.py` (917 lines) that they use. The [wave 3 plan](2026-12-22-cli-ts-wave-3-release.md) has the order, the comparison and the way back, and first asks the owner whether to port now or together with T5. Rehearse cut, refresh, guard, tag and back-merge in `ci-kit-sandbox-release` before ci-kit uses them.
 
 **Exit:** a full rehearsal, then the owner approves the switch.
 
