@@ -14,7 +14,11 @@ from unittest import TestCase
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/pr-contract.yml"
+WORKFLOW_NAME = ".github/workflows/pr-contract.yml"
+WORKFLOW = ROOT / WORKFLOW_NAME
+STEP = "Check the PR title and release-note sections"
+RENDERER = "scripts/render-workflow-steps.mjs"
+STEP_LIST = "scripts/workflow-steps.json"
 CALLER = ROOT / "modules/core/template/.github/workflows/pr-contract.yml.jinja"
 # Absolute, because the step runs without PATH. The shadow test replaces PATH and passes it down.
 NODE = os.environ.get("PR_CONTRACT_NODE") or shutil.which("node")
@@ -260,17 +264,28 @@ class PrContractTests(TestCase):
                 self.assertEqual(re.findall(r"(?m)^### (.+)$", summary), ["Release note missing", "Technical title"])
                 self.assertEqual("Warn mode" in summary, not enforce)
 
-    def test_workflow_reads_only_the_event_payload(self):
-        job = self.workflow["jobs"]["contract"]
-        self.assertEqual(self.workflow["permissions"], {})
-        self.assertEqual(job["permissions"], {})
-        self.assertEqual(len(job["steps"]), 1)
-        self.assertNotIn("uses", job["steps"][0])
-        self.assertNotIn("${{", job["steps"][0]["run"])
-        trigger = self.workflow.get("on", self.workflow.get(True))
-        self.assertEqual(trigger["workflow_call"]["inputs"]["enforce"], {
-            "description": "Fail the check on contract errors; false reports them as warnings.",
-            "type": "boolean", "default": False,
+    def test_workflow_around_the_script_is_as_written(self):
+        document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertNotIn("${{", document["jobs"]["contract"]["steps"][0].pop("run"))
+        # YAML 1.1 reads the key `on` as true.
+        self.assertEqual(document, {
+            "name": "Reusable PR contract",
+            True: {"workflow_call": {"inputs": {"enforce": {
+                "description": "Fail the check on contract errors; false reports them as warnings.",
+                "type": "boolean", "default": False,
+            }}}},
+            "permissions": {},
+            "jobs": {"contract": {
+                "name": "PR contract",
+                "runs-on": "ubuntu-latest",
+                "timeout-minutes": 5,
+                "permissions": {},
+                "steps": [{
+                    "name": STEP,
+                    "env": {"ENFORCE": "${{ inputs.enforce }}"},
+                    "shell": "node {0}",
+                }],
+            }},
         })
 
     def test_core_caller_runs_on_edits_and_label_changes_in_warn_mode(self):
@@ -287,8 +302,8 @@ class PrContractTests(TestCase):
         self.assertEqual(caller["jobs"]["contract"]["with"], {"enforce": False})
 
 
-class GeneratedWorkflowTests(TestCase):
-    """The required check needs no Node.js to find a stale or hand-edited workflow."""
+class GeneratedStepTests(TestCase):
+    """The required check needs no Node.js to find a stale or hand-edited step."""
 
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="pr-contract-guard-")
@@ -296,10 +311,18 @@ class GeneratedWorkflowTests(TestCase):
         self.root = Path(temporary.name)
         script = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
         self.sources = re.findall(r"(?m)^// source: (.+)$", script)
-        for name in (".github/workflows/pr-contract.yml", *self.sources):
+        for name in (WORKFLOW_NAME, *self.sources):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
+        # Only this step: the list will also name workflows that are not copied here.
+        self.write_list({"workflow": WORKFLOW_NAME, "step": STEP,
+                         "entry": "plugins/builtin/decisions/src/pr-contract-workflow.ts"})
+
+    def write_list(self, *entries: dict[str, str]) -> None:
+        path = self.root / STEP_LIST
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(entries), encoding="utf-8")
 
     def change(self, name: str, old: str, new: str) -> None:
         path = self.root / name
@@ -308,20 +331,13 @@ class GeneratedWorkflowTests(TestCase):
         path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
     def assert_stale(self) -> None:
-        errors = helpers.pr_contract_errors(self.root)
+        errors = helpers.generated_step_errors(self.root)
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("node scripts/render-pr-contract.mjs", errors[0])
+        self.assertIn(f"node {RENDERER}", errors[0])
 
-    def test_committed_workflow_is_current(self):
-        self.assertEqual(helpers.pr_contract_errors(ROOT), [])
-        self.assertEqual(helpers.pr_contract_errors(self.root), [])
-
-    def test_sources_cover_the_rules_the_template_and_the_renderer(self):
-        self.assertLessEqual({
-            "plugins/builtin/decisions/src/pr-contract-workflow.ts", "plugins/builtin/decisions/src/pr-contract.ts",
-            "plugins/builtin/decisions/src/python-text.ts", "scripts/pr_contract.yml.in",
-            "scripts/render-pr-contract.mjs",
-        }, set(self.sources))
+    def test_committed_step_is_current(self):
+        self.assertEqual(helpers.generated_step_errors(ROOT), [])
+        self.assertEqual(helpers.generated_step_errors(self.root), [])
 
     def test_one_changed_character_in_any_source_is_found(self):
         for name in self.sources:
@@ -332,19 +348,15 @@ class GeneratedWorkflowTests(TestCase):
                 self.assert_stale()
                 path.write_bytes(original)
 
-    def test_one_changed_character_in_the_template_is_found(self):
-        self.change("scripts/pr_contract.yml.in", "timeout-minutes: 5", "timeout-minutes: 6")
-        self.assert_stale()
-
-    def test_hand_edits_of_the_workflow_are_found(self):
-        workflow = ".github/workflows/pr-contract.yml"
-        original = (self.root / workflow).read_text(encoding="utf-8")
+    def test_hand_edits_of_the_step_are_found(self):
+        original = (self.root / WORKFLOW_NAME).read_text(encoding="utf-8")
         for name, old, new in (
             ("script", "PR contract: cannot", "PR contract: Cannot"),
-            ("job", "permissions: {}", "permissions: {contents: write}"),
             ("lost indentation", "\n          function ", "\nfunction "),
-            ("line after the script", original[-20:], original[-20:] + "      - run: id\n"),
-            ("source list", "          // source: scripts/render-pr-contract.mjs\n", ""),
+            ("line after the script", original[-20:], original[-20:] + "          process.exit(0);\n"),
+            ("shorter source list", f"          // source: {RENDERER}\n", ""),
+            ("longer source list", "          // sources sha256: ",
+             "          // source: scripts/validate.py\n          // sources sha256: "),
             ("line before the header", "          // Generated by", "          process.exit(0);\n          // Generated by"),
             ("line between the header lines", "          // source: ",
              "          process.exit(0);\n          // source: "),
@@ -360,20 +372,214 @@ class GeneratedWorkflowTests(TestCase):
             ("second script hash line", "          // script sha256: ",
              "          // script sha256: 0\n          process.exit(0);\n          // script sha256: "),
             ("NUL in a source path", "// source: scripts/", "// source: scripts/\0"),
+            ("folded block", "run: |\n", "run: >\n"),
+            ("missing block", "        run: |\n", "        env-run: |\n"),
+            ("placeholder block", original[original.index("        run: |\n"):], "        run: |\n          exit 1\n"),
+            ("renamed step", f"name: {STEP}", "name: Check"),
+            ("repeated step", "    steps:\n", f"    steps:\n      - name: {STEP}\n        run: id\n"),
+            ("no jobs", "\njobs:\n", "\nwork:\n"),
         ):
             with self.subTest(name):
-                (self.root / workflow).write_text(original, encoding="utf-8")
-                self.change(workflow, old, new)
+                (self.root / WORKFLOW_NAME).write_text(original, encoding="utf-8")
+                self.change(WORKFLOW_NAME, old, new)
                 self.assert_stale()
 
     def test_an_expression_is_refused_even_with_a_matching_hash(self):
-        path = self.root / ".github/workflows/pr-contract.yml"
+        path = self.root / WORKFLOW_NAME
         head, mark, rest = path.read_text(encoding="utf-8").partition("// script sha256: ")
         script = textwrap.dedent(rest.partition("\n")[2]) + "// ${{ github.event.pull_request.title }}\n"
         digest = hashlib.sha256(script.encode()).hexdigest()
         path.write_text(f"{head}{mark}{digest}\n{textwrap.indent(script, ' ' * 10)}", encoding="utf-8")
         self.assert_stale()
 
-    def test_missing_files_are_reported(self):
-        (self.root / "scripts/pr_contract.yml.in").unlink()
+    def test_a_block_of_another_entry_file_is_refused(self):
+        self.write_list({"workflow": WORKFLOW_NAME, "step": STEP, "entry": "other.ts"})
         self.assert_stale()
+
+    def edited_with_its_own_hash(self) -> str:
+        block = yaml.safe_load((self.root / WORKFLOW_NAME).read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
+        head, mark, rest = block.partition("// script sha256: ")
+        script = rest.partition("\n")[2].replace("process.exitCode = main();", "process.exitCode = 0;")
+        self.assertNotIn(script, block)
+        return f"{head}{mark}{hashlib.sha256(script.encode()).hexdigest()}\n{script}"
+
+    def test_a_generated_script_without_an_entry_is_found(self):
+        for name in (".github/workflows/copy.yml", ".github/workflows/copy.yaml"):
+            with self.subTest(name):
+                shutil.copyfile(self.root / WORKFLOW_NAME, self.root / name)
+                self.assert_stale()
+                (self.root / name).unlink()
+
+    def test_an_entry_outside_the_workflows_is_refused(self):
+        entry = "plugins/builtin/decisions/src/pr-contract-workflow.ts"
+        for name in ("docs/pr-contract.yml", ".github/workflows/../../docs/pr-contract.yml"):
+            with self.subTest(name):
+                (self.root / "docs").mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / WORKFLOW_NAME, self.root / "docs/pr-contract.yml")
+                self.change(WORKFLOW_NAME, "process.exitCode = main();", "process.exitCode = 0;")
+                self.write_list({"workflow": name, "step": STEP, "entry": entry})
+                errors = helpers.generated_step_errors(self.root)
+                shutil.copyfile(ROOT / WORKFLOW_NAME, self.root / WORKFLOW_NAME)
+                self.assertTrue(any(error.startswith(f"{STEP_LIST}: ") for error in errors), errors)
+
+    def test_a_decoy_for_the_generator_is_found(self):
+        """The generator finds a step by its text, the runner by the parsed YAML."""
+        original = (self.root / WORKFLOW_NAME).read_text(encoding="utf-8")
+        head = original[:original.index("    steps:\n")]
+        correct = textwrap.dedent(original[original.index("        run: |\n") + len("        run: |\n"):])
+        decoy = (f"    env:\n      DECOY: |\n        - name: {STEP}\n          run: |\n"
+                 + textwrap.indent(correct, " " * 12))
+        edited = self.edited_with_its_own_hash()
+        for name, run in (
+            ("literal header", "|\n" + textwrap.indent(edited, " " * 10)),
+            # JSON is a double-quoted YAML scalar, and \x47 is a G that no text search sees.
+            ("escaped header", json.dumps(edited).replace("// Generated", "// \\x47enerated") + "\n"),
+        ):
+            with self.subTest(name):
+                step = f'    steps:\n      - name: "{STEP}"\n        shell: node {{0}}\n        run: {run}'
+                (self.root / WORKFLOW_NAME).write_text(head + decoy + step, encoding="utf-8")
+                parsed = yaml.safe_load(head + decoy + step)["jobs"]["contract"]["steps"][0]["run"]
+                self.assertEqual(parsed, edited)
+                self.assert_stale()
+
+    def test_a_second_script_needs_an_entry_of_its_own(self):
+        path = self.root / WORKFLOW_NAME
+        original = path.read_text(encoding="utf-8")
+        block = textwrap.indent(self.edited_with_its_own_hash(), " " * 10)
+        entry = {"workflow": WORKFLOW_NAME, "step": STEP, "entry": "plugins/builtin/decisions/src/pr-contract-workflow.ts"}
+        for name, entries, script in (
+            ("repeated entry", (entry, entry), block),
+            ("changed header", (entry,), block.replace("// Generated", "//  Generated", 1)),
+        ):
+            with self.subTest(name):
+                self.write_list(*entries)
+                path.write_text(f"{original}      - name: Other\n        shell: node {{0}}\n        run: |\n{script}",
+                                encoding="utf-8")
+                self.assert_stale()
+
+    def test_missing_files_are_reported(self):
+        (self.root / RENDERER).unlink()
+        self.assert_stale()
+
+    def assert_list_refused(self) -> None:
+        errors = helpers.generated_step_errors(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith(f"{STEP_LIST}: "), errors)
+
+    def test_a_missing_list_of_steps_is_an_error(self):
+        (self.root / STEP_LIST).unlink()
+        self.assert_list_refused()
+
+    def test_an_empty_or_malformed_list_of_steps_is_an_error(self):
+        entry = {"workflow": WORKFLOW_NAME, "step": STEP, "entry": self.sources[0]}
+        for name, content in (
+            ("empty file", ""),
+            ("not JSON", "[{"),
+            ("empty list", "[]"),
+            ("not a list", json.dumps(entry)),
+            ("array entry", json.dumps([list(entry.values())])),
+            ("missing key", json.dumps([{"workflow": WORKFLOW_NAME, "step": STEP}])),
+            ("unknown key", json.dumps([{**entry, "shell": "node"}])),
+            ("value of another type", json.dumps([{**entry, "workflow": 1}])),
+        ):
+            with self.subTest(name):
+                (self.root / STEP_LIST).write_text(content, encoding="utf-8")
+                self.assert_list_refused()
+
+    def test_an_empty_value_is_an_error_of_its_step(self):
+        for key in ("step", "entry"):
+            with self.subTest(key):
+                self.write_list({"workflow": WORKFLOW_NAME, "step": STEP, "entry": "other.ts", key: ""})
+                self.assert_stale()
+
+
+class GeneratorTests(TestCase):
+    """Runs the generator with a stand-in for esbuild, so it needs no installed workspace."""
+
+    ENTRY = "plugins/builtin/decisions/src/pr-contract-workflow.ts"
+    BEFORE = f"""# kept: comment
+jobs:
+  contract:
+    steps:
+    - name: {STEP}
+      shell:   node {{0}}
+      run: |
+"""
+    AFTER = """
+# kept: comment between the steps
+    - name: Other
+      run: |
+        echo
+"""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="render-steps-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.workflow = self.root / WORKFLOW_NAME
+        self.write("node_modules/esbuild/package.json", '{"type": "module", "exports": "./index.js"}')
+        self.write("node_modules/esbuild/index.js", "export const build = async () => ({"
+                   'outputFiles: [{ text: "if (1) {\\n\\n  run();\\n}\\n" }],'
+                   f'metafile: {{ inputs: {{ "{self.ENTRY}": {{}} }} }} }});\n')
+        self.write(self.ENTRY, "run();\n")
+        self.write(RENDERER, (ROOT / RENDERER).read_text(encoding="utf-8"))
+        self.write(STEP_LIST, json.dumps([{"workflow": WORKFLOW_NAME, "step": STEP, "entry": self.ENTRY}]))
+        self.write(WORKFLOW_NAME, self.BEFORE + "        placeholder\n" + self.AFTER)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+    def generate(self, *args: str) -> tuple[int, str]:
+        result = subprocess.run([NODE, RENDERER, *args], cwd=self.root, capture_output=True, check=False, timeout=30)
+        return result.returncode, result.stderr.decode()
+
+    def test_only_the_run_block_changes(self):
+        self.assertEqual(self.generate(), (0, ""))
+        written = self.workflow.read_bytes().decode()
+        self.assertTrue(written.startswith(self.BEFORE), written)
+        self.assertTrue(written.endswith("\n        }\n" + self.AFTER), written)
+        block = written[len(self.BEFORE):-len(self.AFTER)]
+        self.assertTrue(block.startswith(f"        // Generated by {RENDERER}."), block)
+        self.assertIn("\n        if (1) {\n\n          run();\n        }\n", block)
+        self.assertNotIn("placeholder", block)
+        # A new step must not change the header of the others.
+        self.assertNotIn(STEP_LIST, block)
+        self.assertEqual(helpers.generated_step_errors(self.root), [])
+        self.assertEqual(self.generate(), (0, ""))
+        self.assertEqual(self.workflow.read_bytes().decode(), written)
+
+    def test_check_reports_a_stale_step_and_writes_nothing(self):
+        original = self.workflow.read_bytes()
+        code, stderr = self.generate("--check")
+        self.assertEqual(code, 1, stderr)
+        self.assertIn(f"Run node {RENDERER}", stderr)
+        self.assertEqual(self.workflow.read_bytes(), original)
+        self.generate()
+        self.assertEqual(self.generate("--check"), (0, ""))
+
+    def test_a_step_it_cannot_fill_is_an_error(self):
+        original = self.workflow.read_text(encoding="utf-8")
+        for name, old, new, message in (
+            ("missing", f"- name: {STEP}", "- name: Renamed", "found 0 steps"),
+            ("twice", "- name: Other", f"- name: {STEP}", "found 2 steps"),
+            ("no run block", "      run: |\n        placeholder", "      run: placeholder", "Add a `run: |` block"),
+        ):
+            with self.subTest(name):
+                self.write(WORKFLOW_NAME, original.replace(old, new))
+                changed = self.workflow.read_bytes()
+                code, stderr = self.generate()
+                self.assertEqual(code, 1, stderr)
+                self.assertIn(message, stderr)
+                self.assertEqual(self.workflow.read_bytes(), changed)
+
+    def test_a_block_that_ends_the_file_gets_its_newline(self):
+        self.write(WORKFLOW_NAME, self.BEFORE + "        placeholder")
+        self.assertEqual(self.generate(), (0, ""))
+        written = self.workflow.read_bytes()
+        self.assertTrue(written.endswith(b"\n        }\n"), written)
+        self.assertEqual(helpers.generated_step_errors(self.root), [])
+        self.workflow.write_bytes(written[:-1])
+        self.assertEqual(self.generate("--check")[0], 1)
+        self.assertNotEqual(helpers.generated_step_errors(self.root), [])
