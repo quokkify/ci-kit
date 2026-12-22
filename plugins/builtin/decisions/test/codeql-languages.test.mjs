@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { DecisionError, codeqlLanguages, decisionCommands } from "../dist/index.js";
+
+const MODULES = ["python", "node", "java"];
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.invalid",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.invalid",
+};
+
+function git(repo, args, input) {
+  const config = ["-c", "core.excludesFile=/dev/null", "-c", "core.attributesFile=/dev/null"];
+  return execFileSync("git", ["-C", repo, ...config, ...args], { env, input, maxBuffer: Infinity }).toString().trim();
+}
+
+async function write(repo, files) {
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(dirname(join(repo, name)), { recursive: true });
+    await writeFile(join(repo, name), content);
+  }
+}
+
+async function commit(repo, modules, files) {
+  for (const name of await readdir(repo)) {
+    if (name !== ".git") await rm(join(repo, name), { recursive: true });
+  }
+  for (const module of ["core", ...modules]) {
+    await write(repo, {
+      [`.copier-answers.${module}.yml`]: `module: ${module}\n`,
+      [`.ci/modules/${module}.yml`]: "schema_version: 1\n",
+    });
+  }
+  await write(repo, files);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "state"]);
+  return git(repo, ["rev-parse", "HEAD"]);
+}
+
+async function directory(t) {
+  const path = await mkdtemp(join(tmpdir(), "ci-kit-codeql-"));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  return path;
+}
+
+async function pullRequest(t, baseModules, headModules, headFiles) {
+  const repo = await directory(t);
+  git(repo, ["init", "-q", "-b", "main"]);
+  const base = await commit(repo, baseModules, {});
+  await commit(repo, headModules, headFiles);
+  return { repo, base };
+}
+
+const languages = options => codeqlLanguages.decide({ repo: ".", override: "[]", ...options }).value;
+
+function refuses(options) {
+  assert.throws(() => languages(options), error => error instanceof DecisionError && error.code === 2
+    && error.message === "ci-kit codeql-languages: check the override, checkout and local base commit");
+}
+
+test("codeql-languages is registered", () => {
+  assert.ok(decisionCommands.includes(codeqlLanguages));
+  assert.equal(codeqlLanguages.name, "codeql-languages");
+});
+
+for (const [label, files, expected] of [
+  ["TypeScript and Java files", { "web.ts": "", "Main.java": "" }, ["actions", "javascript-typescript", "java-kotlin"]],
+  ["a Python script", { "bin/job": "#!/usr/bin/env python3\n" }, ["actions", "python"]],
+  ["a Node script", { "bin/job": "#!/usr/bin/env node\n" }, ["actions", "javascript-typescript"]],
+  ["documents only", { "docs.md": "" }, ["actions"]],
+  ["a script named ..job", { "..job": "#!/usr/bin/env python3\n" }, ["actions", "python"]],
+  ["a suffix in capitals", { "Main.JAVA": "" }, ["actions", "java-kotlin"]],
+  // Python lowers the Kelvin sign to "k".
+  ["a Kelvin sign in the suffix", { "page.nj\u212a": "" }, ["actions", "javascript-typescript"]],
+]) {
+  test(`codeql-languages: removed modules with ${label}`, async t => {
+    const { repo, base } = await pullRequest(t, MODULES, [], files);
+    await write(repo, { "untracked.py": "ignored" });
+    assert.deepEqual(languages({ repo, base }), expected);
+  });
+}
+
+for (const declaration of ["[", "schema_version: 999\n"]) {
+  test(`codeql-languages: the declaration ${JSON.stringify(declaration)} still counts`, async t => {
+    const { repo, base } = await pullRequest(t, MODULES, ["java"], { "keep.py": "" });
+    await write(repo, { ".ci/modules/java.yml": declaration });
+    git(repo, ["add", ".ci/modules/java.yml"]);
+    assert.deepEqual(languages({ repo }), ["actions", "java-kotlin"]);
+    assert.deepEqual(languages({ repo, base }), ["actions", "java-kotlin", "python"]);
+  });
+}
+
+test("codeql-languages: an override needs no checkout", async t => {
+  const repo = join(await directory(t), "missing");
+  assert.deepEqual(languages({ repo, override: '["ruby","actions"]', base: "" }), ["ruby", "actions"]);
+});
+
+for (const override of ["{}", "null", '"python"', "[1]", "[", ""]) {
+  test(`codeql-languages: the override ${JSON.stringify(override)} is refused`, async t => {
+    refuses({ repo: await directory(t), override });
+  });
+}
+
+test("codeql-languages: a missing base yields no decision", async t => {
+  const { repo } = await pullRequest(t, ["node"], [], {});
+  for (const base of ["", "a".repeat(40), "a".repeat(64), "HEAD"]) refuses({ repo, base });
+});
+
+test("codeql-languages: an index entry without its object yields no decision", async t => {
+  const { repo, base } = await pullRequest(t, ["python"], [], {});
+  git(repo, ["update-index", "--index-info"], `100644 ${"1".repeat(40)}\tjob\n`);
+  refuses({ repo, base });
+});
+
+test("codeql-languages: git output over 1 MB still gives a decision", async t => {
+  const { repo, base } = await pullRequest(t, ["python"], [], { job: `#!/bin/python\n${"#".repeat(2 << 20)}` });
+  const oid = git(repo, ["hash-object", "-w", "--stdin"], "");
+  const entries = Array.from({ length: 12000 }, (_, i) => `100644 ${oid}\tgenerated/${"x".repeat(40)}-${i}.txt\n`);
+  git(repo, ["update-index", "--index-info"], entries.join(""));
+  assert.ok(git(repo, ["ls-files", "-s", "-z"]).length > 1 << 20);
+  assert.deepEqual(languages({ repo, base }), ["actions", "python"]);
+});
