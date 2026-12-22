@@ -70,7 +70,7 @@ def check(command: str, case: Case, candidate: list[str], known: Path) -> str | 
         results = [run(side + args, cwd) for side in (REFERENCE, candidate)]
     reference, result = ((item.returncode, item.stdout, item.stderr) for item in results)
     if case.difference:
-        if result[0] < 0 or CRASH.search(result[2]):
+        if result[0] not in (0, 1, 2) or not (result[1] or result[2]) or CRASH.search(result[2]):
             return f"candidate crashed: (code, stdout, stderr) {result}"
         return "unused difference: the results are equal" if reference == result else None
     if b"Traceback (most recent call last)" in reference[2]:
@@ -120,8 +120,8 @@ def compare(candidate: list[str], name: str | None = None, commands: Path = COMM
             failures.append(command)
             continue
         cases = modules[command].CASES
-        if not cases:
-            print(f"{command}: no cases")
+        if all(case.difference for case in cases):
+            print(f"{command}: no cases without a difference")
             failures.append(command)
             continue
         with ThreadPoolExecutor(max_workers=8) as pool:

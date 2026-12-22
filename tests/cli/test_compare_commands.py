@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import compare_commands
-from compare_commands import COMMANDS, KNOWN, REFERENCE, compare
+from compare_commands import REFERENCE, compare
 
 HELP = 'import sys\nif "--help" in sys.argv:\n    print(f"usage: stub {sys.argv[1]} [-h]")\n    raise SystemExit\n'
 FORWARD = (HELP + "import subprocess\n"
@@ -20,6 +21,11 @@ CASE = """from compare_commands import Case
 CASES = [Case("maven", ("--repo", "{{repo}}"), lambda repo: (repo / "pom.xml").touch(), {difference!r})]
 SHADOWS = []
 """
+# A command needs a case without a difference. Its --format tells the stubs to answer like the reference.
+PLAIN_CASE = 'CASES += [Case("plain", ("--repo", "{repo}", "--format", "json"), CASES[0].build)]\n'
+PLAIN = (HELP + "import subprocess\n"
+         'if "--format" in sys.argv:\n'
+         '    raise SystemExit(subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]]).returncode)\n')
 
 
 class CompareCommandsTests(unittest.TestCase):
@@ -39,12 +45,13 @@ class CompareCommandsTests(unittest.TestCase):
             failures = compare(candidate, **options)
         return failures, output.getvalue()
 
-    def fixtures(self, difference="", module="java_build_tool", headings=("Stated",)):
+    def fixtures(self, difference="", module="java_build_tool", headings=("Stated",), plain=True):
         commands = self.directory / "commands"
         known = self.directory / "known"
         commands.mkdir()
         known.mkdir()
-        (commands / f"{module}.py").write_text(CASE.format(difference=difference), encoding="utf-8")
+        source = CASE.format(difference=difference) + (PLAIN_CASE if difference and plain else "")
+        (commands / f"{module}.py").write_text(source, encoding="utf-8")
         (known / "java-build-tool.md").write_text("".join(f"## {name}\n" for name in headings), encoding="utf-8")
         return {"commands": commands, "known": known}
 
@@ -62,7 +69,7 @@ class CompareCommandsTests(unittest.TestCase):
 
     def test_a_changed_exit_code_or_stderr_alone_is_a_mismatch(self):
         for change in (
-            "sys.stderr.buffer.write(result.stderr)\nraise SystemExit(result.returncode + 1)\n",
+            "sys.stderr.buffer.write(result.stderr)\nraise SystemExit((result.returncode + 1) % 3)\n",
             'sys.stderr.buffer.write(result.stderr + b"x")\nraise SystemExit(result.returncode)\n',
         ):
             with self.subTest(change=change):
@@ -76,7 +83,7 @@ class CompareCommandsTests(unittest.TestCase):
 
     def test_a_named_difference_is_accepted_only_under_an_existing_heading(self):
         options = self.fixtures("Stated")
-        candidate = self.stub(HELP + "print('other')\n")
+        candidate = self.stub(PLAIN + "print('other')\n")
         options["name"] = "java-build-tool"
         self.assertEqual(self.run_compare(candidate, **options)[0], [])
         (options["known"] / "java-build-tool.md").write_text("## Another\n", encoding="utf-8")
@@ -96,7 +103,12 @@ class CompareCommandsTests(unittest.TestCase):
     def test_a_crash_is_not_an_accepted_difference(self):
         options = self.fixtures("Stated")
         stub = self.directory / "stub.mjs"
-        help_text = 'if (process.argv.includes("--help")) console.log("Usage: stub java-build-tool [options]");\n'
+        forward = (
+            'import { spawnSync } from "node:child_process";\n'
+            'if (process.argv.includes("--help")) console.log("Usage: stub java-build-tool [options]");\n'
+            'else if (process.argv.includes("--format")) process.exitCode = spawnSync('
+            f'{json.dumps(sys.executable)}, ["-m", "ci_kit.cli", ...process.argv.slice(2)], {{stdio: "inherit"}}).status;\n'
+        )
         for crash in (
             'throw new TypeError("boom");',
             'console.error(new TypeError("boom"));',
@@ -104,9 +116,13 @@ class CompareCommandsTests(unittest.TestCase):
             'console.error("Command execution failed"); process.exitCode = 1;',
             'console.error("Invalid command outcome"); process.exitCode = 2;',
             'console.error("Could not complete the command"); process.exitCode = 1;',
+            'console.error("out of contract"); process.exitCode = 7;',
+            'console.log("out of contract"); process.exitCode = 13;',
+            'process.exitCode = 0;',
+            'process.exitCode = 2;',
         ):
             with self.subTest(crash=crash):
-                stub.write_text(f"{help_text}else {{ {crash} }}\n", encoding="utf-8")
+                stub.write_text(f"{forward}else {{ {crash} }}\n", encoding="utf-8")
                 candidate = [shutil.which("node"), str(stub)]
                 failures, output = self.run_compare(candidate, name="java-build-tool", **options)
                 self.assertEqual(failures, ["java-build-tool/maven"])
@@ -118,6 +134,13 @@ class CompareCommandsTests(unittest.TestCase):
         failures, output = self.run_compare(REFERENCE, name="java-build-tool", **options)
         self.assertEqual(failures, ["java-build-tool"])
         self.assertIn("no cases", output)
+
+    def test_a_command_with_only_differences_fails(self):
+        options = self.fixtures("Stated", plain=False)
+        candidate = self.stub(HELP + "print('other')\n")
+        failures, output = self.run_compare(candidate, name="java-build-tool", **options)
+        self.assertEqual(failures, ["java-build-tool"])
+        self.assertIn("no cases without a difference", output)
 
     def test_fixtures_of_an_unregistered_command_fail(self):
         options = self.fixtures(module="no_such_command")
