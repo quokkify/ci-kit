@@ -37,5 +37,5 @@ note" warning. GitHub writes no such body.
 The text rules ask Python and Node.js which characters are letters, numbers or
 printable. A character that only the newer of the two Unicode versions knows
 can change the technical-title warning, or a title quoted in a message of
-`check`. Python 3.15 and Node.js 24, which the comparison uses, both have
+`check`. Python 3.15 and Node.js 24 both have
 Unicode 17 and agree on every character.

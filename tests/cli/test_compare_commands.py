@@ -163,9 +163,17 @@ class CompareCommandsTests(unittest.TestCase):
     def test_a_command_without_a_python_version_is_not_compared(self):
         options = self.fixtures()
         (options["commands"] / "java_build_tool.py").write_text("SHADOWS = []\n", encoding="utf-8")
+        compare_commands.REFERENCE = [sys.executable, "-c", "raise SystemExit(2)"]
         failures, output = self.run_compare(self.stub(HELP), name="java-build-tool", **options)
         self.assertEqual(failures, [])
         self.assertIn("no Python version to compare with", output)
+
+    def test_a_python_command_without_cases_fails(self):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text("CASE = []\nSHADOWS = []\n", encoding="utf-8")
+        failures, output = self.run_compare(self.reference, name="java-build-tool", **options)
+        self.assertEqual(failures, ["java-build-tool"])
+        self.assertIn("has no CASES", output)
 
     def test_a_command_with_only_differences_fails(self):
         options = self.fixtures("Stated", plain=False)

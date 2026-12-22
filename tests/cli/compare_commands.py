@@ -147,7 +147,13 @@ def compare(candidate: list[str], name: str | None = None, commands: Path = COMM
             continue
         cases = getattr(modules[command], "CASES", None)
         if cases is None:
-            print(f"{command}: no Python version to compare with")
+            with tempfile.TemporaryDirectory() as cwd:
+                in_python = not run([*REFERENCE, command, "--help"], cwd).returncode
+            if in_python:
+                print(f"{command}: the Python CLI has this command, but its fixture module has no CASES")
+                failures.append(command)
+            else:
+                print(f"{command}: no Python version to compare with")
             continue
         if all(case.difference for case in cases):
             print(f"{command}: no cases without a difference")

@@ -733,6 +733,10 @@ def validate_toolkit_workflow_errors(
             == {"strategy", "same_repo", "trusted_author", "is_renovate_bot"},
             "detect-runner must pass the complete trust context",
         )
+    typescript_tests = {
+        "env": {"TURBO_TELEMETRY_DISABLED": "1"},
+        "run": 'export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"\npnpm test\n',
+    }
     expected = {
         "lint": {
             "setups": {"actions/setup-python", "actions/setup-node"},
@@ -765,7 +769,7 @@ def validate_toolkit_workflow_errors(
             "needs": {"detect-runner", "lint"},
         },
         "modules": {
-            "setups": {"actions/setup-python", "actions/setup-node"},
+            "setups": {"actions/setup-python"},
             "command": "python scripts/validate_modules_fixture.py",
             "needs": {"detect-runner", "lint"},
         },
@@ -886,6 +890,21 @@ def validate_toolkit_workflow_errors(
                     not stale,
                     f"SUITE_WEIGHTS lists suites that do not exist: {', '.join(stale)}",
                 )
+        if name == "lint":
+            require(
+                sum(
+                    isinstance(step, dict)
+                    and {key: value for key, value in step.items() if key != "name"} == typescript_tests
+                    for step in steps
+                )
+                == 1,
+                "lint job must run the TypeScript tests in one unconditional step",
+            )
+            require(
+                "continue-on-error" not in job
+                and not any(isinstance(step, dict) and "continue-on-error" in step for step in steps),
+                "lint job and steps must not set continue-on-error",
+            )
         if name == "java":
             java_steps = [
                 step
@@ -1083,6 +1102,23 @@ def validate_toolkit_workflow_negative_probes(path: Path) -> list[str]:
     lint_step = step_by_name(mutated, "lint", "Validate toolkit policies and templates")
     lint_step["run"] = "python scripts/validate.py --static"
     require_rejection(mutated, "lint job must run only its focused", "lint running unit suites")
+
+    for label, change in (
+        ("removed TypeScript tests", {"run": "true"}),
+        ("conditional TypeScript tests", {"if": False}),
+        ("TypeScript tests in another environment", {"env": {"NODE_OPTIONS": "--test-only"}}),
+    ):
+        mutated = clone()
+        step_by_name(mutated, "lint", "Test the TypeScript packages").update(change)
+        require_rejection(mutated, "must run the TypeScript tests", label)
+
+    mutated = clone()
+    step_by_name(mutated, "lint", "Test the TypeScript packages")["continue-on-error"] = True
+    require_rejection(mutated, "lint job and steps must not set continue-on-error", "optional TypeScript tests")
+
+    mutated = clone()
+    mutated["jobs"]["lint"]["continue-on-error"] = True
+    require_rejection(mutated, "lint job and steps must not set continue-on-error", "lint continue-on-error")
 
     mutated = clone()
     mutated["jobs"]["gitleaks"]["needs"] = []

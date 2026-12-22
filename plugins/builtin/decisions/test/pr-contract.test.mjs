@@ -74,6 +74,11 @@ for (const [name, payload, expected] of [
   ["non-ASCII word characters", event("chore(core): call функция()"), { warnings: ["Technical title"] }],
   ["no boundary inside a non-ASCII word", event("chore(core): fixédFooBar and ёsnake_case")],
   ["no boundary between an extension and a non-ASCII letter", event("chore(core): open file.pyé")],
+  ["tilde fence hides a heading", event("feat(core): add x", "~~~\n## Release note\nx\n~~~"),
+    { errors: ["Release note missing"] }],
+  ["a waiver label silences the fix notice", event("fix(core): x", "", { labels: ["release-notes: internal"] })],
+  ["release note of two paragraphs", event("feat(core): add x", "## Release note\nA.\n\nB."),
+    { warnings: ["Long release note"] }],
   ["file name after a hyphen", event("chore(core): open -.py and é.py"), { warnings: ["Technical title"] }],
   ["empty title", event(""), { errors: ["PR title"] }],
   ["Python whitespace in the title and a heading",
@@ -241,6 +246,17 @@ test("pr-contract fails on errors with --enforce", async t => {
   assert.deepEqual(value.findings.map(finding => finding.severity), ["error", "error"]);
 });
 
+test("pr-contract with --enforce passes on warnings and keeps notices as notices", async t => {
+  const path = await eventFile(t, JSON.stringify(event("fix(core): change file.py")));
+  assert.deepEqual(prContract.decide({ event: path, enforce: true }), {
+    value: { verdict: "pass", skipped: null, findings: [
+      { severity: "warning", title: "Technical title" },
+      { severity: "notice", title: "Release note suggested" },
+    ] },
+    failed: false,
+  });
+});
+
 test("pr-contract skips a bot without its login", async t => {
   const path = await eventFile(t, JSON.stringify(event("x", "", { login: "a[bot]" })));
   assert.deepEqual(prContract.decide({ event: path, enforce: true }),
@@ -258,6 +274,7 @@ for (const [name, content] of [
   ["a missing title", '{"pull_request":{}}'],
   ["a title that is not text", '{"pull_request":{"title":1}}'],
   ["a user that is not an object", '{"pull_request":{"title":"x","user":"a"}}'],
+  ["a user that is a list", '{"pull_request":{"title":"x","user":["x"]}}'],
   ["labels that are not a list", '{"pull_request":{"title":"x","labels":{"a":1}}}'],
 ]) {
   test(`pr-contract rejects ${name}`, async t => {

@@ -161,6 +161,8 @@ test("node-package-manager: messages name the resolved directory", async t => {
   for (const repo of [`${root}/link`, `${root}/deep/..`]) {
     assert.throws(() => decide(repo, { packageManager: "pnpm" }), fails(1, `Invalid package config ${root}/real/package.json.`));
   }
+  // With auto detection, the lock file itself has to be found behind the link.
+  assert.throws(() => decide(`${root}/deep/..`), fails(1, `Invalid package config ${root}/real/package.json.`));
   for (const [repo, resolved] of [["link/missing", "real/missing"], ["dangling", "gone"]]) {
     assert.throws(() => decide(join(root, repo), { packageManager: "pnpm" }),
       fails(1, `Cannot find module '${root}/${resolved}/package.json'`));
