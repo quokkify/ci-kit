@@ -68,9 +68,9 @@ with 1.
 
 Node.js replaces each invalid byte of an argument with U+FFFD while Python keeps
 it, so two different names can become one. A missing job can then count as
-successful, and a failed job can disappear: with `--enabled '[]'` and failed and
-successful jobs whose names differ only in such a byte, Python exits with 1 and
-TypeScript with 0. The workflow cannot do this. `validate.yml` fixes the job
+successful, and a failed job can disappear: with `--enabled '[]'` and a failed job
+followed by a successful one whose name differs only in such a byte, Python exits
+with 1 and TypeScript with 0. The workflow cannot do this. `validate.yml` fixes the job
 names in `needs` to six ASCII words, so a damaged name in `--enabled` matches
 none of them and counts as `skipped`, and a damaged result never equals
 `success`.
@@ -86,10 +86,10 @@ that value, so an earlier `--needs` decides and the exit code can be 0.
 
 When stdout is closed by its reader or is full, Python exits with 120, or with 1
 for a large table, and TypeScript exits with 1. A passing gate outside GitHub
-Actions whose stderr is full exits with 0 in Python and with 1 in TypeScript. A
-table of about 1 MB into a non-blocking pipe makes Python exit with 120 and cut
-the output, while TypeScript writes all of it and exits with 0. No fixture shows
-these: the comparison reads stdout and stderr through blocking pipes until they
+Actions whose stderr is full, or on macOS has no reader, exits with 0 in Python
+and with 1 in TypeScript. A table of about 1 MB into a non-blocking pipe makes
+Python exit with 120 and cut the output, while TypeScript writes all of it and
+exits by the job results. No fixture shows these: the comparison reads stdout and stderr through blocking pipes until they
 close, so it cannot make them fail.
 
 ## Job names that are integers
