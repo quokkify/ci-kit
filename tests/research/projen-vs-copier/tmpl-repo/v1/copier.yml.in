@@ -1,0 +1,6 @@
+_commit: v1.0.0
+project_name:
+  type: str
+_skip_if_exists:
+  - /README.md
+  - .github/renovate.json

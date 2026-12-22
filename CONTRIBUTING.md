@@ -9,9 +9,12 @@ node scripts/validate_node_fixture.mjs
 bash scripts/validate_java_fixture.sh
 # Or run the complete canonical suite:
 python scripts/validate.py
-actionlint .github/workflows/*.yml examples/*.yml
+actionlint -ignore 'property "workflow_(repository|sha)" is not defined' .github/workflows/*.yml examples/*.yml
 git diff --check
 ```
+
+The `actionlint` line matches CI, which pins actionlint 1.7.12. That version reports
+`job.workflow_repository` and `job.workflow_sha` as unknown properties, so the command ignores only those two.
 
 ## Branch and PR title rules
 
@@ -61,6 +64,16 @@ editing a list in the validator. Intentional exclusions belong in the runner's
 Each file is loaded through unittest in an isolated process, including files without
 a `unittest.main()` entrypoint. You can run the runner directly for focused
 verification. Missing suites and files without test cases fail closed.
+
+The toolkit's `Validate toolkit` run also compares the installed `ci-kit` preview
+subcommands with the workflow logic in shadow mode: `tests/pr_contract_shadow.py`,
+`tests/java_build_tool_shadow.py` and `tests/node_package_manager_shadow.py` replay
+fixtures, and the CodeQL workflow compares its language selection with
+`ci-kit codeql-languages` in its runs. A difference or a failed comparison is reported
+as a warning (`PR contract shadow`, `Java build tool shadow`,
+`Node package manager shadow`, `CodeQL shadow`) and never fails the job. Treat such a
+warning as a real finding: the YAML and the CLI disagree, so find the changed decision,
+fix one of the two implementations, and add or adjust the fixture that covers the case.
 
 CI runs the suites as four parallel `unit-tests` matrix shards, each invoked as
 `python scripts/run_test_suites.py --shard I/4`; `--list-shards 4` prints the layout.

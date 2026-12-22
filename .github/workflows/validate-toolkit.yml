@@ -291,6 +291,24 @@ jobs:
           install -m 0755 actionlint "$HOME/.local/bin/actionlint"
       - name: Render and doctor core and java modules
         run: python scripts/validate_modules_fixture.py
+      - name: Compare installed PR contract CLI with the workflow (shadow)
+        run: |
+          status=0
+          timeout 90s python tests/pr_contract_shadow.py 2>/dev/null || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=PR contract shadow::Comparison unavailable (exit code $status)."
+          fi
+      - name: Compare installed Java build-tool CLI with the workflow (shadow)
+        run: |
+          timeout 90s python tests/java_build_tool_shadow.py 2>/dev/null || echo "::warning title=Java build tool shadow::Comparison unavailable."
+      - name: Compare installed Node package-manager CLI with the workflow (shadow)
+        run: |
+          if timeout 90s python tests/node_package_manager_controls.py 2>/dev/null; then
+            echo "Node package manager shadow controls passed."
+            timeout 240s python tests/node_package_manager_shadow.py 2>/dev/null || echo "::warning title=Node package manager shadow::Comparison unavailable."
+          else
+            echo "::warning title=Node package manager shadow::Controls failed. Comparison is unreliable."
+          fi
 
   validation-complete:
     name: Validation pipeline complete

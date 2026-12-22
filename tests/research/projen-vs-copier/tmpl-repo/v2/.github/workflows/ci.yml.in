@@ -1,0 +1,14 @@
+name: CI (ci-kit)
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+jobs:
+  validate:
+    uses: quokkify/kit/.github/workflows/validate.yml@b4567890abcdefb4567890abcdefb4567890abcdef # v1.1.0
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: echo linting

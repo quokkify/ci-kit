@@ -1,5 +1,62 @@
 # Changelog
 
+## [5.2.0](https://github.com/quokkify/ci-kit/compare/v5.1.0...v5.2.0) (2026-12-17)
+
+<!-- project-toolkit:release-notes v2 source=ac7075d5fa835589e79c6bf1b1f53e797a3bb097 -->
+**At a glance:** 1 new · 2 fixed · 4 internal
+
+### ✨ New
+
+- **cli:** preview the Node.js package manager and install strategy — Run `ci-kit node-package-manager --repo .` to preview the Node.js package manager and install strategy from your lockfiles, project settings and CI inputs without executing project scripts. ([#697](https://github.com/quokkify/ci-kit/pull/697))
+
+### 🐛 Fixed
+
+- **cli:** handle Node version ranges in package manager previews — `ci-kit node-package-manager` now accepts ranges such as `^=9` and `~=9.1`. When classic Yarn has only a version range, the preview shows `version: null` until CI resolves the release. The install strategy is still shown. ([#700](https://github.com/quokkify/ci-kit/pull/700))
+- **cli:** parse Node version ranges the way Corepack does — The `ci-kit node-package-manager` preview now accepts and rejects the same `devEngines.packageManager.version` ranges as Corepack in CI. For example, it accepts `^ = 9` and rejects `9.x.1` as invalid. ([#703](https://github.com/quokkify/ci-kit/pull/703))
+
+<details><summary>Internal changes (4 PRs)</summary>
+
+**Maintenance**
+
+- **architecture:** record the preview CLI shadow decision ([#706](https://github.com/quokkify/ci-kit/pull/706))
+- **fleet:** isolate Copier mirrors across concurrent render tests ([#705](https://github.com/quokkify/ci-kit/pull/705))
+- **guide:** point human guide at the ci-kit preview CLI ([#704](https://github.com/quokkify/ci-kit/pull/704))
+- **readme:** describe the local ci-kit preview CLI ([#701](https://github.com/quokkify/ci-kit/pull/701))
+
+</details>
+
+## [5.1.0](https://github.com/quokkify/ci-kit/compare/v5.0.0...v5.1.0) (2026-12-17)
+
+<!-- project-toolkit:release-notes v2 source=f414afb782108bfb57f7da90451b194bfff24b07 -->
+**At a glance:** 3 new · 11 internal
+
+### ✨ New
+
+- **cli:** preview PR contract findings from a local event — Run `ci-kit pr-contract --event event.json` to preview ordered PR findings offline. Add `--enforce` to exit with code 1 on contract errors. ([#687](https://github.com/quokkify/ci-kit/pull/687))
+- **cli:** preview which build tool Java CI will use — Run `ci-kit java-build-tool --repo . --format json` to see which build tool Java CI would select. The preview checks local files without running a wrapper and exits 2 if it cannot detect Gradle or Maven. ([#693](https://github.com/quokkify/ci-kit/pull/693))
+- **codeql:** compare Python CLI language selection with the automatic workflow — Preview the CodeQL language matrix locally with `ci-kit codeql-languages --repo .`. Append `--base FULL_BASE_SHA` to compare against a locally available pull request base. The command prints an ordered JSON array and does not fetch commits. ([#684](https://github.com/quokkify/ci-kit/pull/684))
+
+<details><summary>Internal changes (11 PRs)</summary>
+
+**Dependencies**
+
+- @quokkify/allure-plugin-gh-pages 0.2.0 → 0.2.1 ([#672](https://github.com/quokkify/ci-kit/pull/672))
+- allure 3.33.0 → 3.34.1 ([#676](https://github.com/quokkify/ci-kit/pull/676))
+- renovate 45.35.2 → 45.38.0 ([#677](https://github.com/quokkify/ci-kit/pull/677))
+- uv 0.13.13 → 0.13.16 ([#675](https://github.com/quokkify/ci-kit/pull/675))
+
+**Maintenance**
+
+- **cli:** plan P4 as generating the pr-contract check ([#695](https://github.com/quokkify/ci-kit/pull/695))
+- **cli:** plan the Python CLI track and the JUnit ESM canary ([#690](https://github.com/quokkify/ci-kit/pull/690))
+- **contributing:** match the actionlint command CI runs ([#694](https://github.com/quokkify/ci-kit/pull/694))
+- **release:** say which fleet answers the upgrade tests read ([#679](https://github.com/quokkify/ci-kit/pull/679))
+- **release:** stop naming the removed release answer in the docs ([#678](https://github.com/quokkify/ci-kit/pull/678))
+- **research:** rank YAML logic for local Python CLI previews ([#686](https://github.com/quokkify/ci-kit/pull/686))
+- **research:** compare projen and Copier on consumer edits — Documents the behavior of Copier, projen and a digest model on local workflow edits. No consumer action is required. ([#683](https://github.com/quokkify/ci-kit/pull/683))
+
+</details>
+
 ## [5.0.0](https://github.com/quokkify/ci-kit/compare/v4.6.1...v5.0.0) (2026-12-16)
 
 <!-- project-toolkit:release-notes v2 source=8ced6d23b44a2cfa02677e94c271965740f5c2da -->

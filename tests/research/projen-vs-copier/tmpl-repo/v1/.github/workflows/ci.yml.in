@@ -1,0 +1,8 @@
+name: CI (ci-kit)
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+jobs:
+  validate:
+    uses: quokkify/kit/.github/workflows/validate.yml@a1234567890abcdefa1234567890abcdefa12345 # v1.0.0
