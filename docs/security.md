@@ -87,44 +87,105 @@ profile's merge methods. `--allow-unpublished CONTEXT` exempts a required check 
 the published-context preflight; use it for the guard, which first runs on a
 release pull request. Every exempted context must be one of the `--check` values.
 
-```sh
-python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile main --approvals 0 \
-  --check <today's check> --check "Release guard / verify" \
-  --allow-unpublished "Release guard / verify" --revision SHA --dry-run
-```
+`evaluate` enforcement is an Enterprise feature, so profiles skip it: a profile
+requires `--dry-run` or `--active`, refuses `--branch`, and a dry run previews the
+active ruleset. `--revision` is needed only when a required check must be
+preflighted. Step 3 below shows the `main` command.
 
-Then run the same command with `--active` in place of `--dry-run`. `evaluate`
-enforcement is an Enterprise feature, so profiles skip it: a profile requires
-`--dry-run` or `--active`, refuses `--branch`, and a dry run previews the active
-ruleset. `--revision` is needed only when a required check must be preflighted.
+### Move a repository to the release flow
 
-`scripts/migrate_release_flow.py --repo OWNER/REPOSITORY` moves a repository to
-the flow with these rulesets. It runs dry by default, `--apply` mutates and reads
-every change back. Since ci-kit 5.0.0 there is no rollback: `--rollback` is
-refused, and a release problem is fixed forward with a hotfix. Keep the `--report`
-file of the forward run: it records the merge settings found before the migration
-changed them, the squash commit title and message among them (`null` when it
-changed none). A later run that writes to the same `--report` path and records no
-settings of its own keeps the recorded value when the file names the same
-repository; a file of another repository, without a `repository` field, or with
-other keys or types is overwritten with a note instead. The migration refuses
-rather than weaken protection: it stops while the old ruleset requires approvals,
-code-owner review, last-push approval, review thread resolution, checks bound to
-an App, or rule types the flow rulesets lack, and while it also protects branches
-other than `main`. It refuses a repository whose release answers still name the
-Release Please flow ([CIK-REL-016](errors/CIK-REL-016.md)) before it changes
-anything.
+Run the steps in order from a ci-kit checkout, with `gh` and `GH_TOKEN` set to a
+repository administrator's token. A repository whose release answers still name
+the Release Please flow follows [CIK-REL-016](errors/CIK-REL-016.md) instead; only
+the deletion of the old ruleset (step 9) remains for it, because the v4.6.x script
+cannot do that. There is no rollback: fix a release problem forward with a hotfix.
 
-The forward run disables the hand-made ruleset on `main` and keeps it.
-`--delete-legacy-ruleset` deletes it later, and only while all four
-`ci-kit/flow/*` rulesets are active and `dev` is the default branch. The ruleset
-must be disabled and must pass the same check the forward run made before it
-disabled it; a repository with several candidates needs `--legacy-ruleset ID`,
-and a flow ruleset is never a candidate. The mode is a dry run unless `--apply`
-is passed: read the planned `delete ruleset <id> (<name>)` first. After the
-`DELETE` it reads the ruleset back until GitHub answers 404 and refuses when the
-ruleset is still present. A repository without a legacy ruleset reports the step
-done and changes nothing.
+1. Check the workflows on `main`. A `pull_request` or `pull_request_target` filter
+   that names `main` must name `dev` too, unless the workflow is meant for `main`
+   only (as `release.yml` may be). The `push` filters of `validate.yml`,
+   `codeql.yml`, `gitleaks.yml` and `labels.yml` must include `dev`: merge the
+   ci-kit template update first.
+2. Read the hand-made rulesets on `main`
+   (`gh api repos/OWNER/REPOSITORY/rulesets`, then `.../rulesets/ID`). Their
+   required checks are your `--check` values, one flag each; with no such ruleset,
+   or one that requires no checks, use checks that every pull request publishes.
+   Stop and change a ruleset by hand first if it requires approvals, code-owner review, last-push approval,
+   review thread resolution or checks bound to an App, or has rules other than
+   deletion, non-fast-forward, pull request and required checks: the flow rulesets
+   would weaken it. If it also protects other branches, protect those first, then
+   narrow it to `main`. With several rulesets, do this and step 9 for each.
+3. Protect `main`. Run every `reconcile_ruleset.py` command here with `--dry-run`,
+   read the plan, then run it again with `--active` in place of `--dry-run`. `SHA`
+   is a commit that published the checks: the head of `main`, or the head of a
+   recent pull request.
+
+   ```sh
+   python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile main --approvals 0 \
+     --check <today's check> --check "Release guard / verify" \
+     --allow-unpublished "Release guard / verify" --revision SHA --dry-run
+   ```
+
+4. Create `dev` from `main`. If `dev` exists, do not create it:
+   `gh api repos/OWNER/REPOSITORY/compare/dev...main --jq .status` must print
+   `behind` or `identical`.
+
+   ```sh
+   gh api -X POST repos/OWNER/REPOSITORY/git/refs -f ref=refs/heads/dev \
+     -f sha="$(gh api repos/OWNER/REPOSITORY/commits/main --jq .sha)"
+   ```
+
+5. Protect `dev`. Leave the guard out.
+
+   ```sh
+   python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile dev --approvals 0 \
+     --check <today's check> --revision SHA --dry-run
+   ```
+
+6. Set the merge settings. First read the present messages with
+   `gh api repos/OWNER/REPOSITORY --jq '.merge_commit_message, .squash_merge_commit_message'`.
+   `MERGE_BODY` is the first printed value if it is `PR_BODY` or `BLANK`,
+   otherwise `PR_BODY`. `SQUASH_BODY` is the second one if it is `PR_BODY`,
+   `BLANK` or `COMMIT_MESSAGES`, otherwise `COMMIT_MESSAGES`.
+
+   ```sh
+   gh api -X PATCH repos/OWNER/REPOSITORY \
+     -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=false \
+     -F allow_auto_merge=true -F delete_branch_on_merge=true \
+     -f merge_commit_title=PR_TITLE -f merge_commit_message=MERGE_BODY \
+     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=SQUASH_BODY
+   ```
+
+7. Make `dev` the default branch, only after `ci-kit/flow/main` is active:
+   `gh api -X PATCH repos/OWNER/REPOSITORY -f default_branch=dev`.
+8. Create the other two rulesets.
+
+   ```sh
+   python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile release --dry-run
+   python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile tags --dry-run
+   ```
+
+9. Only when all four `ci-kit/flow/*` rulesets are listed as `active`, disable
+   the hand-made ruleset:
+   `gh api -X PUT repos/OWNER/REPOSITORY/rulesets/ID -f enforcement=disabled`.
+   Check that its rules did not change. Delete it later, when `dev` is the default
+   branch and the four rulesets are still active.
+10. Retarget the open pull requests on `main`, except those from `release/*`, with
+    `gh pr edit NUMBER --repo OWNER/REPOSITORY --base dev`. Close the repository's
+    own `dev` → `main` pull request instead; one from the `dev` of a fork is
+    retargeted.
+11. In a pull request into `dev`, install the release module if it is missing and
+    remove `.github/release-please/` if it exists (`git rm -r`), then merge it.
+    Without the module nothing reports `Release guard / verify`, and nobody can
+    merge into `main`. Install it in a checkout of that repository, on a clean
+    branch from `dev`: `ci-kit add --module release --repo . --to TAG`. `TAG` is
+    the `_commit` of `.copier-answers.core.yml` and must be `v5.0.0` or later. If
+    it is older, first run `ci-kit update --repo . --to NEW_TAG`, where `NEW_TAG`
+    is such a release and becomes `TAG`.
+12. If the last release has no `vX.Y.Z` tag, create one on its commit. Never move
+    an existing tag.
+13. Run `ci-kit release doctor --repository OWNER/REPOSITORY`, then the `Release`
+    workflow on `dev` with `dry-run: true`. Even a dry run needs the release GitHub
+    App: see "One-time setup" in the repository's `docs/ci-kit.md`.
 
 ## Private workflow repositories
 
