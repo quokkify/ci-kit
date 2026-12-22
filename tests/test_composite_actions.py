@@ -1479,7 +1479,7 @@ class AllureTrustedCommentPropagationTests(unittest.TestCase):
             self.skipTest("copier is required for generated workflow regression coverage")
         with tempfile.TemporaryDirectory(prefix="allure-comment-workflow-") as temporary:
             source = Path(temporary) / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             destination = Path(temporary) / "fixture"
             subprocess.run(
                 [copier, "copy", "--defaults", "--data-file",
@@ -1533,7 +1533,7 @@ class AllureTrustedCommentPropagationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="allure-q4j-comment-") as temporary:
             source = Path(temporary) / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             destination = Path(temporary) / "q4j-fixture"
             subprocess.run(
                 [
@@ -2113,7 +2113,7 @@ main().then(() => console.log(JSON.stringify({outputs, failures, warnings}))).ca
             # Resolved: copier update rejects a destination reached through a symlinked temp dir (macOS /var).
             root = Path(temporary).resolve()
             source = root / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             subprocess.run(["git", "init", "-q"], cwd=source, check=True)
             subprocess.run(["git", "add", "."], cwd=source, check=True)
             subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "template"], cwd=source, check=True)

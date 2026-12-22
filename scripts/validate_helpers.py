@@ -6,6 +6,14 @@ from pathlib import Path
 import yaml
 
 
+def repository_files(root: Path, *patterns: str) -> list[Path]:
+    """List the checkout's own files, without Git metadata, installed npm dependencies and Turborepo output."""
+    return sorted(
+        path for pattern in patterns for path in root.rglob(pattern)
+        if path.is_file() and not {".git", ".turbo", "node_modules"}.intersection(path.relative_to(root).parts)
+    )
+
+
 def load_yaml_or_error(path: Path, errors: list[str], label: str) -> object | None:
     """Load YAML and record a validation error instead of raising."""
     try:

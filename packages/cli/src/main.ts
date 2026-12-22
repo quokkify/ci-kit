@@ -1,0 +1,71 @@
+import { Command, CommanderError, Option } from "commander";
+import { register, run } from "@quokkify/ci-core";
+import { junitEnvironment, junitPlugin } from "@quokkify/ci-plugin-junit";
+import { appendReport } from "@quokkify/ci-provider-github";
+import { versionLine } from "./version.js";
+
+interface Options {
+  format: "console" | "json" | "github";
+  paths?: string;
+  failOnMissing?: boolean;
+}
+
+async function summary(options: Options): Promise<void> {
+  const input = {
+    workspace: process.env.GITHUB_WORKSPACE ?? process.cwd(),
+    env: {
+      ...junitEnvironment(process.env),
+      JUNIT_PATHS: options.paths ?? process.env.JUNIT_PATHS,
+      FAIL_ON_MISSING: options.failOnMissing ? "true" : process.env.FAIL_ON_MISSING,
+    },
+  };
+  const registry = register([junitPlugin(input)]);
+  const ids = options.format === "github" ? ["github.outputs", "github.summary"] : [options.format];
+  const result = await run({
+    command: "junit summary", input: undefined, reporters: ids.map(id => ({ id, required: true })),
+  }, registry);
+  process.exitCode = result.exitCode;
+  if (!result.outcome.ok) {
+    console.error(result.outcome.message);
+    return;
+  }
+  if (result.failedReporters.length) {
+    console.error("Could not render JUnit results");
+    return;
+  }
+  for (const warning of result.outcome.warnings ?? []) console.error(warning);
+  if (options.format === "github") {
+    await appendReport(
+      { output: process.env.GITHUB_OUTPUT, summary: process.env.GITHUB_STEP_SUMMARY },
+      result.outputs.get("github.outputs")!, result.outputs.get("github.summary")!,
+    );
+  } else {
+    process.stdout.write(result.outputs.get(options.format)!);
+  }
+}
+
+const cli = new Command().name("ci-kit-preview").exitOverride()
+  .option("--version", "Print the version, build commit and SHA-256 of this file")
+  .on("option:version", () => {
+    console.log(versionLine(new URL(import.meta.url)));
+    throw new CommanderError(0, "commander.version", "version displayed");
+  })
+  .configureOutput({ writeErr: () => {} });
+cli.command("junit").command("summary")
+  .description("Aggregate JUnit XML reports in the current workspace")
+  .addOption(new Option("--format <format>").choices(["console", "json", "github"]).default("console"))
+  .option("--paths <patterns>", "Newline-separated workspace-relative patterns")
+  .option("--fail-on-missing", "Reject empty matches")
+  .action(summary);
+
+try {
+  await cli.parseAsync();
+} catch (error) {
+  if (error instanceof CommanderError) {
+    process.exitCode = error.exitCode === 0 ? 0 : 2;
+    if (process.exitCode) console.error("Invalid arguments. See junit summary --help");
+  } else {
+    console.error("Could not complete JUnit summary");
+    process.exitCode = 1;
+  }
+}

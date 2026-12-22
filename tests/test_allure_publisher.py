@@ -581,7 +581,7 @@ class AllureCallerContracts(TestCase):
         }
         with tempfile.TemporaryDirectory(prefix='allure-external-') as directory:
             source = Path(directory) / 'template-source'
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '.worktrees', '__pycache__'))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '.worktrees', '__pycache__', 'node_modules'))
             data = Path(directory) / 'answers.yml'
             data.write_text(yaml.safe_dump(answers))
             destination = Path(directory) / 'consumer'
@@ -648,7 +648,7 @@ class AllureCallerContracts(TestCase):
         self.assertIsNotNone(copier, 'Copier is a required release migration test dependency')
         with tempfile.TemporaryDirectory(prefix='allure-release-default-') as directory:
             source = Path(directory) / 'source'
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '__pycache__', 'node_modules'))
             def git(args, cwd=source):
                 subprocess.run(['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', *args],
                                cwd=cwd, capture_output=True, text=True, check=True, timeout=30)

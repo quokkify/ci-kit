@@ -1,13 +1,15 @@
-# CLI Next Steps Roadmap (Python track and ESM canary)
+# CLI Next Steps Roadmap
 
-**Goal:** Two parallel tracks:
+**Goal:** Move the CLI from Python to TypeScript one command at a time (track T). Two earlier tracks continue behind it:
 
-- move the next workflow decisions from YAML into the Python CLI on `dev`;
-- test, in one real consumer, whether the single-file Node JUnit bundle can replace a delivery step. The shipped JUnit Action does not change.
+- track P moved the next workflow decisions from YAML into the Python CLI on `dev`. Its open items now finish in TypeScript;
+- track C tests, in one real consumer, whether the single-file Node JUnit bundle can replace a delivery step. The shipped JUnit Action does not change.
+
+**Changed on 22 December 2026.** The owner decided to migrate everything except Copier without waiting for the canary to finish. Track T was added. P4, P5, the scope limits and the open records below were updated to match. The migration rules are in the [CLI decisions](../../decisions/cli-platform.md#how-the-migration-works).
 
 **Inputs:**
 
-- the CLI platform ADR, `docs/decisions/cli-platform.md` in [#680](https://github.com/quokkify/ci-kit/pull/680);
+- the [CLI decisions](../../decisions/cli-platform.md), changed on 22 December 2026;
 - the [YAML logic inventory](../../research/yaml-logic-inventory.md);
 - the delivery experiment in [#685](https://github.com/quokkify/ci-kit/pull/685);
 - the Gate B walk research and harness, `docs/research/node-dirfd.md` in [#688](https://github.com/quokkify/ci-kit/pull/688).
@@ -25,15 +27,27 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
   - the corrected Gate B decision and its stress harness on x64, arm64 and macOS runners (#688).
 - **Still Draft:** [#681](https://github.com/quokkify/ci-kit/pull/681) (plan snapshot export) and #685 (delivery experiment).
 
+## Status on 22 December 2026
+
+- **Track P:** P1, P2 and P3 are done. ci-kit 5.1.0 and 5.2.0 are released. P4 and P5 continue as track T items.
+- **Track C:** C0–C3 are done. The shadow step of C4 is merged in `path-of-exile-starter`, and C4 is collecting runs.
+- **Track T:** T0 is in review as #680.
+
 ## Order at a glance
 
 | Item                                     | Track | Can start                                                           | Runs in parallel with |
 | ---------------------------------------- | ----- | ------------------------------------------------------------------- | --------------------- |
+| T0 · Bring the pilot into `dev`          | T     | now                                                                 | everything            |
+| T1 · Read-only commands                  | T     | plan now, merge after T0                                            | C items               |
+| T2 · `gate`, then `plan`                 | T     | after T1 merges                                                     | C items               |
+| T3 · Assess the helper scripts           | T     | after T2 merges                                                     | T4                    |
+| T4 · `release`                           | T     | after T2 merges and a rehearsal in `ci-kit-sandbox-release`         | T3                    |
+| T5 · Decide on Copier                    | T     | after T4                                                            | —                     |
 | P1 · Release ci-kit                      | P     | now (owner)                                                         | everything            |
 | P2 · Java build tool                     | P     | now                                                                 | C items               |
 | P3 · Node package manager preview        | P     | after P2 merges                                                     | C items               |
-| P4 · Generate `pr-contract` from the CLI | P     | after P3 merges; merges after two clean release cycles, from P1     | C items               |
-| P5 · CodeQL selection switch             | P     | after two clean release cycles, counting from P1                    | everything            |
+| P4 · Generate `pr-contract` from the CLI | P     | moved to T1                                                         | —                     |
+| P5 · CodeQL selection switch             | P     | moved to T1; switches after two clean release cycles from P1        | —                     |
 | C0 · Record the canary decision          | C     | now                                                                 | P items               |
 | C1 · Differential parity fuzzing         | C     | now                                                                 | P items, C0           |
 | C2 · Canary design spec                  | C     | now                                                                 | P items, C1           |
@@ -46,13 +60,54 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 - **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2 and P3 edit `tools/ci_kit/cli.py` and the shadow steps in `validate-toolkit.yml`, and P4 edits `scripts/validate.py` and the workflows those shadow steps compare against, so only one of them is open at a time, in that order.
 - **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR that merges only after the item's exit check. In P4 the generation PR is that switch, so it may wait as a Draft until then. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
 - **Independent review.** The author of a change does not approve it. A change that walks directories or parses untrusted reports also gets an adversarial check: the node-dirfd harness, or a differential fuzz run like C1.
-- **Owner actions.** PRs open as Draft. Marking a PR ready, merging and releasing are the owner's actions.
+- **Owner actions.** PRs open as Draft. The owner merges #680, every switch from Python to TypeScript and every consumer PR, and decides on releases. Any other PR into `dev` can be marked ready and merged once CI is green and an independent review is clean.
 - **Untouched by default.** Unless an item says so explicitly, nothing here changes:
   - the JUnit Action or its README guarantee;
   - the release branch model;
   - the fleet, Copier, permissions or rulesets.
 
   An item that needs one of these changes names it in its plan, and the owner approves it before work starts.
+
+## Track T · Move the CLI to TypeScript
+
+Every item follows the [migration rules](../../decisions/cli-platform.md#how-the-migration-works). Each command takes three pull requests: the port with its shadow comparison in ci-kit's own CI, the switch, and the removal of the Python version after the switch.
+
+### T0 · Bring the pilot into `dev`
+
+**Work:** merge `dev` into `feat/cli-junit-pilot`, record the decisions, and prove that the TypeScript packages leave `validate.py`, the release dry run and the rendered template unchanged.
+
+**Exit:** the owner merges #680. The branch `feat/cli-junit-pilot` must survive that merge, because canary releases are built from it.
+
+### T1 · Read-only commands
+
+**Work:** port `node-package-manager`, `java-build-tool`, `codeql-languages` and `pr-contract`. The wave gets its own plan in `docs/superpowers/plans/`.
+
+- `node-package-manager` replaces the hand-ported node-semver code with the library itself.
+- `pr-contract` first settles what happens to #702, because the workflow runs without a checkout and with empty permissions.
+
+**Exit:** each command matches its Python version on every fixture, runs in shadow in ci-kit's CI, and has an open switch pull request.
+
+### T2 · `gate`, then `plan`
+
+**Work:** port `gate` first. Then port `plan`, starting from the version 1 snapshot in #681. `plan` calls Copier for its drift check, so its plan must say where that boundary runs.
+
+**Exit:** as for T1, plus the same matrices, finding codes and step outputs for every module scenario.
+
+### T3 · Assess the helper scripts
+
+**Work:** list what in `scripts/` is worth porting, with size, callers and tests. Scripts that work through Copier are out.
+
+**Exit:** the owner picks what to port.
+
+### T4 · `release`
+
+**Work:** port the release commands, about 2,600 lines of Python. Rehearse cut, refresh, guard, tag and back-merge in `ci-kit-sandbox-release` before ci-kit uses them.
+
+**Exit:** a full rehearsal, then the owner approves the switch.
+
+### T5 · Decide on Copier
+
+**Exit:** the owner decides, with evidence from T2 and the [projen comparison](../../research/projen-vs-copier.md).
 
 ## Track P · Python CLI on `dev`
 
@@ -102,6 +157,8 @@ The inventory ranks this second.
 
 ### P4 · Generate the `pr-contract` check from the CLI module
 
+**Superseded on 22 December 2026 by T1.** The text below records the Python plan and its constraints, which still hold for the TypeScript version.
+
 **Decision:** on 17 December 2026 the owner chose generation. The inline Python in [`pr-contract.yml`](../../../.github/workflows/pr-contract.yml) is generated from [`tools/ci_kit/pr_contract.py`](../../../tools/ci_kit/pr_contract.py). Consumers keep the job they have: no checkout, token or installer is added. That is the constraint the [inventory](../../research/yaml-logic-inventory.md#first-pr--compare-pr-feedback-in-shadow-mode) set for this path.
 
 **Shadow:** the comparison from #687 already replays the reference fixtures and each ci-kit pull request against the CLI in `validate-toolkit.yml`. It is the shadow for this item.
@@ -117,6 +174,8 @@ The inventory ranks this second.
 **Switch:** merging the generation PR replaces the hand-written inline Python. No consumer pull request changes.
 
 ### P5 · Switch CodeQL language selection to the CLI
+
+**Superseded on 22 December 2026 by T1.** The switch goes straight to the TypeScript command. Its entry gate stays.
 
 **Entry:** two release cycles, counted from P1, with no shadow warning from the consumers that use automatic selection.
 
@@ -207,9 +266,11 @@ The owner chooses one of two outcomes:
 - Replacing the JUnit Action or editing its README guarantee (C5 can only propose it).
 - Named scripts, parallel groups, lifecycle hooks and TypeScript configuration (ADR 02 and 03).
 - Leaving Copier without a three-way merge for editable managed files (ADR 05).
-- Release and fleet operations in TypeScript.
+- Copier itself, and everything that works through it: `add`, `update`, `drift` and the fleet scripts (T5 decides).
+- Publishing to npm.
 
 ## Open records
 
-- #680 stays Draft. C2 decides whether its packages move to `dev`.
-- #681 and #685 stay Draft as records, and #685's verdict feeds C2.
+- #680 moves its packages to `dev` (T0).
+- #681 stays Draft and feeds T2. #685 stays Draft as a record.
+- #702 stays Draft until T1 settles it.

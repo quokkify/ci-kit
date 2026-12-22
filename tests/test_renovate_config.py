@@ -84,6 +84,14 @@ class RenovateConfigTests(unittest.TestCase):
         self.assertIs(rule["automerge"], False)
         self.assertEqual(rule["minimumReleaseAge"], "7 days")
 
+    def test_npm_updates_wait_for_a_person(self) -> None:
+        # The CLI checks are path-filtered, so they cannot be required and automerge would not wait for them.
+        config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
+        npm = [rule for rule in config["packageRules"] if rule.get("matchManagers") == ["npm"]]
+        self.assertIn({"matchManagers": ["npm"], "automerge": False},
+                      [{key: value for key, value in rule.items() if key != "description"} for rule in npm])
+        self.assertTrue(all(rule["automerge"] is False for rule in npm))
+
     def test_renovate_validator_updates_after_one_day(self) -> None:
         config = json.loads(CHECKED_IN_RENOVATE_PATH.read_text(encoding="utf-8"))
         rule = next(
