@@ -55,6 +55,11 @@
       "groupName": "ci-kit runtime dependencies"
     },
     {
+      "description": "Never automerge npm updates: the checks of the TypeScript workspace run only when their inputs change, so they are not required checks and automerge would not wait for them.",
+      "matchManagers": ["npm"],
+      "automerge": false
+    },
+    {
       "description": "The npm manager reads tools/allure-gh-pages/package.json through its default package.json pattern (fixtures under tests/ are skipped by the shared preset). That pin is installed by the job that holds contents: write: never automerge its updates, and wait a week after each release.",
       "matchManagers": ["npm"],
       "matchFileNames": ["tools/allure-gh-pages/**"],

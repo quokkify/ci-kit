@@ -73,7 +73,7 @@ jobs:
           package-manager-cache: false
       - name: Install private workspace
         run: |
-          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund pnpm@10.32.1
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund "$(node -p 'require("./package.json").packageManager')"
           export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
           echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
           node --version

@@ -9,12 +9,10 @@
 
 **Inputs:**
 
-- the CLI platform ADR, `docs/decisions/cli-platform.md` in [#680](https://github.com/quokkify/ci-kit/pull/680);
+- the [CLI decisions](../../decisions/cli-platform.md), changed on 22 December 2026;
 - the [YAML logic inventory](../../research/yaml-logic-inventory.md);
 - the delivery experiment in [#685](https://github.com/quokkify/ci-kit/pull/685);
 - the Gate B walk research and harness, `docs/research/node-dirfd.md` in [#688](https://github.com/quokkify/ci-kit/pull/688).
-
-- the [CLI decisions](../../decisions/cli-platform.md) of 22 December 2026.
 
 This document is a roadmap, not a task-by-task plan. Each item gets its own plan in `docs/superpowers/plans/` when its entry gate is met. Item C2 gets a design spec in `docs/superpowers/specs/` before any plan. This roadmap fixes the order, the entry gates, the exit checks and what stays out of scope.
 
@@ -62,7 +60,7 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 - **One branch, one PR.** Each item is one branch and one PR. Two items run in parallel only when they touch disjoint files. P2 and P3 edit `tools/ci_kit/cli.py` and the shadow steps in `validate-toolkit.yml`, and P4 edits `scripts/validate.py` and the workflows those shadow steps compare against, so only one of them is open at a time, in that order.
 - **Shadow before switch.** A change to a consumer-facing workflow first runs in shadow mode. The new path runs next to the old one, reports any difference as a warning and never changes the job result. Switching over is a separate PR that merges only after the item's exit check. In P4 the generation PR is that switch, so it may wait as a Draft until then. A **release cycle** is the time from one tagged ci-kit release to the next. Counting starts with the first release that contains the shadow step.
 - **Independent review.** The author of a change does not approve it. A change that walks directories or parses untrusted reports also gets an adversarial check: the node-dirfd harness, or a differential fuzz run like C1.
-- **Owner actions.** PRs open as Draft. Marking a PR ready, merging and releasing are the owner's actions.
+- **Owner actions.** PRs open as Draft. The owner merges #680, every switch from Python to TypeScript and every consumer PR, and decides on releases. Any other PR into `dev` can be marked ready and merged once CI is green and an independent review is clean.
 - **Untouched by default.** Unless an item says so explicitly, nothing here changes:
   - the JUnit Action or its README guarantee;
   - the release branch model;
@@ -72,7 +70,7 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 
 ## Track T · Move the CLI to TypeScript
 
-Every item follows the [migration rules](../../decisions/cli-platform.md#how-the-migration-works). For each command that means three pull requests at most: the port with its shadow comparison in ci-kit's own CI, the switch, and the removal of the Python version when the switch does not already contain it.
+Every item follows the [migration rules](../../decisions/cli-platform.md#how-the-migration-works). Each command takes three pull requests: the port with its shadow comparison in ci-kit's own CI, the switch, and the removal of the Python version after the switch.
 
 ### T0 · Bring the pilot into `dev`
 
@@ -85,7 +83,8 @@ Every item follows the [migration rules](../../decisions/cli-platform.md#how-the
 **Work:** port `node-package-manager`, `java-build-tool`, `codeql-languages` and `pr-contract`. The wave gets its own plan in `docs/superpowers/plans/`.
 
 - `node-package-manager` replaces the hand-ported node-semver code with the library itself.
-- `pr-contract` first settles what happens to #702, because the workflow runs without a checkout and with empty permissions.
+- `pr-contract` generates its workflow from the TypeScript rules instead of the Python module. #702 is not merged. It is closed when the replacement reaches `dev`.
+- The gate of two release cycles without a difference stays for the switches of `codeql-languages` and `pr-contract`, because they change what consumers run. It does not apply to `java-build-tool` and `node-package-manager`, which no consumer workflow calls.
 
 **Exit:** each command matches its Python version on every fixture, runs in shadow in ci-kit's CI, and has an open switch pull request.
 
@@ -275,4 +274,4 @@ The owner chooses one of two outcomes:
 
 - #680 moves its packages to `dev` (T0).
 - #681 stays Draft and feeds T2. #685 stays Draft as a record.
-- #702 stays Draft until T1 settles it.
+- #702 stays Draft until its TypeScript replacement reaches `dev`, and is closed then.
