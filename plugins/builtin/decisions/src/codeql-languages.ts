@@ -31,18 +31,24 @@ interface Entry {
 }
 
 function git(repo: string, args: readonly string[], input?: string): Buffer {
+  // Node re-encodes the environment for git: a byte that is not UTF-8 has become U+FFFD,
+  // and git takes the GIT_INDEX_FILE that results for an empty index.
+  if (Object.entries(process.env).some(([name, value]) => name.startsWith("GIT_") && value?.includes("\ufffd"))) {
+    throw new Error("A GIT_ environment variable is not UTF-8");
+  }
   return execFileSync("git", ["-C", repo, ...args], { input, maxBuffer: Infinity, stdio: "pipe" });
 }
 
-/** The NUL-terminated records of git, one character per byte so that any file name survives. */
+/** The NUL-terminated records of git. */
 function records(output: Buffer): string[] {
-  return output.toString("latin1").split("\0").filter(Boolean);
+  return output.toString().split("\0").filter(Boolean);
 }
 
 function listing(directory: string): Set<string> {
   try {
     return new Set(readdirSync(directory));
   } catch {
+    // As Python's glob, which finds nothing in a directory it cannot read.
     return new Set();
   }
 }
@@ -87,9 +93,9 @@ function extensionless({ name }: Entry): boolean {
 
 /** The shebang line of each extension-less regular file that has one, read from the git index. */
 function shebangLines(repo: string, entries: readonly Entry[]): string[] {
-  const oids = entries.filter(entry => (entry.mode === "100644" || entry.mode === "100755") && extensionless(entry));
-  if (!oids.length) return [];
-  const data = git(repo, ["cat-file", "--batch"], oids.map(({ oid }) => `${oid}\n`).join(""));
+  const scripts = entries.filter(entry => (entry.mode === "100644" || entry.mode === "100755") && extensionless(entry));
+  if (!scripts.length) return [];
+  const data = git(repo, ["cat-file", "--batch"], scripts.map(({ oid }) => `${oid}\n`).join(""));
   const lines: string[] = [];
   let position = 0;
   while (position < data.length) {
@@ -110,8 +116,7 @@ function withSource(repo: string, candidates: readonly Language[]): Language[] {
   if (!candidates.length) return [];
   const entries = indexEntries(repo);
   const lines = shebangLines(repo, entries);
-  // The Kelvin sign is the one non-ASCII character that Python lowers into a suffix.
-  const names = entries.map(({ name }) => name.replaceAll("\xe2\x84\xaa", "k").toLowerCase());
+  const names = entries.map(({ name }) => name.toLowerCase());
   return candidates.filter(language =>
     names.some(name => SOURCE_SUFFIXES[language].some(suffix => name.endsWith(suffix)))
     || lines.some(line => SHEBANGS[language]?.test(line)));
@@ -139,8 +144,10 @@ export const codeqlLanguages: DecisionCommand = {
   decide(options) {
     try {
       return { value: select(options) };
-    } catch {
-      throw new DecisionError("ci-kit codeql-languages: check the override, checkout and local base commit", 2);
+    } catch (cause) {
+      const failure = new DecisionError("ci-kit codeql-languages: check the override, checkout and local base commit", 2);
+      failure.cause = cause;
+      throw failure;
     }
   },
 };

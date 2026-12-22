@@ -7,8 +7,12 @@ import test from "node:test";
 import { DecisionError, codeqlLanguages, decisionCommands } from "../dist/index.js";
 
 const MODULES = ["python", "node", "java"];
+// A git hook exports GIT_INDEX_FILE and more, which would redirect the fixtures and the command.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith("GIT_")) delete process.env[name];
+}
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  ...process.env,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "t",
@@ -63,7 +67,7 @@ const languages = options => codeqlLanguages.decide({ repo: ".", override: "[]",
 
 function refuses(options) {
   assert.throws(() => languages(options), error => error instanceof DecisionError && error.code === 2
-    && error.message === "ci-kit codeql-languages: check the override, checkout and local base commit");
+    && error.cause instanceof Error && error.message === "ci-kit codeql-languages: check the override, checkout and local base commit");
 }
 
 test("codeql-languages is registered", () => {
@@ -97,6 +101,44 @@ for (const declaration of ["[", "schema_version: 999\n"]) {
     assert.deepEqual(languages({ repo, base }), ["actions", "java-kotlin", "python"]);
   });
 }
+
+// Literal, so that a lost entry still fails once the comparison with Python is gone.
+for (const [module, language, suffixes] of [
+  ["python", "python", [".py", ".pyw", ".pyi"]],
+  ["node", "javascript-typescript", [
+    ".js", ".jsx", ".mjs", ".cjs", ".es6", ".es", ".xsjs", ".xsjslib",
+    ".ts", ".tsx", ".mts", ".cts",
+    ".htm", ".html", ".xhtm", ".xhtml", ".vue", ".hbs", ".ejs", ".njk", ".erb", ".jsp", ".dot",
+  ]],
+  ["java", "java-kotlin", [".java"]],
+]) {
+  for (const suffix of suffixes) {
+    test(`codeql-languages: a ${suffix} file keeps ${language}`, async t => {
+      const { repo, base } = await pullRequest(t, [module], [], { [`only${suffix}`]: "" });
+      assert.deepEqual(languages({ repo, base }), ["actions", language]);
+    });
+  }
+}
+
+for (const [language, module, interpreters] of [
+  ["python", "python", ["python", "python3", "python2.7"]],
+  ["javascript-typescript", "node", ["node", "nodejs", "bun", "tsx"]],
+]) {
+  for (const interpreter of interpreters) {
+    test(`codeql-languages: a ${interpreter} script keeps ${language}`, async t => {
+      const { repo, base } = await pullRequest(t, [module], [], { job: `#!/usr/bin/env ${interpreter}\n` });
+      assert.deepEqual(languages({ repo, base }), ["actions", language]);
+    });
+  }
+}
+
+test("codeql-languages: a git variable that is not UTF-8 yields no decision", async t => {
+  const { repo, base } = await pullRequest(t, ["python"], [], { "keep.py": "" });
+  // Node reads each byte of the environment that is not UTF-8 as U+FFFD.
+  process.env.GIT_INDEX_FILE = join(repo, ".git", "index\ufffd");
+  t.after(() => delete process.env.GIT_INDEX_FILE);
+  refuses({ repo, base });
+});
 
 test("codeql-languages: an override needs no checkout", async t => {
   const repo = join(await directory(t), "missing");

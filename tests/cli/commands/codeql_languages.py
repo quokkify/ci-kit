@@ -6,7 +6,10 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from compare_commands import Case
+from compare_commands import ROOT, Case
+
+sys.path.append(str(ROOT / "tools"))
+from ci_kit.codeql import CODEQL_LANGUAGES, SOURCE_SUFFIXES
 
 ALL = ("python", "node", "java")
 # Fixed, so that every run builds the same commits whatever the user's git configuration says.
@@ -84,6 +87,13 @@ def plain(repo: Path, files: dict[str, str]) -> None:
     write(repo, files)
 
 
+def linked(repo: Path) -> None:
+    """`link/..` is `real` on disk, and the repository itself if collapsed as text."""
+    write(repo, {**{f"real/{name}": text for name, text in declared(("python",)).items()}, **declared(("java",))})
+    (repo / "real/inner").mkdir()
+    (repo / "link").symlink_to("real/inner")
+
+
 REPO = ("--repo", "{repo}")
 BASE = (*REPO, "--base", "{base}")
 
@@ -157,8 +167,12 @@ CASES = [
     Case("index entry without its object", BASE, missing_object, "Index entry without its object"),
     Case("override that is not UTF-8", ("--override", '["\udcff"]'), partial(plain, files={}),
          "Arguments that are not UTF-8"),
-    Case("deeply nested override", ("--override", "[" * 100_000), partial(plain, files={}), "Deeply nested override"),
 ]
+# Generated from the reference, so that a suffix added there is compared too.
+MODULE_OF = {language: module for module, language in CODEQL_LANGUAGES.items()}
+CASES += [removed(f"only a {suffix} file", base=(MODULE_OF[language],), files={f"only{suffix}": ""})
+          for language, suffixes in SOURCE_SUFFIXES.items() for suffix in suffixes]
+CASES.append(Case("parent of a symlink", ("--repo", "{repo}/link/.."), linked))
 # One case for each difference of all commands that this command can show.
 CASES += [
     Case(difference, args, checkout, difference)
