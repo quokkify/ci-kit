@@ -670,6 +670,23 @@ def is_ascii_digits(value: str) -> bool:
     return bool(value) and all("0" <= character <= "9" for character in value)
 
 
+# The job lint runs these scripts through turbo. A filter, a missing script or another glob would still exit 0.
+TYPESCRIPT_TEST_SCRIPTS = {
+    "package.json": "turbo run test",
+    "plugins/builtin/decisions/package.json": "node --test test/*.test.mjs",
+}
+
+
+def typescript_test_script_errors(manifests: dict[str, object]) -> list[str]:
+    errors: list[str] = []
+    for name, script in TYPESCRIPT_TEST_SCRIPTS.items():
+        manifest = manifests.get(name)
+        scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
+        if not isinstance(scripts, dict) or scripts.get("test") != script:
+            errors.append(f"{name}: the test script must be exactly {script!r}")
+    return errors
+
+
 def validate_toolkit_workflow_errors(
     path: Path, workflow_override: object | None = None
 ) -> list[str]:
@@ -905,6 +922,10 @@ def validate_toolkit_workflow_errors(
                 and not any(isinstance(step, dict) and "continue-on-error" in step for step in steps),
                 "lint job and steps must not set continue-on-error",
             )
+            require(
+                "env" not in workflow and "env" not in job,
+                "neither the workflow nor the lint job may set env: it would reach the TypeScript tests",
+            )
         if name == "java":
             java_steps = [
                 step
@@ -1116,6 +1137,14 @@ def validate_toolkit_workflow_negative_probes(path: Path) -> list[str]:
     mutated = clone()
     step_by_name(mutated, "lint", "Test the TypeScript packages")["continue-on-error"] = True
     require_rejection(mutated, "lint job and steps must not set continue-on-error", "optional TypeScript tests")
+
+    for label, target in (("lint job env", ("jobs", "lint")), ("workflow env", ())):
+        mutated = clone()
+        owner = mutated
+        for key in target:
+            owner = owner[key]
+        owner["env"] = {"NODE_OPTIONS": "--test-only"}
+        require_rejection(mutated, "may set env", label)
 
     mutated = clone()
     mutated["jobs"]["lint"]["continue-on-error"] = True
@@ -1970,6 +1999,14 @@ ERRORS.extend(
 ERRORS.extend(
     validate_toolkit_workflow_negative_probes(ROOT / ".github/workflows/validate-toolkit.yml")
 )
+test_manifests = {name: json.loads((ROOT / name).read_text(encoding="utf-8")) for name in TYPESCRIPT_TEST_SCRIPTS}
+ERRORS.extend(typescript_test_script_errors(test_manifests))
+for name, script in TYPESCRIPT_TEST_SCRIPTS.items():
+    mutated_manifest = {**test_manifests[name], "scripts": {"test": f"{script} --test-only"}}
+    check(
+        any(error.startswith(f"{name}: ") for error in typescript_test_script_errors({**test_manifests, name: mutated_manifest})),
+        f"negative probe accepted another test script in {name}",
+    )
 ERRORS.extend(
     reusable_runner_workflow_errors(ROOT / ".github/workflows/reusable-detect-runner.yml")
 )

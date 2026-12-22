@@ -64,7 +64,8 @@ commit the workflow. `scripts/validate.py` fails on a stale or hand-edited scrip
 `--check` of the generator, which the `lint` job runs, also compares the exact bytes.
 `scripts/workflow-steps.json` lists the generated steps.
 The `lint` job also runs the tests of the TypeScript packages, all but the JUnit plugin, whose tests
-compare with the XML parser of the Python version that the `CLI pilot` workflow sets up.
+compare with Expat, the XML library of `python3`, and newer versions accept other names. The
+`CLI pilot` workflow runs them.
 
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without

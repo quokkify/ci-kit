@@ -129,9 +129,9 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the generated workflow steps
         run: node scripts/render-workflow-steps.mjs --check
-      # The only required proof of the TypeScript rules that the generated steps run in every consumer.
-      # The JUnit plugin is left out: no generated step runs it, and its tests compare with the XML parser of
-      # one Python version. CLI pilot runs them with that version.
+      # The TypeScript tests of the rules in the generated steps and the CLI, in a required job; unit-tests proves
+      # a part with Python. The JUnit plugin is left out: no generated step runs it, and its tests compare with
+      # Expat, the XML library of python3, whose newer versions accept other names. CLI pilot runs them.
       - name: Test the TypeScript packages
         env:
           TURBO_TELEMETRY_DISABLED: "1"
