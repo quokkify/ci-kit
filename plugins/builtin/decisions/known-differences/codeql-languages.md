@@ -9,6 +9,20 @@ not have. Python reads `<oid> missing` as a size, stops with an `IndexError`
 traceback and exits with 1. TypeScript reports the usual failure and exits with
 2.
 
+## Module directory that cannot be read
+
+The checkout or its `.ci/modules` cannot be read, for example without
+permission or through a link that leads to itself. Python finds no modules
+there and gives a decision without their languages. TypeScript reports the usual
+failure and exits with 2. A directory that does not exist, or a file in its
+place, holds no modules in both.
+
+## Object that a partial clone lacks
+
+In a partial clone git downloads a missing object when a command reads it.
+Python lets it. TypeScript runs git with `GIT_NO_LAZY_FETCH=1`, so it downloads
+nothing, reports the usual failure and exits with 2.
+
 ## Arguments that are not UTF-8
 
 Node replaces each byte of an argument or environment variable that is not

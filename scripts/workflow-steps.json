@@ -3,5 +3,10 @@
     "workflow": ".github/workflows/pr-contract.yml",
     "step": "Check the PR title and release-note sections",
     "entry": "plugins/builtin/decisions/src/pr-contract-workflow.ts"
+  },
+  {
+    "workflow": ".github/workflows/codeql-analysis.yml",
+    "step": "Select languages with TypeScript",
+    "entry": "plugins/builtin/decisions/src/codeql-languages-workflow.ts"
   }
 ]

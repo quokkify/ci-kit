@@ -8,7 +8,10 @@ type Language = (typeof LANGUAGES)[number][1];
 
 // CodeQL fails a language without source, so a language that only the base commit declares is skipped when
 // the checkout has none of the files CodeQL would read for it. When in doubt it is analyzed. The file types
-// are those of tools/ci_kit/codeql.py, which names their sources in CodeQL.
+// are those of CodeQL 2.27.4 (the bundle of the pinned codeql-action, src/defaults.json): FileType JS,
+// TYPESCRIPT and HTML in javascript/extractor/src/com/semmle/js/extractor/FileExtractor.java,
+// PY_EXTENSIONS in python/extractor/semmle/util.py plus .pyi stubs, and .java for Java with
+// `build-mode: none`.
 const SOURCE_SUFFIXES: Record<Language, readonly string[]> = {
   "python": [".py", ".pyw", ".pyi"],
   "javascript-typescript": [
@@ -18,7 +21,8 @@ const SOURCE_SUFFIXES: Record<Language, readonly string[]> = {
   ],
   "java-kotlin": [".java"],
 };
-// Extension-less scripts: the JavaScript extractor reads those with these shebangs.
+// Extension-less scripts: the JavaScript extractor reads those whose shebang matches
+// FileExtractor.JS_INVOCATION; Python scripts are treated the same way.
 const SHEBANGS: Partial<Record<Language, RegExp>> = {
   "python": /\bpython[0-9.]*\b/,
   "javascript-typescript": /\b(node(js)?|bun|tsx)\b/,
@@ -36,7 +40,9 @@ function git(repo: string, args: readonly string[], input?: string): Buffer {
   if (Object.entries(process.env).some(([name, value]) => name.startsWith("GIT_") && value?.includes("\ufffd"))) {
     throw new Error("A GIT_ environment variable is not UTF-8");
   }
-  return execFileSync("git", ["-C", repo, ...args], { input, maxBuffer: Infinity, stdio: "pipe" });
+  // A partial clone would download a missing object in the middle of a read. It is a failure instead.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: "1" };
+  return execFileSync("git", ["-C", repo, ...args], { env, input, maxBuffer: Infinity, stdio: "pipe" });
 }
 
 /** The NUL-terminated records of git. */
@@ -47,9 +53,11 @@ function records(output: Buffer): string[] {
 function listing(directory: string): Set<string> {
   try {
     return new Set(readdirSync(directory));
-  } catch {
-    // As Python's glob, which finds nothing in a directory it cannot read.
-    return new Set();
+  } catch (error) {
+    // Only a directory that is not there holds no modules. Any other error could hide one.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return new Set();
+    throw error;
   }
 }
 
@@ -122,15 +130,30 @@ function withSource(repo: string, candidates: readonly Language[]): Language[] {
     || lines.some(line => SHEBANGS[language]?.test(line)));
 }
 
-function select(options: Options): string[] {
-  const override: unknown = JSON.parse(options.override as string);
+export function parseOverride(text: string): string[] {
+  const override: unknown = JSON.parse(text);
   if (!Array.isArray(override) || !override.every(item => typeof item === "string")) throw new Error("Invalid override");
-  if (override.length) return override;
-  const repo = (options.repo as string | undefined) || ".";
+  return override;
+}
+
+export interface Selection {
+  readonly languages: readonly string[];
+  /** The languages that only the base commit declares, analyzed or not. */
+  readonly baseOnly: readonly Language[];
+}
+
+export function checkoutSelection(repo: string, sha: string | undefined): Selection {
   if (!statSync(repo).isDirectory()) throw new Error("Missing checkout");
   const head = headLanguages(repo);
-  const base = options.base === undefined ? [] : baseLanguages(repo, options.base as string);
-  return ["actions", ...head, ...withSource(repo, base.filter(language => !head.includes(language)))];
+  const base = sha === undefined ? [] : baseLanguages(repo, sha);
+  const baseOnly = base.filter(language => !head.includes(language));
+  return { languages: ["actions", ...head, ...withSource(repo, baseOnly)], baseOnly };
+}
+
+function select(options: Options): readonly string[] {
+  const override = parseOverride(options.override as string);
+  if (override.length) return override;
+  return checkoutSelection((options.repo as string | undefined) || ".", options.base as string | undefined).languages;
 }
 
 export const codeqlLanguages: DecisionCommand = {

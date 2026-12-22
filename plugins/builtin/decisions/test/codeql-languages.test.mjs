@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -169,4 +169,34 @@ test("codeql-languages: git output over 1 MB still gives a decision", async t =>
   git(repo, ["update-index", "--index-info"], entries.join(""));
   assert.ok(git(repo, ["ls-files", "-s", "-z"]).length > 1 << 20);
   assert.deepEqual(languages({ repo, base }), ["actions", "python"]);
+});
+
+test("codeql-languages: a module directory that cannot be read yields no decision", async t => {
+  const repo = await directory(t);
+  await mkdir(join(repo, ".ci"));
+  // A link to itself cannot be read by anyone, so this holds for root too.
+  await symlink("modules", join(repo, ".ci", "modules"));
+  refuses({ repo });
+});
+
+test("codeql-languages: a file where the module directory belongs holds no modules", async t => {
+  const repo = await directory(t);
+  await write(repo, { ".ci": "", ".copier-answers.python.yml": "" });
+  assert.deepEqual(languages({ repo }), ["actions", "python"]);
+});
+
+test("codeql-languages: git fetches no object that a partial clone lacks", async t => {
+  const { repo, base } = await pullRequest(t, ["python"], [], { job: "#!/usr/bin/env python3\n" });
+  const promisor = await directory(t);
+  execFileSync("git", ["clone", "-q", "--bare", "--no-hardlinks", repo, promisor], { env });
+  git(promisor, ["config", "uploadpack.allowFilter", "true"]);
+  git(promisor, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+  git(repo, ["remote", "add", "origin", `file://${promisor}`]);
+  git(repo, ["config", "remote.origin.promisor", "true"]);
+  git(repo, ["config", "extensions.partialClone", "origin"]);
+  const oid = git(repo, ["rev-parse", "HEAD:job"]);
+  const object = join(repo, ".git", "objects", oid.slice(0, 2), oid.slice(2));
+  await rm(object);
+  refuses({ repo, base });
+  await assert.rejects(access(object));
 });

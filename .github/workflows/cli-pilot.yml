@@ -20,6 +20,9 @@ on:
       - scripts/workflow-steps.json
       - tests/cli/**
       - tests/*_shadow.py
+      - tests/module_test_support.py
+      - tests/test_codeql_languages.py
+      - tests/test_codeql_module.py
       - tests/node_package_manager_*.py
       - tests/test_ci_kit_gate.py
       - tests/test_pr_contract.py
@@ -157,6 +160,30 @@ jobs:
           python tests/cli/compare_commands.py --bundle dist/ci-kit.mjs
       - name: Run the YAML shadows against the bundle
         run: python tests/cli/shadow_commands.py --bundle dist/ci-kit.mjs
+
+  # The generated CodeQL step runs on the Node.js of the runner image, so these jobs have no setup-node.
+  runner-node:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Install reference dependencies
+        run: python -m pip install PyYAML==6.0.4 copier==9.19.1 jsonschema==4.26.0
+      - name: Run the CodeQL selection steps on the Node.js of the image
+        run: |
+          node --version
+          python -m unittest discover -s tests -p test_codeql_languages.py
+          python -m unittest discover -s tests -p test_codeql_module.py -k CodeqlBaseLanguageTests \
+            -k CodeqlSourceDetectionTests -k CodeqlPlanIsolationTests
 
   # Runs the generated script of this pull request on a GitHub runner, in warn mode.
   contract:

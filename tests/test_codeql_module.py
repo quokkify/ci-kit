@@ -53,8 +53,25 @@ def ci_kit_shim() -> Path:
 RUNNER_TEMP_DIR = "${{ runner.temp }}"
 
 
+def step_command(step: dict, runner_temp: Path) -> list[str]:
+    """The command the runner starts for a step's `shell`."""
+    shell = step.get("shell")
+    if shell is None:
+        return ["bash", "-e", "-c", step["run"]]
+    if shell != "node {0}":
+        raise AssertionError(f"unexpected shell {shell!r}")
+    node = shutil.which("node")
+    if node is None:
+        raise AssertionError("Node.js is required: put node on PATH")
+    # As the runner does it: a file without an extension.
+    script = runner_temp / "step-script"
+    script.write_text(step["run"], encoding="utf-8")
+    return [node, str(script)]
+
+
 def run_step(
     step_id: str, env: dict[str, str], workspace: Path | None = None, cwd: Path | None = None, bin_dir: Path | None = None,
+    timeout: float | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
     """Run one plan step like the runner: `workspace` is the checkout, `cwd` overrides the step's directory."""
     step = plan_steps()[step_id]
@@ -72,7 +89,8 @@ def run_step(
         **os.environ, **step.get("env", {}), **env, "PATH": path, "GITHUB_OUTPUT": str(target),
         "GITHUB_WORKSPACE": str(workspace), "RUNNER_TEMP": str(runner_temp),
     }
-    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=cwd, env=full_env, capture_output=True, text=True)
+    command = step_command(step, runner_temp)
+    result = subprocess.run(command, cwd=cwd, env=full_env, capture_output=True, text=True, timeout=timeout)
     outputs = dict(line.split("=", 1) for line in target.read_text().splitlines())
     return result, outputs
 
@@ -164,20 +182,42 @@ def pull_request_repo(base: list[str], base_files: dict[str, str], head: list[st
 def planned_languages(
     repo: Path, event: str, base_sha: str, cwd: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str] | None]:
-    """Run the plan job's scripts the way a `pull_request`/`push` run executes them."""
+    """Run the plan job's scripts the way a `pull_request`/`push` run executes them.
+
+    The generated TypeScript step gets the same inputs and must reach the same selection or fail with it.
+    """
     head_result, head = run_step("plan", {}, workspace=repo, cwd=cwd)
     if head_result.returncode != 0:
         raise AssertionError(head_result.stdout + head_result.stderr)
     base_result, base = run_step("base-plan", {"EVENT_NAME": event, "BASE_SHA": base_sha}, workspace=repo, cwd=cwd)
     if base_result.returncode != 0:
+        assert_generated_step_agrees(repo, event, base_sha, base_result, None, cwd)
         return base_result, None
     result, outputs = run_step("languages", {
         "OVERRIDE": "[]", "PLAN_NEEDED": "true", "PLANNED": head["codeql"],
         "BASE_NEEDED": base.get("needed", ""), "BASE_PLANNED": base.get("codeql", ""),
     }, workspace=repo, cwd=cwd)
+    assert_generated_step_agrees(repo, event, base_sha, result, outputs.get("languages"), cwd)
     if result.returncode != 0:
         return result, None
     return result, json.loads(outputs["languages"])
+
+
+def notices(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.startswith("::notice")]
+
+
+def assert_generated_step_agrees(
+    repo: Path, event: str, base_sha: str, decision: subprocess.CompletedProcess[str], expected: str | None,
+    cwd: Path | None,
+) -> None:
+    result, outputs = run_step(
+        "generated", {"OVERRIDE": "[]", "EVENT_NAME": event, "BASE_SHA": base_sha}, workspace=repo, cwd=cwd,
+    )
+    seen = (result.returncode == 0, outputs.get("languages"), notices(result.stdout))
+    wanted = (expected is not None, expected, notices(decision.stdout))
+    if seen != wanted:
+        raise AssertionError(f"the generated step gave {seen}, not {wanted}: {result.stdout}{result.stderr}")
 
 
 class CodeqlLanguageTests(unittest.TestCase):
@@ -370,6 +410,9 @@ class CodeqlPlanIsolationTests(unittest.TestCase):
         # Regression guard: the plan scripts ran with the pull request checkout first on
         # sys.path, so a root json.py (or a module ci-kit imports) could rewrite the plan.
         shadows = {f"{name}.py": SHADOW for name in ("json", "subprocess", "tempfile", "re", "yaml", "jsonschema")}
+        # Nor may the consumer's Node.js files reach the generated step.
+        shadows["package.json"] = '{"type": "module"}\n'
+        shadows["node_modules/fs/index.js"] = "throw new Error('shadow');\n"
         repo, base_sha = pull_request_repo(["python"], {"app.py": "1\n"}, [], {"app.py": "1\n", **shadows})
         for label, cwd in (("configured directory", None), ("checkout as working directory", repo)):
             with self.subTest(label):

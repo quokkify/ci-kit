@@ -129,7 +129,7 @@ Java/q4j test automation is a separate template, [quokkify/java-test-automation-
 
 ### Preview CI decisions locally
 
-The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning that never changes a job result.
+The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs with a TypeScript copy of the same rules, and a difference is reported as a warning that never changes a job result.
 
 The command names come from `ci-kit --help`; the purposes come from this documentation and the code.
 
@@ -166,7 +166,7 @@ Supported names are `actions`, `c-cpp`, `csharp`, `go`, `java-kotlin`, `javascri
 
 On pull requests the derived list is the union of the modules declared by the pull request and by its base commit, so deleting a module's `.copier-answers.<module>.yml` in a pull request does not stop CodeQL from analyzing that language. The base commit's module files are read with git and planned by the pinned ci-kit; if the base commit cannot be read, the `plan` job fails instead of planning from the pull request alone. A language that only the base commit declares is skipped, with a notice, only when the pull request leaves no file that CodeQL would read for it: any file type its extractor accepts (for example `.cjs`, `.mts`, `.pyw` or `.jsp`) or an extension-less `node`/`python` script counts as source. The skip exists only so that removing a module together with all of its code stays mergeable, since CodeQL fails a language without source; when in doubt the language is analyzed. The planning scripts run with Python's isolated mode outside the checkout, so modules committed in the pull request cannot replace the ones they import. Pushes, schedules and manual runs plan from the checked-out commit only. An explicit `codeql_languages` list is used as is.
 
-With ci-kit installed, preview the ordered JSON array from a checkout using the same command as the automatic comparison step.
+With ci-kit installed, preview the ordered JSON array from a checkout.
 
 ```sh
 ci-kit codeql-languages --repo .
@@ -174,7 +174,7 @@ ci-kit codeql-languages --repo .
 
 For a pull request append `--base FULL_BASE_SHA` using the exact base commit available locally. The command inspects module filenames and the current Git index. It does not fetch the base. An invalid or missing requested commit returns 2 without a decision. For local replay of an explicit list, use `--override '["actions","go"]'`.
 
-The reusable workflow still selects the matrix inline. Automatic runs compare its output with the CLI from the installed toolkit. A difference, a timeout or an older toolkit without this command produces a warning. The comparison never supplies the matrix. Explicit overrides skip the comparison, checkout and installation.
+The reusable workflow still selects the matrix inline. Automatic runs also select the languages with a script generated from the TypeScript rules of this command, which runs on the Node.js of the runner image. A difference, a failure or a timeout of the script produces a `CodeQL shadow` warning. The script never supplies the matrix and cannot fail the job. Explicit overrides skip the comparison, checkout and installation.
 
 ### Preview a PR contract locally
 

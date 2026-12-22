@@ -83,6 +83,26 @@ def missing_object(repo: Path) -> dict[str, str]:
     return values
 
 
+def unfetched_object(repo: Path) -> dict[str, str]:
+    """A partial clone that lacks the object of a script, which its promisor remote has."""
+    values = checkout(repo, base=("python",), files={"job": "#!/usr/bin/env python3\n"})
+    git(repo, "clone", "-q", "--bare", "--no-hardlinks", ".", "promisor.git")
+    for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        git(repo / "promisor.git", "config", key, "true")
+    git(repo, "remote", "add", "origin", (repo / "promisor.git").as_uri())
+    git(repo, "config", "remote.origin.promisor", "true")
+    git(repo, "config", "extensions.partialClone", "origin")
+    oid = git(repo, "rev-parse", "HEAD:job")
+    (repo / ".git/objects" / oid[:2] / oid[2:]).unlink()
+    return values
+
+
+def looped_modules(repo: Path) -> None:
+    """A link to itself cannot be read by anyone, so this holds for root too."""
+    (repo / ".ci").mkdir()
+    (repo / ".ci/modules").symlink_to("modules")
+
+
 def plain(repo: Path, files: dict[str, str]) -> None:
     write(repo, files)
 
@@ -165,6 +185,11 @@ CASES = [
     Case("empty override selects automatically", (*BASE, "--override", " [] "), partial(checkout, files={"a.py": ""})),
     Case("empty object as override of a checkout", (*REPO, "--override", "{}"), checkout),
     Case("index entry without its object", BASE, missing_object, "Index entry without its object"),
+    Case("module directory that cannot be read", REPO, looped_modules, "Module directory that cannot be read"),
+    Case("file in place of the module directory", REPO, partial(plain, files={".ci": ""})),
+    # The compared file makes a fresh fixture for TypeScript, without what Python has fetched.
+    Case("object that a partial clone lacks", BASE, unfetched_object, "Object that a partial clone lacks",
+         files=("job",)),
     Case("override that is not UTF-8", ("--override", '["\udcff"]'), partial(plain, files={}),
          "Arguments that are not UTF-8"),
 ]
