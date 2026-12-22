@@ -161,6 +161,85 @@ SHADOWS = []
         self.assertIn("FileNotFoundError", output)
         self.assertIn("java-build-tool: 2 cases, 1 mismatches\n", output)
 
+    def file_fixtures(self, difference="", code=None, files=("log", "new")):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text(f"""from compare_commands import Case
+
+def build(repo):
+    (repo / "pom.xml").touch()
+    (repo / "log").write_text("start\\n")
+
+CASES = [Case("case", ("--repo", "{{repo}}", "--format", "json"), build, {difference!r}, files={files!r},
+              env={{"EXTRA": "from the case"}}, code={code!r}),
+         Case("plain", ("--repo", "{{repo}}"), build)]
+SHADOWS = []
+""", encoding="utf-8")
+        options["name"] = "java-build-tool"
+        return options
+
+    def writer(self, body, code="result.returncode"):
+        """A reference or candidate that answers like the Python CLI and then changes the fixture."""
+        return (HELP + "import os, pathlib, subprocess\n"
+                'result = subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]], capture_output=True)\n'
+                "sys.stdout.buffer.write(result.stdout)\n"
+                'repo = pathlib.Path(sys.argv[sys.argv.index("--repo") + 1])\n'
+                'log, new = repo / "log", repo / "new"\n'
+                f"if 'json' in sys.argv:\n    {body}\nraise SystemExit({code})\n")
+
+    def use_reference(self, source):
+        path = self.directory / "reference.py"
+        path.write_text(source, encoding="utf-8")
+        self.addCleanup(setattr, compare_commands, "REFERENCE", compare_commands.REFERENCE)
+        compare_commands.REFERENCE = [sys.executable, str(path)]
+
+    def test_files_and_environment_are_compared_in_a_fresh_fixture(self):
+        append = 'log.open("a").write(os.environ["EXTRA"]); new.write_text("made")'
+        self.use_reference(self.writer(append))
+        options = self.file_fixtures()
+        self.assertEqual(self.run_compare(self.stub(self.writer(append)), **options)[0], [])
+        for name, body in (
+            ("another byte", 'log.open("a").write("from the casE"); new.write_text("made")'),
+            ("not created", 'log.open("a").write(os.environ["EXTRA"])'),
+        ):
+            with self.subTest(name):
+                failures, output = self.run_compare(self.stub(self.writer(body)), **options)
+                self.assertEqual(failures, ["java-build-tool/case"])
+                self.assertIn("files", output)
+
+    def test_an_empty_file_is_not_a_missing_one(self):
+        self.use_reference(self.writer("new.touch()"))
+        options = self.file_fixtures()
+        failures, output = self.run_compare(self.stub(self.writer("pass")), **options)
+        self.assertEqual(failures, ["java-build-tool/case"])
+        self.assertIn("files", output)
+
+    def test_a_path_that_the_reference_does_not_have_is_a_problem(self):
+        self.use_reference(self.writer("pass"))
+        options = self.file_fixtures(files=("lgo",))
+        failures, output = self.run_compare(self.stub(self.writer('log.write_text("other")')), **options)
+        self.assertEqual(failures, ["java-build-tool/case"])
+        self.assertIn("none of the files", output)
+
+    def test_files_are_compared_for_a_case_with_a_difference(self):
+        append = 'log.open("a").write("x")'
+        self.use_reference(self.writer(append))
+        options = self.file_fixtures("Stated")
+        self.assertEqual(self.run_compare(self.stub(self.writer(append + '; print("other")')), **options)[0], [])
+        failures, output = self.run_compare(self.stub(self.writer('print("other")')), **options)
+        self.assertEqual(failures, ["java-build-tool/case"])
+        self.assertIn("files", output)
+
+    def test_a_candidate_with_another_exit_code_than_the_named_one_fails(self):
+        def exits(code):
+            return f'{code} if "json" in sys.argv else result.returncode'
+
+        self.use_reference(self.writer("pass", code=exits(1)))
+        options = self.file_fixtures("Stated", code=1)
+        self.assertEqual(self.run_compare(self.stub(self.writer('print("other")', code=exits(1))), **options)[0], [])
+        failures, output = self.run_compare(self.stub(self.writer('print("other")', code=exits(0))), **options)
+        self.assertEqual(failures, ["java-build-tool/case"])
+        self.assertIn("exit code 0 instead of 1", output)
+
     def test_a_registered_command_without_fixtures_fails_a_full_run(self):
         listing = "Commands:\\n  junit\\n  java-build-tool [options]  Preview\\n  other [options]\\n  help [command]"
         candidate = self.stub(f"""import subprocess, sys

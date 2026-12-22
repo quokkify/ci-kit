@@ -5,6 +5,7 @@ import { nodePackageManager } from "./node-package-manager.js";
 import { prContract } from "./pr-contract.js";
 
 export * from "./decision.js";
+export * from "./gate.js";
 export { codeqlLanguages, javaBuildTool };
 
 export const decisionCommands: readonly DecisionCommand[] = [
