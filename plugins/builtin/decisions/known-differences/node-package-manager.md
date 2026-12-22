@@ -4,9 +4,9 @@ The workflow reads the project with Node.js `require()` and then hands it to
 Corepack 0.37.0, which uses the `semver` library. The TypeScript command lets
 Node.js resolve the manifest, parses it with `JSON.parse` and compares versions
 with `semver`, where the Python command emulates both. It never loads a file of
-the project as a module. In each case below the
-TypeScript result is the one the workflow's tools give, checked with Corepack
-0.37.0 on Node.js 22.
+the project as a module. In each case below,
+except in the section on the path of a repository, the TypeScript result is the
+one the workflow's tools give, checked with Corepack 0.37.0 on Node.js 22.
 
 ## A packageManager object or array beside devEngines
 
@@ -52,7 +52,9 @@ exit with 1.
 
 Unless the project uses classic Yarn, its own `package.json` must load with
 `require()`. Node.js refuses a `name` or `type` that is not a string with
-`Invalid package config`. Python does not check them and answers.
+`Invalid package config`. It also refuses an empty `name` together with
+`exports`: `Package subpath ... is not defined by "exports"`. Python does not
+check any of these and answers, where the workflow fails.
 
 ## A very long number
 

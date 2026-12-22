@@ -293,7 +293,7 @@ for (const target of ["code.js", "code"]) {
     }
     assert.equal(globalThis.ciKitRan, undefined, "the linked file ran");
     assert.ok(failure instanceof DecisionError, String(failure));
-    assert.ok(failure.message.startsWith(`SyntaxError: ${repo}/${target}: `), failure.message);
+    assert.ok(failure.message.startsWith(`SyntaxError: ${repo}/package.json: `), failure.message);
   });
 }
 
@@ -326,4 +326,19 @@ test("node-package-manager: a linked manifest of another type is read as JSON", 
   const repo = await directory(t, { "pnpm-lock.yaml": "", "manifest.txt": PIN_PNPM });
   await symlink("manifest.txt", join(repo, "package.json"));
   assert.equal(decide(repo).value.version, "9.1.2");
+});
+
+// Regression guard: "exports" can make resolve() return another file of the project.
+test("node-package-manager: reads package.json itself, not what exports points it to", async t => {
+  const repo = await directory(t, {
+    "pnpm-lock.yaml": "", "other.json": "{}",
+    "package.json": '{"name":"","exports":{"./*":"./other.json"},"packageManager":"pnpm@9.1.2"}',
+  });
+  assert.equal(decide(repo).value.version, "9.1.2");
+});
+
+test("node-package-manager: an error of Node's own checks keeps Node's words", async t => {
+  const repo = await project(t, ["pnpm-lock.yaml"], '{"exports":{"a":1,},"packageManager":"pnpm@9.1.2"}');
+  assert.throws(() => decide(repo),
+    fails(1, "SyntaxError: Expected double-quoted property name in JSON at position 7 (line 1 column 8)"));
 });

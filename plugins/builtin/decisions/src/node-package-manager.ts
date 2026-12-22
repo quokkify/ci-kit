@@ -68,14 +68,18 @@ function ownManifest(path: string): Manifest {
   if (!existsSync(path)) throw new DecisionError(`Cannot find module '${path}'`);
   // resolve() would accept package.json/index.js.
   if (!isFile(path)) throw new DecisionError(`Invalid package config ${path}.`);
-  let file = path;
+  let named = "";
   try {
-    file = createRequire(path).resolve(path);
-    return JSON.parse(readFileSync(file, "utf8").replace(/^\ufeff/, "")) as Manifest;
+    // For Node's checks only: "exports" can make it return another file, which must not be read.
+    createRequire(path).resolve(path);
+    const text = readFileSync(path, "utf8").replace(/^\ufeff/, "");
+    // Node names the file when this parse fails, not when its own checks do.
+    named = `${path}: `;
+    return JSON.parse(text) as Manifest;
   } catch (error) {
     const { name, message } = error as Error;
     const line = message.split("\n", 1)[0]!;
-    throw new DecisionError(name === "SyntaxError" ? `SyntaxError: ${file}: ${line}` : line);
+    throw new DecisionError(name === "SyntaxError" ? `SyntaxError: ${named}${line}` : line);
   }
 }
 
