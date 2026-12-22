@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript 5.9.3, Node.js 24 or later, commander 14.0.2, `node --test`, Python `unittest`. No new dependency.
 
-**Spec:** [CLI decisions](../../decisions/cli-platform.md#how-the-migration-works) and [roadmap item T2](2026-12-16-cli-next-steps-roadmap.md#t2--gate-then-plan).
+**Spec:** [CLI decisions](../../decisions/cli-platform.md#how-the-migration-works) and [roadmap item T2](2026-12-16-cli-next-steps-roadmap.md#t2--gate).
 
 ## What TypeScript buys here
 
@@ -18,7 +18,7 @@ The `gate` job of `validate.yml` runs in every consumer pull request. It checks 
 
 ## Why `plan` is not in this plan
 
-The owner decides first. `plan.py` cannot be deleted after a switch while Copier stays: `add`, `update` and `doctor` need its `build_plan`, and all three render modules with Copier. The other importers are no obstacle. `drift.py` and `scripts/update_copier_fleet.py` use a few small definitions, and `codeql.py` goes away with its own switch.
+The owner chose option A on 22 December 2026. `plan.py` cannot be deleted after a switch while Copier stays: `add`, `update` and `doctor` need its `build_plan`, and all three render modules with Copier. The other importers are no obstacle. `drift.py` and `scripts/update_copier_fleet.py` use a few small definitions, and `codeql.py` goes away with its own switch.
 
 A port has one more risk than `gate`. `plan` reads YAML with PyYAML, which follows YAML 1.1: `yes` is true, `010` is 8 and `1:30` is 90. Another parser could change matrix values. It also needs a schema validator in the bundle, whose error texts differ.
 
@@ -28,7 +28,7 @@ A port has one more risk than `gate`. `plan` reads YAML with PyYAML, which follo
 | **B. Port `plan --no-drift` now**, and move the drift check to a parallel Python job that `gate` also needs | Language jobs should start earlier by most of those 7 to 19 seconds | `build_plan` exists twice until T5. Python needs a new drift-only command, and each run one more job with its own pip installation. A drift finding no longer stops the language jobs. `gate` must learn the new job, or its table loses the codes and links of drift findings |
 | **C. Port all of `plan` now** and call Copier from TypeScript | The workflow calls one TypeScript command | `build_plan` exists twice until T5. The `plan` job still needs Python and Copier, so it saves no time |
 
-**Recommendation: A**, because the [migration rules](../../decisions/cli-platform.md#how-the-migration-works) allow no lasting duplicates. `release` does not depend on `plan`, so T4 can go first. B is worth a second look at T5: it should shorten every consumer's `Validate` run. The roadmap changes after the decision. As written, T3 and T4 wait for all of T2, so leaving `plan` open would block them.
+**Why A:** the [migration rules](../../decisions/cli-platform.md#how-the-migration-works) allow no lasting duplicates, and `release` does not depend on `plan`, so T4 can go first. B is worth a second look at T5: it should shorten every consumer's `Validate` run.
 
 ## Global Constraints
 
