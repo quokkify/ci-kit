@@ -20,12 +20,14 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 # Every release handler of cli.py (test_ci_kit_release_cli, test_release_doctor) and every command body
 # (the three flow suites). The flow suites replace the GitHub client, so test_release_gh runs the real one.
-# The other suites run the declaration loader, the renderer and the rest of the release package.
+# The other suites run the declaration loader, the renderer (test_release_render, test_release_replay) and
+# the rest of the release package.
 # This module is not in the list, so the new environment does not run it again.
 SUITES = (
     "test_ci_kit_release_cli", "test_release_gh", "test_release_config", "test_release_doctor",
     "test_release_files", "test_release_commits", "test_release_prepare", "test_release_version",
     "test_release_flow_back_merge", "test_release_flow_cut_refresh", "test_release_flow_guard_tag",
+    "test_release_render", "test_release_replay",
 )
 LOCK_PYTHON = re.search(
     r"--python-version=(\S+)", (ROOT / "requirements/release.lock").read_text(encoding="utf-8")
@@ -130,23 +132,28 @@ class ReleaseInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr[-6000:])
 
     def test_a_use_of_something_not_installed_fails(self) -> None:
-        handler = ("tools/ci_kit/cli.py", "    def handler(args: argparse.Namespace) -> int:\n", " " * 8)
-        client = ("tools/ci_kit/release/gh.py", '        label = f"gh api {method} {path}"\n', " " * 8)
+        handler = ("tools/ci_kit/cli.py", "    def handler(args: argparse.Namespace) -> int:\n", " " * 8, "test_ci_kit_release_cli")
+        client = ("tools/ci_kit/release/gh.py", '        label = f"gh api {method} {path}"\n', " " * 8, "test_release_gh")
+        renderer = ("scripts/enrich_release_notes.py",
+                    "def _dependency_rows(entry: Entry) -> list[tuple[str, str | None, str]]:\n", " " * 4, "test_release_render")
         cases = {
             "an import": (handler, "import copier", "No module named 'copier'"),
             "an import by name": (handler, 'importlib.import_module("copier")', "No module named 'copier'"),
             "a module run": (handler, 'subprocess.run([sys.executable, "-m", "copier"], check=True)', "No module named copier"),
             "a program run": (handler, 'subprocess.run(["copier", "--version"], check=True)', "copier stub"),
             "an import in the GitHub client": (client, "import copier", "No module named 'copier'"),
+            "an import in the renderer": (renderer, "import copier", "No module named 'copier'"),
         }
-        for label, ((path, marker, indent), line, fragment) in cases.items():
+        for label, ((path, marker, indent, suite), line, fragment) in cases.items():
             with self.subTest(label):
+                # The suite that finds the use; the whole list takes much longer.
+                self.assertIn(suite, SUITES)
                 source = self.checkout / path
                 original = source.read_text(encoding="utf-8")
                 self.assertIn(marker, original)
                 source.write_text(original.replace(marker, f"{marker}{indent}{line}\n"), encoding="utf-8")
                 try:
-                    result = run_suites(self.venv, self.checkout, "--failfast", *SUITES)
+                    result = run_suites(self.venv, self.checkout, "--failfast", suite)
                 finally:
                     source.write_text(original, encoding="utf-8")
                 self.assertNotEqual(result.returncode, 0)

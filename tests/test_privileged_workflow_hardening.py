@@ -262,6 +262,11 @@ class LockHeaderPlaceTests(unittest.TestCase):
                     (root / lock).write_text(f"# coding: utf-7\n{original}", encoding="utf-8")
                     errors = locked_file_errors(root)({lock: source}, "3.15")
                     self.assertTrue(any("first two lines" in error for error in errors), errors)
+                    # Python's text mode reads a lone carriage return as a new line; pip keeps it on line 2.
+                    hidden = original.replace(f"{source}\n", f"{source}\r# coding: utf-7\n", 1)
+                    (root / lock).write_bytes(hidden.encode("utf-8"))
+                    errors = locked_file_errors(root)({lock: source}, "3.15")
+                    self.assertTrue(any("first two lines" in error for error in errors), errors)
 
 
 class ReleaseLockContentTests(unittest.TestCase):

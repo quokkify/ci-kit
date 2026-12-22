@@ -399,7 +399,8 @@ def locked_file_errors(locks: dict[str, str], python_version: str) -> list[str]:
     errors: list[str] = []
     for lock, source in locks.items():
         try:
-            text = (ROOT / lock).read_text()
+            # Bytes, so that a lone carriage return stays on its line as pip reads it.
+            text = (ROOT / lock).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"{lock}: cannot read the lock: {exc}")
             continue
