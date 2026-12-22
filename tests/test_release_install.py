@@ -173,24 +173,33 @@ class ReleaseInstallTests(unittest.TestCase):
             self.assertIn(fragment, result.stderr)
 
     def test_a_package_missing_from_the_lock_fails(self) -> None:
-        self.assert_install_rejects(lambda text: without(text, "rpds-py"), "missing: ['rpds-py']")
+        name = transitive_package()
+        self.assert_install_rejects(lambda text: without(text, name), f"missing: ['{name}']")
 
     def test_a_package_that_nothing_needs_fails(self) -> None:
         fleet = (ROOT / "requirements/fleet.lock").read_text(encoding="utf-8")
-        self.assert_install_rejects(lambda text: text + block(fleet, "colorama"), "not needed: ['colorama']")
+        self.assert_install_rejects(lambda text: text + block(fleet, "copier"), "not needed: ['copier']")
 
     def test_a_package_only_in_the_build_lock_fails(self) -> None:
         fleet = (ROOT / "requirements/fleet.lock").read_text(encoding="utf-8")
         self.assert_install_rejects(
-            lambda text: text + block(fleet, "colorama"), "not needed: ['colorama']", "fleet-build.lock"
+            lambda text: text + block(fleet, "copier"), "not needed: ['copier']", "fleet-build.lock"
         )
 
     def test_a_wrong_hash_fails(self) -> None:
         def change(text: str) -> str:
-            old = block(text, "attrs")
+            old = block(text, transitive_package())
             return text.replace(old, re.sub(r"sha256:[0-9a-f]{64}", "sha256:" + "0" * 64, old))
 
         self.assert_install_rejects(change, "DO NOT MATCH THE HASHES")
+
+
+def transitive_package() -> str:
+    """Return a package that release.lock holds and release.in does not name."""
+    requirements = ROOT / "requirements"
+    pinned = {pin.partition("==")[0].lower() for pin in (requirements / "release.in").read_text(encoding="utf-8").split()}
+    locked = re.findall(r"(?m)^([\w.-]+)==", (requirements / "release.lock").read_text(encoding="utf-8"))
+    return next(name for name in locked if name not in pinned)
 
 
 def block(lock: str, name: str) -> str:

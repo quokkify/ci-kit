@@ -257,15 +257,19 @@ class LockHeaderPlaceTests(unittest.TestCase):
             shutil.copytree(ROOT / "requirements", root / "requirements")
             for lock, source in ALL_LOCKS.items():
                 with self.subTest(lock=lock):
-                    self.assertEqual(locked_file_errors(ROOT)({lock: source}, "3.15"), [])
                     original = (root / lock).read_text(encoding="utf-8")
+                    python = next(
+                        option.partition("=")[2] for option in lock_header_command(original)
+                        if option.startswith("--python-version=")
+                    )
+                    self.assertEqual(locked_file_errors(ROOT)({lock: source}, python), [])
                     (root / lock).write_text(f"# coding: utf-7\n{original}", encoding="utf-8")
-                    errors = locked_file_errors(root)({lock: source}, "3.15")
+                    errors = locked_file_errors(root)({lock: source}, python)
                     self.assertTrue(any("first two lines" in error for error in errors), errors)
                     # Python's text mode reads a lone carriage return as a new line; pip keeps it on line 2.
                     hidden = original.replace(f"{source}\n", f"{source}\r# coding: utf-7\n", 1)
                     (root / lock).write_bytes(hidden.encode("utf-8"))
-                    errors = locked_file_errors(root)({lock: source}, "3.15")
+                    errors = locked_file_errors(root)({lock: source}, python)
                     self.assertTrue(any("first two lines" in error for error in errors), errors)
 
 
@@ -280,6 +284,9 @@ class ReleaseLockContentTests(unittest.TestCase):
         self.root = Path(directory.name)
         shutil.copytree(ROOT / "requirements", self.root / "requirements")
         shutil.copyfile(ROOT / "pyproject.toml", self.root / "pyproject.toml")
+        # Renovate moves the versions, so the cases take them from the files.
+        self.pin = (ROOT / "requirements/release.in").read_text(encoding="utf-8").split()[0]
+        self.name, _, self.version = self.pin.partition("==")
 
     def edit(self, path: str, old: str, new: str) -> None:
         text = (self.root / path).read_text(encoding="utf-8")
@@ -310,20 +317,25 @@ class ReleaseLockContentTests(unittest.TestCase):
 
     def test_a_changed_block_is_rejected(self) -> None:
         original = (self.root / "requirements/release.lock").read_text(encoding="utf-8")
-        digest = re.search(r"attrs==26\.1\.0 \\\n    --hash=sha256:([0-9a-f]{64})", original).group(1)
-        for label, old, new in (("hash", digest, "0" * 64), ("version", "attrs==26.1.0", "attrs==26.0.0"),
-                                ("marker", "attrs==26.1.0", "attrs==26.1.0 ; sys_platform == 'win32'")):
+        block = re.search(r"(?m)^([\w.-]+)==([^\s;\\]+).*\n\s+--hash=sha256:([0-9a-f]{64})", original)
+        name, version, digest = block.groups()
+        pin = f"{name}=={version}"
+        for label, old, new in (("hash", digest, "0" * 64), ("version", pin, f"{pin}.post1"),
+                                ("marker", pin, f"{pin} ; sys_platform == 'win32'")):
             with self.subTest(label):
                 (self.root / "requirements/release.lock").write_text(original.replace(old, new, 1), encoding="utf-8")
-                self.assert_rejected("attrs==26.")
+                self.assert_rejected(f"{name}=={version}")
 
     def test_release_in_pins_the_runtime_dependencies_without_copier(self) -> None:
+        dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
+        copier = next(pin for pin in dependencies if pin.startswith("copier=="))
+        other = f"{self.pin}.post1"
         cases = {
-            "differs from pyproject": ("pyproject.toml", "PyYAML==6.0.4", "PyYAML==6.0.3"),
-            "differs in release.in": ("requirements/release.in", "PyYAML==6.0.4", "PyYAML==6.0.3"),
-            "missing": ("requirements/release.in", "PyYAML==6.0.4\n", ""),
+            "differs from pyproject": ("pyproject.toml", self.pin, other),
+            "differs in release.in": ("requirements/release.in", self.pin, other),
+            "missing": ("requirements/release.in", f"{self.pin}\n", ""),
             "a new dependency": ("pyproject.toml", '"copier==', '"requests==2.0.0",\n    "copier=='),
-            "Copier": ("requirements/release.in", "PyYAML", "copier==9.19.1\nPyYAML"),
+            "Copier": ("requirements/release.in", self.pin, f"{copier}\n{self.pin}"),
         }
         for label, (path, old, new) in cases.items():
             with self.subTest(label):
@@ -333,8 +345,9 @@ class ReleaseLockContentTests(unittest.TestCase):
                 (self.root / path).write_text(original, encoding="utf-8")
 
     def test_a_pin_absent_from_the_lock_is_rejected(self) -> None:
-        self.edit("requirements/release.lock", "pyyaml==6.0.4", "pyyaml==6.0.3")
-        self.assert_rejected("does not contain pyyaml==6.0.4")
+        locked = f"{self.name.lower()}=={self.version}"
+        self.edit("requirements/release.lock", locked, f"{locked}.post1")
+        self.assert_rejected(f"does not contain {locked}")
 
 
 class ReleaseFleetSecretTests(unittest.TestCase):
