@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@quokkify/ci-core": "workspace:*",
+    "@quokkify/ci-plugin-decisions": "workspace:*",
     "@quokkify/ci-plugin-junit": "workspace:*",
     "@quokkify/ci-provider-github": "workspace:*",
     "commander": "14.0.2"

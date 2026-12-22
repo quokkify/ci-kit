@@ -31,6 +31,9 @@ importers:
       '@quokkify/ci-core':
         specifier: workspace:*
         version: link:../core
+      '@quokkify/ci-plugin-decisions':
+        specifier: workspace:*
+        version: link:../../plugins/builtin/decisions
       '@quokkify/ci-plugin-junit':
         specifier: workspace:*
         version: link:../../plugins/builtin/junit
@@ -52,6 +55,12 @@ importers:
         version: 5.9.3
 
   packages/plugin-api: {}
+
+  plugins/builtin/decisions:
+    dependencies:
+      '@quokkify/ci-plugin-api':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-api
 
   plugins/builtin/junit:
     dependencies:

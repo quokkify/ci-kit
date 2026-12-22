@@ -28,6 +28,8 @@ export interface Success {
   /** Plain data only. The host snapshots and freezes it before reporting. */
   readonly payload: unknown;
   readonly warnings?: readonly string[];
+  /** The command ran and its check failed: reports are rendered, the exit code is 1. */
+  readonly failed?: boolean;
 }
 
 export interface Failure {

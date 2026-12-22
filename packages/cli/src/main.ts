@@ -1,7 +1,9 @@
 import { Command, CommanderError, Option } from "commander";
 import { register, run } from "@quokkify/ci-core";
+import { decisionCommands } from "@quokkify/ci-plugin-decisions";
 import { junitEnvironment, junitPlugin } from "@quokkify/ci-plugin-junit";
 import { appendReport } from "@quokkify/ci-provider-github";
+import { addDecisions } from "./decisions.js";
 import { versionLine } from "./version.js";
 
 interface Options {
@@ -57,15 +59,16 @@ cli.command("junit").command("summary")
   .option("--paths <patterns>", "Newline-separated workspace-relative patterns")
   .option("--fail-on-missing", "Reject empty matches")
   .action(summary);
+addDecisions(cli, decisionCommands);
 
 try {
   await cli.parseAsync();
 } catch (error) {
   if (error instanceof CommanderError) {
     process.exitCode = error.exitCode === 0 ? 0 : 2;
-    if (process.exitCode) console.error("Invalid arguments. See junit summary --help");
+    if (process.exitCode) console.error("Invalid arguments. See --help");
   } else {
-    console.error("Could not complete JUnit summary");
+    console.error("Could not complete the command");
     process.exitCode = 1;
   }
 }

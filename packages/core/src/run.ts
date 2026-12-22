@@ -44,8 +44,11 @@ function checkedOutcome(value: Outcome, expected: string): Outcome {
     return Object.freeze({ ok: false, code: value.code, message: value.message });
   }
   if (value.ok !== true || value.kind !== expected) throw new Error('Invalid outcome');
-  const success = { ok: true, kind: expected, payload: snapshot(value.payload) } as const;
-  const { warnings } = value;
+  const { warnings, failed } = value;
+  if (failed !== undefined && typeof failed !== 'boolean') throw new Error('Invalid failed flag');
+  const success = {
+    ok: true, kind: expected, payload: snapshot(value.payload), ...(failed === undefined ? {} : { failed }),
+  } as const;
   if (warnings === undefined) return Object.freeze(success);
   if (!Array.isArray(warnings) || !warnings.every(item => typeof item === 'string')) {
     throw new Error('Invalid warnings');
@@ -82,7 +85,7 @@ export async function run(request: Request, registry: Registry): Promise<RunResu
 
   const outputs = new Map<string, string>();
   const failedReporters: string[] = [];
-  let exitCode: 0 | 1 = 0;
+  let exitCode: 0 | 1 = outcome.failed ? 1 : 0;
   for (const [reporter, required] of selected) {
     try {
       const text = reporter.render(outcome);

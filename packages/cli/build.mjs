@@ -23,5 +23,5 @@ await build({
   charset: "utf8",
   platform: "node",
   target: "node24",
-  banner: { js: `import { createRequire } from "node:module"; const require = createRequire(import.meta.url);` },
+  banner: { js: `import { createRequire as bundleRequire } from "node:module"; const require = bundleRequire(import.meta.url);` },
 });
