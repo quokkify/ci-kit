@@ -284,8 +284,8 @@ jobs:
           // source: plugins/builtin/decisions/src/codeql-languages.ts
           // source: plugins/builtin/decisions/src/decision.ts
           // source: scripts/render-workflow-steps.mjs
-          // sources sha256: f49759ff20a62276ad3a9bcd33aa0da37f458f47b1fbcfd29ac6a2c18f8806f1
-          // script sha256: 78e3ec9133f4828e434e1eee5bb8060ccf91ba2bf9ba7c9ead08c275c5e9d08d
+          // sources sha256: df029198168e9b3e6c0a0525b37c1036b9dc8ed799858c3fa016c3baf43ebe70
+          // script sha256: 8db4033ddd72832a694e40992e1730aef6c39bcd57dfe531552617a73707e75a
           "use strict";
 
           // plugins/builtin/decisions/src/codeql-languages-workflow.ts
@@ -392,7 +392,7 @@ jobs:
             const lines = [];
             let position = 0;
             while (position < data.length) {
-              const headerEnd = data.indexOf("\n", position);
+              const headerEnd = position + data.subarray(position).indexOf("\n");
               const size = Number(data.toString("latin1", position, headerEnd).split(" ")[2]);
               if (!Number.isInteger(size)) throw new Error("Missing object");
               const content = data.subarray(headerEnd + 1, headerEnd + 1 + size);

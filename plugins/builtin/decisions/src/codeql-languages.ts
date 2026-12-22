@@ -107,7 +107,8 @@ function shebangLines(repo: string, entries: readonly Entry[]): string[] {
   const lines: string[] = [];
   let position = 0;
   while (position < data.length) {
-    const headerEnd = data.indexOf("\n", position);
+    // Not data.indexOf("\n", position): Node.js caps that offset at 2^31 - 1 bytes.
+    const headerEnd = position + data.subarray(position).indexOf("\n");
     const size = Number(data.toString("latin1", position, headerEnd).split(" ")[2]);
     if (!Number.isInteger(size)) throw new Error("Missing object");
     const content = data.subarray(headerEnd + 1, headerEnd + 1 + size);

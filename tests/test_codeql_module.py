@@ -179,6 +179,26 @@ def pull_request_repo(base: list[str], base_files: dict[str, str], head: list[st
     return repo, base_sha
 
 
+def exact_pull_request_repo(
+    base: dict[str, str], head: dict[str, str], executable: tuple[str, ...] = (),
+) -> tuple[Path, str]:
+    """A pull request whose two commits hold exactly these files, so that a module can have one of its two files."""
+    repo = mkdtemp("codeql-exact-")
+    git(repo, "init", "-q", "-b", "main")
+    shas = []
+    for state in (base, head):
+        git(repo, "rm", "-rfq", "--ignore-unmatch", ".")
+        for name, content in state.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(content)
+            if name in executable:
+                (repo / name).chmod(0o755)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "state")
+        shas.append(git(repo, "rev-parse", "HEAD"))
+    return repo, shas[0]
+
+
 def planned_languages(
     repo: Path, event: str, base_sha: str, cwd: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str] | None]:
@@ -492,6 +512,33 @@ class CodeqlSourceDetectionTests(unittest.TestCase):
             for name in names:
                 with self.subTest(file=name):
                     self.assertEqual(self.languages_for([module], {f"src/{name}": "x\n"}), ["actions", expected[module]])
+
+    def test_every_selection_rule(self) -> None:
+        # One input for each rule that could drop a language without a failure, or fail a sound checkout.
+        answers = {".copier-answers.python.yml": "module: python\n"}
+        declaration = {".ci/modules/python.yml": "schema_version: 1\n"}
+        node = {".ci/modules/node.yml": "schema_version: 1\n"}
+        script = "#!/usr/bin/env python3\n"
+        python, javascript = ["actions", "python"], ["actions", "javascript-typescript"]
+        cases = (
+            # Without a `.ci` directory, which also is how most checkouts without modules look.
+            ("head with the answers file only", {}, answers, (), python),
+            ("head with the declaration only", {}, declaration, (), python),
+            ("base with the answers file only", answers, {"a.py": ""}, (), python),
+            ("base with the declaration only", declaration, {"a.py": ""}, (), python),
+            ("file where `.ci` belongs", {}, {**answers, ".ci": ""}, (), python),
+            ("executable script", declaration, {"job": script}, ("job",), python),
+            ("nodejs script", node, {"job": "#!/usr/bin/nodejs\n"}, (), javascript),
+            ("script named .job", declaration, {".job": script}, (), python),
+            ("script named ..job", declaration, {"..job": script}, (), python),
+            # More than the 1 MiB that Node.js reads from a process by default.
+            ("large script", declaration, {"job": script + "#" * (2 << 20)}, (), python),
+        )
+        for label, base, head, executable, expected in cases:
+            with self.subTest(label):
+                repo, base_sha = exact_pull_request_repo(base, head, executable)
+                result, languages = planned_languages(repo, "pull_request", base_sha)
+                self.assertEqual(languages, expected, result.stdout + result.stderr)
 
     def test_interpreter_scripts_without_extension_count_as_source(self) -> None:
         for module, line, language in (

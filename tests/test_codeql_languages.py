@@ -146,6 +146,40 @@ class GeneratedSelectionTests(unittest.TestCase):
                     result, outputs = run_generated(self.repo, event, base_sha)
                     self.assertEqual(outputs, {"languages": '["actions"]'}, result.stdout + result.stderr)
 
+    def test_a_missing_checkout_is_refused(self):
+        for workspace in (mkdtemp("no-checkout-") / "missing", self.repo / "app.py"):
+            with self.subTest(workspace=workspace.name):
+                self.assert_refused(*run_generated(workspace))
+
+    def script_repo(self):
+        """A pull request that removes the Python module and leaves only a script."""
+        return pull_request_repo(["python"], {}, [], {"job": "#!/usr/bin/env python3\n"})
+
+    def test_an_index_entry_without_its_object_is_refused(self):
+        repo, sha = pull_request_repo(["python"], {}, [], {})
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{'1' * 40},job")
+        self.assert_refused(*run_generated(repo, "pull_request", sha))
+
+    def test_an_index_that_cannot_be_read_is_refused(self):
+        repo, sha = self.script_repo()
+        (repo / ".git/index").write_bytes(b"not an index")
+        self.assert_refused(*run_generated(repo, "pull_request", sha))
+
+    def test_a_partial_clone_downloads_no_object(self):
+        repo, sha = self.script_repo()
+        promisor = mkdtemp("codeql-promisor-") / "promisor.git"
+        git(repo, "clone", "-q", "--bare", "--no-hardlinks", ".", str(promisor))
+        for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+            git(promisor, "config", key, "true")
+        git(repo, "remote", "add", "origin", promisor.as_uri())
+        git(repo, "config", "remote.origin.promisor", "true")
+        git(repo, "config", "extensions.partialClone", "origin")
+        oid = git(repo, "rev-parse", "HEAD:job")
+        script = repo / ".git/objects" / oid[:2] / oid[2:]
+        script.unlink()
+        self.assert_refused(*run_generated(repo, "pull_request", sha))
+        self.assertFalse(script.exists())
+
     def test_an_unknown_event_is_refused(self):
         self.assert_refused(*run_generated(self.repo, "", self.sha))
 
