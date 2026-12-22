@@ -31,7 +31,7 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 
 - **Track P:** P1, P2 and P3 are done. ci-kit 5.1.0 and 5.2.0 are released. P4 and P5 continue as track T items.
 - **Track C:** C0–C3 are done. The shadow step of C4 is merged in `path-of-exile-starter`, and C4 is collecting runs.
-- **Track T:** T0 is done (#680). The four T1 ports are in `dev` (#716, #719, #720, #721), and `pr-contract.yml` is generated from TypeScript (#722). The other T1 switches wait for the first CLI release. T2 is in progress.
+- **Track T:** T0 is done (#680). The four T1 ports are in `dev` (#716, #719, #720, #721), and `pr-contract.yml` is generated from TypeScript (#722). The other T1 switches wait for the first CLI release, and `codeql-languages` also for its two release cycles. T2 is in progress.
 
 ## Order at a glance
 
@@ -40,8 +40,8 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 | T0 · Bring the pilot into `dev`          | T     | now                                                                 | everything            |
 | T1 · Read-only commands                  | T     | plan now, merge after T0                                            | C items               |
 | T2 · `gate`                              | T     | after the T1 ports merge                                            | C items               |
-| T3 · Assess the helper scripts           | T     | after T2 merges                                                     | T4                    |
-| T4 · `release`                           | T     | after T2 merges and a rehearsal in `ci-kit-sandbox-release`         | T3                    |
+| T3 · Assess the helper scripts           | T     | after the T2 port merges                                            | T4                    |
+| T4 · `release`                           | T     | after the T2 port merges and a rehearsal in `ci-kit-sandbox-release` | T3                    |
 | T5 · Decide on Copier and `plan`         | T     | after T4                                                            | —                     |
 | P1 · Release ci-kit                      | P     | now (owner)                                                         | everything            |
 | P2 · Java build tool                     | P     | now                                                                 | C items               |
@@ -83,7 +83,7 @@ Every item follows the [migration rules](../../decisions/cli-platform.md#how-the
 **Work:** port `node-package-manager`, `java-build-tool`, `codeql-languages` and `pr-contract`. The wave gets its own plan in `docs/superpowers/plans/`.
 
 - `node-package-manager` replaces the hand-ported node-semver code with the library itself.
-- `pr-contract` generates its workflow from the TypeScript rules instead of the Python module. #702 is not merged. It is closed when the replacement reaches `dev`.
+- `pr-contract` generates its workflow from the TypeScript rules instead of the Python module. #722 did this, and #702 is closed.
 - The gate of two release cycles without a difference stays for the switches of `codeql-languages` and `pr-contract`, because they change what consumers run. It does not apply to `java-build-tool` and `node-package-manager`, which no consumer workflow calls.
 
 **Exit:** each command matches its Python version on every fixture, runs in shadow in ci-kit's CI, and has an open switch pull request.
@@ -274,6 +274,4 @@ The owner chooses one of two outcomes:
 
 ## Open records
 
-- #680 moves its packages to `dev` (T0).
 - #681 stays Draft and feeds T5. #685 stays Draft as a record.
-- #702 stays Draft until its TypeScript replacement reaches `dev`, and is closed then.

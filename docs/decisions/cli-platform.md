@@ -10,8 +10,8 @@ The JUnit canary approved on 16 December keeps running in the background: one ES
 - **Shadow, then switch.** A new command first runs in ci-kit's own CI next to the Python one. The switch is a separate pull request, and the owner merges it.
 - **No lasting duplicates.** The Python version is deleted after its command switches, not before.
 - **Stop when it does not pay.** If TypeScript simplifies nothing, or parity does not hold, the pull request says so and proposes what to do instead.
-- **Release moves last** of the CLI commands, after a rehearsal in `ci-kit-sandbox-release`.
-- **Copier stays for now.** `add`, `update`, `drift` and the fleet scripts that work through Copier are not ported. Copier's future is decided separately at the end.
+- **Release moves after the other CLI commands, except `plan`**, and after a rehearsal in `ci-kit-sandbox-release`.
+- **Copier stays for now.** `add`, `update`, `drift` and the fleet scripts that work through Copier are not ported. Copier's future is decided separately at the end. `plan` and `doctor` wait for that decision, because they check drift through Copier.
 - **Consumers see no new requirement.** They need no `package.json`. The `ci-kit` name and the Action paths do not change.
 
 ## Current decisions
