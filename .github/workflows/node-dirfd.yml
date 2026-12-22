@@ -3,6 +3,7 @@ name: Node directory-walk research
 on:
   pull_request:
     paths:
+      - "actions/junit-step-summary/junit_step_summary.py"
       - "tests/research/node-dirfd/**"
       - ".github/workflows/node-dirfd.yml"
       - "docs/research/node-dirfd.md"
