@@ -130,12 +130,14 @@ jobs:
       - name: Check the generated workflow steps
         run: node scripts/render-workflow-steps.mjs --check
       # The only required proof of the TypeScript rules that the generated steps run in every consumer.
+      # The JUnit plugin is left out: no generated step runs it, and its tests compare with the XML parser of
+      # one Python version. CLI pilot runs them with that version.
       - name: Test the TypeScript packages
         env:
           TURBO_TELEMETRY_DISABLED: "1"
         run: |
           export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
-          pnpm test
+          pnpm exec turbo run test --filter='!@quokkify/ci-plugin-junit'
 
   unit-tests:
     name: Unit tests (shard ${{ matrix.shard }}/4)

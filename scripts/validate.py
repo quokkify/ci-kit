@@ -735,7 +735,7 @@ def validate_toolkit_workflow_errors(
         )
     typescript_tests = {
         "env": {"TURBO_TELEMETRY_DISABLED": "1"},
-        "run": 'export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"\npnpm test\n',
+        "run": 'export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"\npnpm exec turbo run test --filter=\'!@quokkify/ci-plugin-junit\'\n',
     }
     expected = {
         "lint": {
@@ -1105,6 +1105,7 @@ def validate_toolkit_workflow_negative_probes(path: Path) -> list[str]:
 
     for label, change in (
         ("removed TypeScript tests", {"run": "true"}),
+        ("TypeScript tests of one package", {"run": "pnpm exec turbo run test --filter=@quokkify/ci-kit\n"}),
         ("conditional TypeScript tests", {"if": False}),
         ("TypeScript tests in another environment", {"env": {"NODE_OPTIONS": "--test-only"}}),
     ):
