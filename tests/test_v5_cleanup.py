@@ -43,8 +43,6 @@ EXEMPT = (
     "tests/test_release_parity.py",
     # Asserts that the renderer no longer defines the removed names.
     "tests/test_enrich_release_notes.py",
-    # Asserts that the removed migration flags are refused.
-    "tests/test_migrate_release_flow.py",
 )
 
 
