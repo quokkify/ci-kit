@@ -9,6 +9,10 @@
   },
   "exports": "./dist/index.js",
   "dependencies": {
-    "@quokkify/ci-plugin-api": "workspace:*"
+    "@quokkify/ci-plugin-api": "workspace:*",
+    "semver": "7.8.6"
+  },
+  "devDependencies": {
+    "@types/semver": "7.8.0"
   }
 }
