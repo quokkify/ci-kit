@@ -87,40 +87,37 @@ profile's merge methods. `--allow-unpublished CONTEXT` exempts a required check 
 the published-context preflight; use it for the guard, which first runs on a
 release pull request. Every exempted context must be one of the `--check` values.
 
-```sh
-python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile main --approvals 0 \
-  --check <today's check> --check "Release guard / verify" \
-  --allow-unpublished "Release guard / verify" --revision SHA --dry-run
-```
-
-Then run the same command with `--active` in place of `--dry-run`. `evaluate`
-enforcement is an Enterprise feature, so profiles skip it: a profile requires
-`--dry-run` or `--active`, refuses `--branch`, and a dry run previews the active
-ruleset. `--revision` is needed only when a required check must be preflighted.
+`evaluate` enforcement is an Enterprise feature, so profiles skip it: a profile
+requires `--dry-run` or `--active`, refuses `--branch`, and a dry run previews the
+active ruleset. `--revision` is needed only when a required check must be
+preflighted. Step 3 below shows the `main` command.
 
 ### Move a repository to the release flow
 
-No script does this. Run the steps in order from a ci-kit checkout, with `gh` and
-`GH_TOKEN` set to a repository administrator's token. If the release answers
-still name the Release Please flow, start with
-[CIK-REL-016](errors/CIK-REL-016.md). There is no rollback: fix a release problem
-forward with a hotfix.
+Run the steps in order from a ci-kit checkout, with `gh` and `GH_TOKEN` set to a
+repository administrator's token. A repository whose release answers still name
+the Release Please flow follows [CIK-REL-016](errors/CIK-REL-016.md) instead; only
+the deletion of the old ruleset (step 9) remains for it, because the v4.6.x script
+cannot do that. There is no rollback: fix a release problem forward with a hotfix.
 
 1. Check the workflows on `main`. A `pull_request` or `pull_request_target` filter
    that names `main` must name `dev` too, unless the workflow is meant for `main`
    only (as `release.yml` may be). The `push` filters of `validate.yml`,
    `codeql.yml`, `gitleaks.yml` and `labels.yml` must include `dev`: merge the
    ci-kit template update first.
-2. Read the hand-made ruleset on `main`, if there is one
-   (`gh api repos/OWNER/REPOSITORY/rulesets`, then `.../rulesets/ID`). Its required
-   checks are your `--check` values, one flag each. Stop and change it by hand first if it
-   requires approvals, code-owner review, last-push approval, review thread
-   resolution or checks bound to an App, has rules other than deletion,
-   non-fast-forward, pull request and required checks, or protects a branch other
-   than `main`: the flow rulesets would weaken it.
+2. Read the hand-made rulesets on `main`
+   (`gh api repos/OWNER/REPOSITORY/rulesets`, then `.../rulesets/ID`). Their
+   required checks are your `--check` values, one flag each; with no such ruleset,
+   use the checks that a recent pull request published. Stop and change a ruleset
+   by hand first if it requires approvals, code-owner review, last-push approval,
+   review thread resolution or checks bound to an App, or has rules other than
+   deletion, non-fast-forward, pull request and required checks: the flow rulesets
+   would weaken it. If it also protects other branches, protect those first, then
+   narrow it to `main`. With several rulesets, do this and step 9 for each.
 3. Protect `main`. Run every `reconcile_ruleset.py` command here with `--dry-run`,
-   read the plan, then run it with `--active`. `SHA` is a commit that published the
-   checks: the head of `main`, or the head of a recent pull request.
+   read the plan, then run it again with `--active` in place of `--dry-run`. `SHA`
+   is a commit that published the checks: the head of `main`, or the head of a
+   recent pull request.
 
    ```sh
    python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile main --approvals 0 \
@@ -128,7 +125,9 @@ forward with a hotfix.
      --allow-unpublished "Release guard / verify" --revision SHA --dry-run
    ```
 
-4. Create `dev` from `main`. An existing `dev` must contain every commit of `main`.
+4. Create `dev` from `main`. If `dev` exists, do not create it:
+   `gh api repos/OWNER/REPOSITORY/compare/dev...main --jq .status` must print
+   `behind` or `identical`.
 
    ```sh
    gh api -X POST repos/OWNER/REPOSITORY/git/refs -f ref=refs/heads/dev \
@@ -142,14 +141,18 @@ forward with a hotfix.
      --check <today's check> --revision SHA --dry-run
    ```
 
-6. Set the merge settings.
+6. Set the merge settings. First read the present messages with
+   `gh api repos/OWNER/REPOSITORY --jq '.merge_commit_message, .squash_merge_commit_message'`.
+   Keep `MERGE_MESSAGE` if it is `PR_BODY` or `BLANK`, otherwise use `PR_BODY`.
+   Keep `SQUASH_MESSAGE` if it is `PR_BODY`, `BLANK` or `COMMIT_MESSAGES`,
+   otherwise use `COMMIT_MESSAGES`.
 
    ```sh
    gh api -X PATCH repos/OWNER/REPOSITORY \
      -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=false \
      -F allow_auto_merge=true -F delete_branch_on_merge=true \
-     -f merge_commit_title=PR_TITLE -f merge_commit_message=PR_BODY \
-     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES
+     -f merge_commit_title=PR_TITLE -f merge_commit_message=MERGE_MESSAGE \
+     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=SQUASH_MESSAGE
    ```
 
 7. Make `dev` the default branch, only after `ci-kit/flow/main` is active:
@@ -161,15 +164,21 @@ forward with a hotfix.
    python scripts/reconcile_ruleset.py --repo OWNER/REPOSITORY --profile tags --dry-run
    ```
 
-9. Disable the hand-made ruleset:
+9. Only when all four `ci-kit/flow/*` rulesets are listed as `active`, disable
+   the hand-made ruleset:
    `gh api -X PUT repos/OWNER/REPOSITORY/rulesets/ID -f enforcement=disabled`.
-   Check that its rules did not change. Delete it later, when all four
-   `ci-kit/flow/*` rulesets are active and `dev` is the default branch.
+   Check that its rules did not change. Delete it later, when `dev` is the default
+   branch and the four rulesets are still active.
 10. Retarget the open pull requests on `main`, except those from `release/*`, with
-    `gh pr edit NUMBER --repo OWNER/REPOSITORY --base dev`. Close a `dev` → `main`
-    pull request instead.
-11. Remove `.github/release-please/` if it exists (`git rm -r`), and merge the flow
-    pull request.
+    `gh pr edit NUMBER --repo OWNER/REPOSITORY --base dev`. Close the repository's
+    own `dev` → `main` pull request instead; one from the `dev` of a fork is
+    retargeted.
+11. In a pull request into `dev`, install the release module if it is missing and
+    remove `.github/release-please/` if it exists (`git rm -r`), then merge it.
+    Without the module nothing reports `Release guard / verify`, and nobody can
+    merge into `main`. Install it on a clean branch from `dev`, where `TAG` is the
+    `_commit` of `.copier-answers.core.yml`:
+    `ci-kit add --module release --repo . --to TAG`.
 12. If the last release has no `vX.Y.Z` tag, create one on its commit. Never move
     an existing tag.
 13. Run `ci-kit release doctor --repository OWNER/REPOSITORY`, then the `Release`
