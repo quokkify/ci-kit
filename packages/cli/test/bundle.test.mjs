@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -27,4 +27,14 @@ test("bundle is repeatable and --version names version, commit and digest", asyn
   const { stdout, stderr } = await exec(process.execPath, [a, "--version"], { cwd: dir });
   assert.equal(stdout, `ci-kit-preview ${version} commit=${head} sha256=${digest}\n`);
   assert.equal(stderr, "");
+});
+
+test("the bundle runs a decision command", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "ci-kit-bundle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundle = join(dir, "ci-kit.mjs");
+  await exec(process.execPath, ["packages/cli/build.mjs", bundle], { cwd });
+  await writeFile(join(dir, "pom.xml"), "");
+  const result = await exec(process.execPath, [bundle, "java-build-tool"], { cwd: dir });
+  assert.deepEqual(result, { stdout: '{"tool":"maven"}\n', stderr: "" });
 });

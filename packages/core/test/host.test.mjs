@@ -111,6 +111,21 @@ test('a successful report leaves the exit status at zero', async () => {
   assert.equal(result.outputs.get('plain'), '42');
 });
 
+test('a failed check still renders the reports and exits with one', async () => {
+  const failing = { ...command, execute: async () => ({ ...success, failed: true }) };
+  const result = await run(request, register([plugin(failing, reporter)]));
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.outcome.ok, true);
+  assert.equal(result.outputs.get('plain'), '42');
+});
+
+test('a non-boolean failed flag is an invalid outcome', async () => {
+  const invalid = { ...command, execute: async () => ({ ...success, failed: 'yes' }) };
+  const result = await run(request, register([plugin(invalid, reporter)]));
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.outputs.size, 0);
+});
+
 test('a separately authored plugin can consume the public result', async () => {
   const registry = register([plugin(command), independent]);
   const reporters = [{ id: 'external-json', required: true }];

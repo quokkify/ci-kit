@@ -2,6 +2,7 @@ packages:
   - packages/cli
   - packages/core
   - packages/plugin-api
+  - plugins/builtin/decisions
   - plugins/builtin/junit
   - providers/github
 
