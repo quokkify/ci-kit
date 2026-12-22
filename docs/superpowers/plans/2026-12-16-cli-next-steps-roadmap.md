@@ -83,7 +83,8 @@ Every item follows the [migration rules](../../decisions/cli-platform.md#how-the
 **Work:** port `node-package-manager`, `java-build-tool`, `codeql-languages` and `pr-contract`. The wave gets its own plan in `docs/superpowers/plans/`.
 
 - `node-package-manager` replaces the hand-ported node-semver code with the library itself.
-- `pr-contract` first settles what happens to #702, because the workflow runs without a checkout and with empty permissions.
+- `pr-contract` generates its workflow from the TypeScript rules instead of the Python module. #702 is not merged. It is closed when the replacement reaches `dev`.
+- The gate of two release cycles without a difference stays for the switches of `codeql-languages` and `pr-contract`, because they change what consumers run. It does not apply to `java-build-tool` and `node-package-manager`, which no consumer workflow calls.
 
 **Exit:** each command matches its Python version on every fixture, runs in shadow in ci-kit's CI, and has an open switch pull request.
 
@@ -273,4 +274,4 @@ The owner chooses one of two outcomes:
 
 - #680 moves its packages to `dev` (T0).
 - #681 stays Draft and feeds T2. #685 stays Draft as a record.
-- #702 stays Draft until T1 settles it.
+- #702 stays Draft until its TypeScript replacement reaches `dev`, and is closed then.
