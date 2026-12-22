@@ -207,9 +207,9 @@ Each line is a fixture in the task in brackets.
 
 ## Owner step: rehearsal
 
-**Starts only on the owner's word. It publishes and changes things outside this repository.** It needs the plan for the switches of waves 1 and 2, which is not written yet. That plan covers the release workflow for `cli-vX.Y.Z`, a ruleset for `cli-v*` tags like the existing one for `junit-canary-*`, and the pin file. The read-only commands should switch first, so that the download is proven before a release depends on it.
+**Starts only on the owner's word. It publishes and changes things outside this repository.** It needs [part B of the switch plan](2026-12-22-cli-ts-switches.md#part-b--the-first-cli-release): the release workflow for `cli-vX.Y.Z`, a ruleset for `cli-v*` tags like the existing one for `junit-canary-*`, and the pin file. The commands of waves 1 and 2 are planned as generated steps and do not download the file. So part B downloads it first in ci-kit's own CI, without a token.
 
-- [ ] **Step 0: Publish the file.** After task 7, publish `cli-vX.Y.Z` from `dev`. The rehearsal and S1 to S4 pin this one SHA-256. A defect means a new version and a full new rehearsal. One file holds all commands, so a later fix to `gate` also replaces `tag`. Therefore the CI job `release` also runs when the pin file changes, and then tests the downloaded pinned file instead of a fresh build.
+- [ ] **Step 0: Publish the file.** After task 7, publish `cli-vX.Y.Z` from `dev`. The rehearsal and S1 to S4 pin this one SHA-256. A defect means a new version and a full new rehearsal. One file holds all commands, so a later fix to any of them also replaces `tag`. Therefore the CI job `release` also runs when the pin file changes, and then tests the downloaded pinned file instead of a fresh build.
 - [ ] **Step 1: Build one branch with all four switched workflows.** In each, two steps before "Mint release token" replace "Set up Python" and "Install ci-kit": `actions/setup-node`, pinned by SHA, with version 24 and `package-manager-cache: false`; then a download of the CLI without a token into `$RUNNER_TEMP`, checked against the SHA-256 from the pin file in `.toolkit`. A failed download stops the job before a token exists.
 - [ ] **Step 2: Pin the sandbox** `quokkify/ci-kit-sandbox-release` to the commit of that branch, by hand in its `release.yml`. The drift check ignores the version after `@`, so `ci / plan` should stay green.
 - [ ] **Step 3: Repeat the scenarios 1, 3, 4, 5, 6, 9, 10 and 11** of the [rehearsal log](2026-12-11-release-flow-4-rehearsal.md#scenarios): normal release, fix before release, cancel, hotfix, hotfix during an open release, conflict, red check, re-run and double dispatch.
@@ -272,7 +272,7 @@ Decisions 1 to 4 matter only for the port.
 | 1 | Port `doctor` now? | No. Leave it in Python and move it with the [ruleset reconciler](../../research/scripts-to-typescript.md#ruleset-reconciler), if that is ported at all. Until then 860 lines of release Python stay |
 | 2 | Delete `scripts/capture_release_fixtures.py` when Python goes? | Yes, as the [assessment](../../research/scripts-to-typescript.md#capture_release_fixturespy) proposes. It imports the deleted modules and only recreates fixtures that are already committed. Keep the fixtures |
 | 3 | Accept both languages for two ci-kit releases? | Yes. It is the shortest time in which `tag` can prove itself, and Python is the way back meanwhile |
-| 4 | When do the switches of waves 1 and 2 happen? | Before the rehearsal of this wave. Otherwise the first download of the CLI in a real job happens in a job that releases |
+| 4 | Where is the CLI downloaded for the first time? | In ci-kit's own CI, without a token, before the rehearsal. The switches of waves 1 and 2 need no download, so otherwise it would happen in a job that releases |
 
 ## Not verified
 

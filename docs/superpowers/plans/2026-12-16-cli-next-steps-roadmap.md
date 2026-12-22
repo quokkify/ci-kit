@@ -31,7 +31,7 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 
 - **Track P:** P1, P2 and P3 are done. ci-kit 5.1.0 and 5.2.0 are released. P4 and P5 continue as track T items.
 - **Track C:** C0–C3 are done. The shadow step of C4 is merged in `path-of-exile-starter`, and C4 is collecting runs.
-- **Track T:** T0 is done (#680). The four T1 ports are in `dev` (#716, #719, #720, #721), and `pr-contract.yml` is generated from TypeScript (#722). The other T1 switches wait for the first CLI release, and `codeql-languages` also for its two release cycles. T2 is in progress.
+- **Track T:** T0 is done (#680). The four T1 ports are in `dev` (#716, #719, #720, #721), and `pr-contract.yml` is generated from TypeScript (#722). The [switch plan](2026-12-22-cli-ts-switches.md) proposes generated steps for `gate` and `codeql-languages`, so they do not wait for a CLI release. No workflow calls the other two T1 commands. T2 is in progress.
 
 ## Order at a glance
 
