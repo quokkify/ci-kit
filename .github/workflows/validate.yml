@@ -214,8 +214,8 @@ jobs:
           // source: plugins/builtin/decisions/src/gate.ts
           // source: plugins/builtin/decisions/src/python-text.ts
           // source: scripts/render-workflow-steps.mjs
-          // sources sha256: 263fbc4010b548624d6ff37c1df81beb166eac96c0f365a70890b798d2c82b38
-          // script sha256: 57545f200950a0ed3fbae71954b29e130a15563dc5ef7ceab5984a264e6ffa37
+          // sources sha256: 208872f4888ae95a835153561f745ba605f1df04b86afc635602f591cba2d78a
+          // script sha256: a7bf5ccdb733c01b213e16c81b8fc4f6cdb44a32ce7a15b8fd8624d259aa47a9
           "use strict";
 
           // plugins/builtin/decisions/src/gate-workflow.ts
@@ -426,8 +426,8 @@ jobs:
           // plugins/builtin/decisions/src/gate-workflow.ts
           process.exitCode = 1;
           var logged = (text) => text.replaceAll("\r", " ").replaceAll("##[", "## [");
-          function complete(needs) {
-            return Object.values(JSON.parse(needs)).every((job) => typeof job?.result === "string");
+          function withoutResult(needs) {
+            return Object.entries(JSON.parse(needs)).filter(([, job]) => typeof job?.result !== "string").map(([name]) => name);
           }
           function judge() {
             const { env } = process;
@@ -440,13 +440,16 @@ jobs:
               ref: env.TOOLKIT_REF ?? "",
               jobs: readText("jobs.json")
             });
+            if (!env.ENABLED && !rows.length) throw new Error("plan succeeded but named no modules");
             const summary = table(rows);
             const findings2 = annotations(rows);
             if (new RegExp("\\p{Surrogate}", "u").test(summary + findings2)) throw new Error("the output is not valid Unicode");
             (0, import_node_fs2.writeFileSync)(1, logged(summary));
             (0, import_node_fs2.appendFileSync)(env.GITHUB_STEP_SUMMARY ?? "", summary);
             (0, import_node_fs2.writeFileSync)(1, findings2);
-            return ok2 === true && complete(needs);
+            const missing = withoutResult(needs);
+            if (missing.length) throw new Error(`no result for: ${missing.join(", ")}`);
+            return ok2 === true;
           }
           var ok = false;
           try {

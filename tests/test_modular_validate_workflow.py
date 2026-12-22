@@ -43,6 +43,13 @@ class ModularValidateWorkflowTests(unittest.TestCase):
         triggers = self.wf.get("on", self.wf.get(True))
         self.assertEqual(set(triggers), {"workflow_call"})
 
+    def test_nothing_around_the_jobs_can_pass_the_gate(self):
+        # A top-level `env` (`NODE_OPTIONS`) or `defaults` reaches the gate step, and a job with `continue-on-error`
+        # succeeds in `needs` when it failed. True is how YAML reads the key `on`.
+        self.assertEqual(set(self.wf), {"name", True, "permissions", "jobs"})
+        for name, job in self.wf["jobs"].items():
+            self.assertNotIn("continue-on-error", job, name)
+
     def test_uses_are_static(self):
         for job in self.wf["jobs"].values():
             self.assertNotIn("${{", job.get("uses", ""))
@@ -145,7 +152,7 @@ class ModularValidateWorkflowTests(unittest.TestCase):
 
     def test_plan_exposes_every_module_output(self):
         outputs = self.wf["jobs"]["plan"]["outputs"]
-        for name in ("java", "python", "node", "docker"):
+        for name in ("modules", "java", "python", "node", "docker"):
             self.assertEqual(outputs[name], f"${{{{ steps.plan.outputs.{name} }}}}")
 
 

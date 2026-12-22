@@ -113,9 +113,13 @@ bytes and the path of the jobs file cannot occur there.
 [`tests/test_gate_step.py`](../../../../tests/test_gate_step.py) runs it. It
 differs from the step that called the Python command only here:
 
-- A job in `NEEDS` without a result as text exits with 1. The command reads it
-  as `skipped`, which passes for a job that is not enabled. GitHub gives every
-  job a result.
+- A job in `NEEDS` without a result as text exits with 1 and the error
+  `no result for: <jobs>`. The command reads it as `skipped`, which passes for a
+  job that is not enabled. GitHub gives every job a result.
+- An empty `ENABLED` with no row, because `plan` succeeded and every other job
+  passed or was skipped, exits with 1 and the error
+  `plan succeeded but named no modules`: the output `modules` of `plan` got
+  lost. The command passes with an empty table. `[]` passes in both.
 - In the table in the log, a carriage return is a space and `##[` is `## [`, so
   a step name or a template commit cannot start a workflow command. The summary
   and the annotations are unchanged.
