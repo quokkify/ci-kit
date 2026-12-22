@@ -61,14 +61,25 @@ so Python calls the manifest invalid. Node.js reads it.
 
 Python also calls a manifest invalid when it is nested too deeply, for example
 200,000 levels, and TypeScript reads it. No fixture covers this: the limit
-depends on the machine and the Python version.
+depends on the machine and the Python version. A `devEngines` value that a
+message quotes, nested about that deep, ends as `Command execution failed` on
+Node.js 22 and 24.
 
-## A loop of symbolic links
+## The path of a repository that cannot be resolved as written
 
-For a repository path that runs into a loop of links, Python 3.12 stops with a
-traceback and later versions differ in the path they report. TypeScript reports
-that it cannot find the manifest. No fixture covers this: the result of Python
-depends on its version.
+When `--repo`, or the target of a link on the way, goes through a missing
+directory and then `..`, or through a file, Python follows the links that come
+after and TypeScript leaves them in the path. Messages then name different
+paths for the same files. The one exception to "only the path differs": if such
+a link lies directly in `node_modules`, TypeScript skips its manifest in the
+search for the package manager and can answer with another version.
+
+For a loop of links, Python 3.12 stops with a traceback, later versions and
+TypeScript report a manifest they cannot find, and the paths can differ. No
+fixture covers this: the result of Python depends on its version.
+
+On a case-insensitive file system TypeScript writes the letter case stored on
+disk and Python the case typed. No fixture covers this either.
 
 ## An unreadable package.json
 

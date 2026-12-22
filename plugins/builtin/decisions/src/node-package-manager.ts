@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import semver from "semver";
 import { DecisionError, type DecisionCommand } from "./decision.js";
 
@@ -29,40 +29,25 @@ function isFile(path: string): boolean {
 
 function linkTarget(path: string): string | undefined {
   try {
-    return readlinkSync(path);
+    const target = readlinkSync(path);
+    // Not path.resolve: it would remove ".." before the links in front of it are followed.
+    return isAbsolute(target) ? target : `${dirname(path)}/${target}`;
   } catch {
     return undefined;
   }
 }
 
-/**
- * Python's Path.resolve(): follows the links one name at a time, applies ".." to what they lead to and keeps
- * what does not exist. realpathSync applies ".." first, and its native form needs the whole path to exist.
- */
+/** Python's Path.resolve(). Unlike realpathSync, the native call follows a link before it applies "..". */
 function resolvePath(path: string): string {
-  // What each link led to, undefined while it is being followed. A link met again then is a loop and stays.
-  const links = new Map<string, string | undefined>();
-  // Names still to walk. An object marks the end of the target of its link.
-  const pending: (string | { link: string })[] = path.split("/").reverse();
-  let resolved = isAbsolute(path) ? "/" : process.cwd();
-  while (pending.length) {
-    const name = pending.pop()!;
-    if (typeof name !== "string") {
-      links.set(name.link, resolved);
-      continue;
-    }
-    // join applies "..", "." and empty names, and no link is left in front of them.
-    const next = join(resolved, name);
-    const target = links.has(next) ? undefined : linkTarget(next);
-    if (target === undefined) {
-      resolved = links.get(next) ?? next;
-      continue;
-    }
-    links.set(next, undefined);
-    if (isAbsolute(target)) resolved = "/";
-    pending.push({ link: next }, ...target.split("/").reverse());
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    // A dangling link resolves to its target. Only for ENOENT, so a link loop cannot recurse.
+    const target = (error as NodeJS.ErrnoException).code === "ENOENT" ? linkTarget(path) : undefined;
+    if (target !== undefined) return resolvePath(target);
+    const parent = dirname(path);
+    return parent === path ? path : join(resolvePath(parent), basename(path));
   }
-  return resolved;
 }
 
 function isClassic(lock: string): boolean {

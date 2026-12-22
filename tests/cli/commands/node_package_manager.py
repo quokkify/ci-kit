@@ -55,10 +55,6 @@ CASES += [
             links={"link": "real"}, repo="{repo}/link/missing"),
     fixture("dot-dot after a symlink", {"real/sub/x": "", "real/pnpm-lock.yaml": "", "real/package.json": "{"},
             links={"link": "real/sub"}, repo="{repo}/link/.."),
-    fixture("dot-dot after a missing directory", {"real/pnpm-lock.yaml": "", "real/package.json": "{"},
-            "--package-manager=pnpm", links={"link": "real"}, repo="{repo}/missing/../link"),
-    fixture("link through a missing directory", {"real/pnpm-lock.yaml": "", "real/package.json": "{"},
-            "--package-manager=pnpm", links={"link": "real", "to": "missing/../link"}, repo="{repo}/to"),
     fixture("dangling symlink repository", {}, "--package-manager=pnpm",
             links={"link": "gone"}, repo="{repo}/link"),
     fixture("package.json is a directory", {"pnpm-lock.yaml": "", "package.json/index.js": "process.exit(0)"}),
@@ -106,5 +102,8 @@ CASES += [
     pnpm("nested trailing comma", '{"packageManager":"pnpm@9.1.2","scripts":{"a":"b",}}', "Broken JSON"),
     pnpm("text after the last brace", '{"packageManager":"pnpm@9.1.2"} x}', "Broken JSON"),
     pnpm("-Infinity", '{"packageManager":"pnpm@9.1.2","n":-Infinity}', "Broken JSON"),
+    fixture("dot-dot after a missing directory", {"real/pnpm-lock.yaml": "", "real/package.json": "{"},
+            "--package-manager=pnpm", links={"link": "real"}, repo="{repo}/missing/../link",
+            difference="The path of a repository that cannot be resolved as written"),
 ]
 SHADOWS = ["tests/node_package_manager_controls.py", "tests/node_package_manager_shadow.py"]

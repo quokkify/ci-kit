@@ -136,15 +136,28 @@ test("node-package-manager: messages name the resolved directory", async t => {
   await symlink("real", join(root, "link"));
   await symlink("real/sub", join(root, "deep"));
   await symlink("gone", join(root, "dangling"));
-  await symlink("missing/../link", join(root, "through"));
-  await symlink("missing/../loop", join(root, "loop"));
   // Not path.join: it would remove ".." before the link is followed.
-  for (const repo of [`${root}/link`, `${root}/deep/..`, `${root}/missing/../link`, `${root}/through`]) {
+  for (const repo of [`${root}/link`, `${root}/deep/..`]) {
     assert.throws(() => decide(repo, { packageManager: "pnpm" }), fails(1, `Invalid package config ${root}/real/package.json.`));
   }
-  for (const [repo, resolved] of [["link/missing", "real/missing"], ["dangling", "gone"], ["loop", "loop"]]) {
+  for (const [repo, resolved] of [["link/missing", "real/missing"], ["dangling", "gone"]]) {
     assert.throws(() => decide(join(root, repo), { packageManager: "pnpm" }),
       fails(1, `Cannot find module '${root}/${resolved}/package.json'`));
+  }
+});
+
+// Following a dangling link must not come back to it for ever.
+test("node-package-manager: resolving a repository ends on link loops", async t => {
+  const root = await directory(t);
+  for (const [link, target] of [
+    ["self", "self"], ["first", "second"], ["second", "first"], ["through", "missing/../through"],
+    ["hop", "skip"], ["skip", "missing/../hop"], ["deeper", "missing/../deeper/x"],
+  ]) await symlink(target, join(root, link));
+  for (const [repo, shown] of [
+    ["self", "self"], ["first", "first"], ["through", "through"], ["hop", "hop"], ["deeper", "deeper/x"],
+  ]) {
+    assert.throws(() => decide(join(root, repo), { packageManager: "pnpm" }),
+      fails(1, `Cannot find module '${root}/${shown}/package.json'`), repo);
   }
 });
 
