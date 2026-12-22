@@ -2,6 +2,19 @@ name: CLI pilot
 
 on:
   pull_request:
+    paths:
+      - .github/workflows/cli-pilot.yml
+      - actions/junit-step-summary/**
+      - packages/**
+      - patches/**
+      - plugins/**
+      - providers/**
+      - tests/cli/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - turbo.json
 
 permissions:
   contents: read
