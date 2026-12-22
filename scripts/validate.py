@@ -20,7 +20,7 @@ from pathlib import Path
 import yaml
 
 from run_test_suites import SUITE_WEIGHTS, discover_suites, shard_suites
-from validate_helpers import action_reference_errors, load_yaml_or_error, repository_files
+from validate_helpers import action_reference_errors, load_yaml_or_error, pr_contract_errors, repository_files
 
 from validate_python_fixture import validate_python_fixture
 
@@ -1930,6 +1930,7 @@ ERRORS.extend(
     reusable_runner_workflow_errors(ROOT / ".github/workflows/reusable-detect-runner.yml")
 )
 ERRORS.extend(codeql_runner_workflow_errors(ROOT / ".github/workflows/codeql.yml"))
+ERRORS.extend(pr_contract_errors(ROOT))
 RELEASE_FIXTURES = ROOT / "tests/fixtures/release-workflows"
 for name, fragment in RELEASE_WORKFLOW_FIXTURES.items():
     check(

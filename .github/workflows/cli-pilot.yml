@@ -14,6 +14,9 @@ on:
       - patches/**
       - plugins/**
       - providers/**
+      - scripts/enrich_release_notes.py
+      - scripts/pr_contract.yml.in
+      - scripts/render-pr-contract.mjs
       - tests/cli/**
       - tests/*_shadow.py
       - tests/node_package_manager_*.py
@@ -143,6 +146,10 @@ jobs:
         run: |
           pnpm build
           pnpm bundle
+      - name: Check the generated PR contract workflow
+        run: |
+          node scripts/render-pr-contract.mjs --check
+          python -m unittest discover -s tests/cli -p pr_contract_equivalence.py
       - name: Compare decision commands with the Python CLI
         run: |
           python -m unittest discover -s tests/cli -p test_compare_commands.py

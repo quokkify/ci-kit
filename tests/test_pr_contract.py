@@ -1,8 +1,9 @@
-import ast
 import importlib.util
 import json
+import os
+import re
+import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pr-contract.yml"
 CALLER = ROOT / "modules/core/template/.github/workflows/pr-contract.yml.jinja"
+# Absolute, because the step runs without PATH. The shadow test replaces PATH and passes it down.
+NODE = os.environ.get("PR_CONTRACT_NODE") or shutil.which("node")
 spec = importlib.util.spec_from_file_location("enrich_release_notes", ROOT / "scripts/enrich_release_notes.py")
 assert spec and spec.loader
 notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notes)
+helpers_spec = importlib.util.spec_from_file_location("validate_helpers", ROOT / "scripts/validate_helpers.py")
+assert helpers_spec and helpers_spec.loader
+helpers = importlib.util.module_from_spec(helpers_spec)
+helpers_spec.loader.exec_module(helpers)
 
 NOTE = "## Release note\n\nYou can now upload one results directory per component.\n"
 MIGRATION = "## Migration\n\n1. Rename `x` to `y`.\n"
@@ -33,6 +40,26 @@ def event(title: str, body: str = "", *, labels: tuple[str, ...] = (), login: st
     }}
 
 
+def unreachable_lines(script: str) -> list[int]:
+    """Line numbers of statements after return, throw, break or continue in esbuild's output."""
+    found, after = [], None
+    for number, line in enumerate(script.splitlines(), 1):
+        text = line.lstrip()
+        if not text or text.startswith("//"):
+            continue
+        indent = len(line) - len(text)
+        if after is not None:
+            # Deeper lines and closing brackets at the same depth still belong to the statement.
+            if indent > after or (indent == after and text[0] in ")]}"):
+                continue
+            if indent == after and not text.startswith(("case ", "default:")):
+                found.append(number)
+            after = None
+        if re.match(r"(return|throw|break|continue)\b", text):
+            after = indent
+    return found
+
+
 class PrContractTests(TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -45,13 +72,16 @@ class PrContractTests(TestCase):
         return code, stdout + stderr, summary
 
     def run_check_streams(self, payload: dict[str, Any], *, enforce: bool) -> tuple[int, str, str, str]:
-        self.assertEqual(self.step["shell"], "python")
+        self.assertEqual(self.step["shell"], "node {0}")
         with tempfile.TemporaryDirectory(prefix="pr-contract-") as temporary:
             event_path = Path(temporary) / "event.json"
             summary_path = Path(temporary) / "summary.md"
             event_path.write_text(json.dumps(payload), encoding="utf-8")
+            # As the runner does it: a file without an extension.
+            script_path = Path(temporary) / "step"
+            script_path.write_text(self.step["run"], encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, "-I", "-c", self.step["run"]],
+                [NODE, str(script_path)],
                 env={
                     "GITHUB_EVENT_PATH": str(event_path),
                     "GITHUB_STEP_SUMMARY": str(summary_path),
@@ -64,7 +94,7 @@ class PrContractTests(TestCase):
         return result.returncode, result.stdout.decode(), result.stderr.decode(), summary
 
     def test_harness_keeps_stderr_and_raw_carriage_returns(self):
-        self.step = {**self.step, "run": "import sys; print('ok'); sys.stderr.write('::error::x\\ry')"}
+        self.step = {**self.step, "run": "console.log('ok'); process.stderr.write('::error::x\\ry')"}
         code, output, _ = self.run_check(event("chore(core): check streams"))
         self.assertEqual(code, 0)
         self.assertEqual(output, "ok\n::error::x\ry")
@@ -186,43 +216,15 @@ class PrContractTests(TestCase):
         self.assertIn("## Release note\n\n<one paragraph, at most 300 characters", summary)
         self.assertIn('label "release-notes: title-only"', summary)
 
-    def test_section_parser_matches_the_release_notes_helper(self):
-        namespace: dict[str, Any] = {"__name__": "contract"}
-        script = self.step["run"].replace("sys.exit(main())", "")
-        exec(compile(script, "pr-contract", "exec"), namespace)
-        sections = namespace["sections"]
-        corpus = [
-            NOTE + MIGRATION,
-            "## Release note\n<!-- only a comment -->\n## Migration\nStep.\n",
-            "## Usage example\n````md\n```java\n## Migration\n```\n````\n## Migration\nApply.\n",
-            "## Highlight\nLegacy.\n## Breaking changes\nOld alias.\n## Checklist\n- [ ] x\n",
-            "## Release note\nfirst\n## Release note\nduplicate\n",
-            "## Release notes\nLegacy plural.\n## Release note\nCurrent.\n",
-            "## Highlight\nLegacy.\n## Release notes\nLegacy plural.\n",
-            "## Description\nReviewer only.\n",
-        ]
-        for body in corpus:
-            with self.subTest(body=body[:30]):
-                helper = notes.extract_rich_sections(body)
-                published = {
-                    "release note" if key == "highlight" else key: notes._neutralize(value)
-                    for key, value in helper.items()
-                    if notes._neutralize(value)
-                }
-                if "highlight" in helper and "release note" in helper:
-                    published["release note"] = notes._neutralize(helper["release note"])
-                self.assertEqual(set(sections(body)), set(published))
-
     def test_regression_check_script_has_no_unreachable_code(self):
-        tree = ast.parse(self.step["run"])
-        for node in ast.walk(tree):
-            for field in ("body", "orelse", "finalbody"):
-                statements = getattr(node, field, None)
-                if not isinstance(statements, list):
-                    continue
-                for position, statement in enumerate(statements[:-1]):
-                    if isinstance(statement, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
-                        self.fail(f"unreachable code after line {statement.lineno} of the check script")
+        self.assertEqual(unreachable_lines(self.step["run"]), [])
+        planted = "function f(a) {\n  if (a) {\n    return [\n      a\n    ];\n    a();\n  }\n}\n"
+        self.assertEqual(unreachable_lines(planted), [6])
+
+    def test_check_script_needs_only_the_file_module_of_node(self):
+        script = self.step["run"]
+        self.assertEqual(set(re.findall(r"\brequire\(([^)]*)\)", script)), {'"node:fs"'})
+        self.assertNotRegex(script, r"\bimport\s*\(|\bfetch\s*\(|\bgetBuiltinModule\b")
 
     def test_workflow_reads_only_the_event_payload(self):
         job = self.workflow["jobs"]["contract"]
@@ -249,3 +251,72 @@ class PrContractTests(TestCase):
         self.assertEqual(caller["permissions"], {})
         self.assertEqual(caller["jobs"]["contract"]["uses"], "quokkify/ci-kit/.github/workflows/pr-contract.yml@v9.9.9")
         self.assertEqual(caller["jobs"]["contract"]["with"], {"enforce": False})
+
+
+class GeneratedWorkflowTests(TestCase):
+    """The required check needs no Node.js to find a stale or hand-edited workflow."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="pr-contract-guard-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        script = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
+        self.sources = re.findall(r"(?m)^// source: (.+)$", script)
+        for name in (".github/workflows/pr-contract.yml", *self.sources):
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+
+    def change(self, name: str, old: str, new: str) -> None:
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def assert_stale(self) -> None:
+        errors = helpers.pr_contract_errors(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("node scripts/render-pr-contract.mjs", errors[0])
+
+    def test_committed_workflow_is_current(self):
+        self.assertEqual(helpers.pr_contract_errors(ROOT), [])
+        self.assertEqual(helpers.pr_contract_errors(self.root), [])
+
+    def test_sources_cover_the_rules_the_template_and_the_renderer(self):
+        self.assertLessEqual({
+            "plugins/builtin/decisions/src/pr-contract-workflow.ts", "plugins/builtin/decisions/src/pr-contract.ts",
+            "plugins/builtin/decisions/src/python-text.ts", "scripts/pr_contract.yml.in",
+            "scripts/render-pr-contract.mjs",
+        }, set(self.sources))
+
+    def test_one_changed_character_in_any_source_is_found(self):
+        for name in self.sources:
+            with self.subTest(name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                self.assert_stale()
+                path.write_bytes(original)
+
+    def test_one_changed_character_in_the_template_is_found(self):
+        self.change("scripts/pr_contract.yml.in", "timeout-minutes: 5", "timeout-minutes: 6")
+        self.assert_stale()
+
+    def test_hand_edits_of_the_workflow_are_found(self):
+        workflow = ".github/workflows/pr-contract.yml"
+        original = (self.root / workflow).read_text(encoding="utf-8")
+        for name, old, new in (
+            ("script", "PR contract: cannot", "PR contract: Cannot"),
+            ("job", "permissions: {}", "permissions: {contents: write}"),
+            ("lost indentation", "\n          function ", "\nfunction "),
+            ("line after the script", original[-20:], original[-20:] + "      - run: id\n"),
+            ("source list", "          // source: scripts/render-pr-contract.mjs\n", ""),
+        ):
+            with self.subTest(name):
+                (self.root / workflow).write_text(original, encoding="utf-8")
+                self.change(workflow, old, new)
+                self.assert_stale()
+
+    def test_missing_files_are_reported(self):
+        (self.root / "scripts/pr_contract.yml.in").unlink()
+        self.assert_stale()

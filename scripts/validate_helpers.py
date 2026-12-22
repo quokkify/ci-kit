@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -46,3 +47,36 @@ def action_reference_errors(text: str, label: str, *, require_toolkit_pin: bool 
         elif not digest:
             errors.append(f"{label}: external action is not SHA-pinned: {use}")
     return errors
+
+
+def pr_contract_errors(root: Path) -> list[str]:
+    """Check the generated PR contract workflow against its sources without Node.js.
+
+    scripts/render-pr-contract.mjs writes the template with the script in place of its marker. The script
+    starts with the list of its source files, one SHA-256 of them and one of the code below.
+    """
+    label = ".github/workflows/pr-contract.yml"
+    repair = "Run node scripts/render-pr-contract.mjs"
+    indent = " " * 10
+    try:
+        workflow = (root / label).read_text(encoding="utf-8")
+        template = (root / "scripts/pr_contract.yml.in").read_text(encoding="utf-8")
+        prefix, marker, suffix = template.partition(f"{indent}@PR_CONTRACT@\n")
+        if not marker or not workflow.startswith(prefix) or not workflow.endswith(suffix):
+            return [f"{label}: does not match its template. {repair}"]
+        lines = workflow[len(prefix):len(workflow) - len(suffix)].split("\n")
+        if any(line and not line.startswith(indent) for line in lines):
+            return [f"{label}: the script is not indented as generated. {repair}"]
+        block = "\n".join(line[len(indent):] for line in lines)
+        header, found, script = block.partition("// script sha256: ")
+        digest, _, script = script.partition("\n")
+        if not found or hashlib.sha256(script.encode()).hexdigest() != digest:
+            return [f"{label}: the script was edited by hand. {repair}"]
+        sources = hashlib.sha256()
+        for name in re.findall(r"(?m)^// source: (.+)$", header):
+            sources.update(name.encode() + b"\0" + (root / name).read_bytes() + b"\0")
+        if f"// sources sha256: {sources.hexdigest()}\n" not in header:
+            return [f"{label}: is older than its sources. {repair}"]
+    except (OSError, UnicodeDecodeError) as error:
+        return [f"{label}: cannot be verified: {error}. {repair}"]
+    return []
