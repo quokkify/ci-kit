@@ -308,4 +308,4 @@ def generated():
 
 
 CASES += generated()
-SHADOWS = ["tests/gate_shadow.py"]
+SHADOWS = []

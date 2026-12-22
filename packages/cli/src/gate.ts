@@ -1,18 +1,8 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { register, run } from "@quokkify/ci-core";
-import { gatePlugin, type GateInput } from "@quokkify/ci-plugin-decisions";
+import { gatePlugin, readText, type GateInput } from "@quokkify/ci-plugin-decisions";
 
 export type GateOptions = Omit<GateInput, "jobs"> & { readonly jobsFile?: string; readonly summary?: string };
-
-function readText(path: string | undefined): string | null {
-  if (!path) return null;
-  try {
-    // Strict UTF-8, and a byte order mark stays in the text so that JSON.parse refuses it.
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-  } catch {
-    return null;
-  }
-}
 
 export async function gate({ jobsFile, summary, ...args }: GateOptions): Promise<void> {
   const annotate = process.env.GITHUB_ACTIONS === "true";

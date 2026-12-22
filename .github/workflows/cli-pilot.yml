@@ -25,6 +25,7 @@ on:
       - tests/test_codeql_module.py
       - tests/node_package_manager_*.py
       - tests/test_ci_kit_gate.py
+      - tests/test_gate_step.py
       - tests/test_pr_contract.py
       - tools/ci_kit/**
       - package.json
@@ -161,7 +162,7 @@ jobs:
       - name: Run the YAML shadows against the bundle
         run: python tests/cli/shadow_commands.py --bundle dist/ci-kit.mjs
 
-  # The generated CodeQL step runs on the Node.js of the runner image, so these jobs have no setup-node.
+  # The generated steps run on the Node.js of the runner image, so these jobs have no setup-node.
   runner-node:
     strategy:
       fail-fast: false
@@ -184,6 +185,8 @@ jobs:
           python -m unittest discover -s tests -p test_codeql_languages.py
           python -m unittest discover -s tests -p test_codeql_module.py -k CodeqlBaseLanguageTests \
             -k CodeqlSourceDetectionTests -k CodeqlPlanIsolationTests
+      - name: Run the gate step on the Node.js of the image
+        run: python -m unittest discover -s tests -p test_gate_step.py
 
   # Runs the generated script of this pull request on a GitHub runner, in warn mode.
   contract:

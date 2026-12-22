@@ -1,4 +1,5 @@
 // The rules and messages are those of tools/ci_kit/gate.py and of _gate in tools/ci_kit/cli.py.
+import { readFileSync } from "node:fs";
 import type { Outcome, Plugin, Reporter } from "@quokkify/ci-plugin-api";
 import { repr } from "./python-text.js";
 
@@ -63,6 +64,17 @@ function isJob(value: unknown): value is Job {
       || (Array.isArray(value.steps) && value.steps.every(isStep)));
 }
 
+/** The text of the jobs file, or null when there is none or it cannot be read. */
+export function readText(path: string | undefined): string | null {
+  if (!path) return null;
+  try {
+    // Strict UTF-8, and a byte order mark stays in the text so that JSON.parse refuses it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
 /** A file of another shape counts as no file: it only loses the category. */
 function readJobs(text: string | null): readonly Job[] | null {
   if (text === null) return null;
@@ -91,7 +103,7 @@ function resultOf(needs: Fields, id: string): string {
   return isFields(entry) && typeof entry.result === "string" ? entry.result : "skipped";
 }
 
-function evaluate(input: GateInput): { rows: GateRow[]; ok: boolean } {
+export function evaluate(input: GateInput): { rows: GateRow[]; ok: boolean } {
   const enabled = parse(input.enabled, "--enabled");
   const needs = parse(input.needs, "--needs");
   if (!isStrings(enabled)) throw new Refusal("--enabled must be a JSON array of strings");
@@ -150,7 +162,7 @@ function cell(value: string): string {
   return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
 
-function table(rows: readonly GateRow[]): string {
+export function table(rows: readonly GateRow[]): string {
   const lines = [
     "| module | template @ | ci-kit @ | result | category | failing step | code |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -177,6 +189,11 @@ function findings(rows: readonly GateRow[]): { code: string; detail: string }[] 
 const escapeData = (value: string) => value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 const escapeProperty = (value: string) => escapeData(value).replaceAll(":", "%3A").replaceAll(",", "%2C");
 
+export function annotations(rows: readonly GateRow[]): string {
+  return findings(rows).map(({ code, detail }) =>
+    `::error${code ? ` title=${escapeProperty(code)}` : ""}::${escapeData(detail)}\n`).join("");
+}
+
 function reporter(id: string, render: (rows: readonly GateRow[]) => string): Reporter {
   return { type: "reporter", id, accepts: KIND, render: result => render((result.payload as { rows: GateRow[] }).rows) };
 }
@@ -200,9 +217,8 @@ export const gatePlugin: Plugin = {
         }
       },
     },
-    reporter("table", table),
-    reporter("annotations", rows => findings(rows).map(({ code, detail }) =>
-      `::error${code ? ` title=${escapeProperty(code)}` : ""}::${escapeData(detail)}\n`).join("")),
-    reporter("text", rows => findings(rows).map(({ code, detail }) => `${code || "gate"} ${detail}\n`).join("")),
+    /* @__PURE__ */ reporter("table", table),
+    /* @__PURE__ */ reporter("annotations", annotations),
+    /* @__PURE__ */ reporter("text", rows => findings(rows).map(({ code, detail }) => `${code || "gate"} ${detail}\n`).join("")),
   ],
 };

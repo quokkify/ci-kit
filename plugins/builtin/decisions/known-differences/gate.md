@@ -104,3 +104,21 @@ A step name in a finding is quoted as Python quotes it, which asks which
 characters are printable. A character that only the newer Unicode version of
 Python and Node.js knows can be escaped by one and not by the other. Python 3.15
 and Node.js 24, which the comparison uses, both have Unicode 17.
+
+## The step of `validate.yml`
+
+The step `Evaluate gate` runs the same rules as a script that is generated into
+the workflow. It takes no arguments, so the cases above about options, argument
+bytes and the path of the jobs file cannot occur there.
+[`tests/test_gate_step.py`](../../../../tests/test_gate_step.py) runs it. It
+differs from the step that called the Python command only here:
+
+- A job in `NEEDS` without a result as text exits with 1. The command reads it
+  as `skipped`, which passes for a job that is not enabled. GitHub gives every
+  job a result.
+- In the table in the log, a carriage return is a space and `##[` is `## [`, so
+  a step name or a template commit cannot start a workflow command. The summary
+  and the annotations are unchanged.
+- An error is one line, `ci-kit gate: <reason of Node.js>`. A summary that
+  cannot be written has no `cannot write --summary <path>:` before the reason,
+  and an empty `GITHUB_STEP_SUMMARY` exits with 1.

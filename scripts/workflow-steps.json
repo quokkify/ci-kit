@@ -8,5 +8,10 @@
     "workflow": ".github/workflows/codeql-analysis.yml",
     "step": "Select languages with TypeScript",
     "entry": "plugins/builtin/decisions/src/codeql-languages-workflow.ts"
+  },
+  {
+    "workflow": ".github/workflows/validate.yml",
+    "step": "Evaluate gate",
+    "entry": "plugins/builtin/decisions/src/gate-workflow.ts"
   }
 ]

@@ -47,7 +47,7 @@ This document is a roadmap, not a task-by-task plan. Each item gets its own plan
 | P2 · Java build tool                     | P     | now                                                                 | C items               |
 | P3 · Node package manager preview        | P     | after P2 merges                                                     | C items               |
 | P4 · Generate `pr-contract` from the CLI | P     | moved to T1                                                         | —                     |
-| P5 · CodeQL selection switch             | P     | moved to T1; switches after two clean release cycles from P1        | —                     |
+| P5 · CodeQL selection switch             | P     | moved to T1; switches after one clean release with the comparison   | —                     |
 | C0 · Record the canary decision          | C     | now                                                                 | P items               |
 | C1 · Differential parity fuzzing         | C     | now                                                                 | P items, C0           |
 | C2 · Canary design spec                  | C     | now                                                                 | P items, C1           |
@@ -84,13 +84,15 @@ Every item follows the [migration rules](../../decisions/cli-platform.md#how-the
 
 - `node-package-manager` replaces the hand-ported node-semver code with the library itself.
 - `pr-contract` generates its workflow from the TypeScript rules instead of the Python module. #722 did this, and #702 is closed.
-- The gate of two release cycles without a difference stays for the switches of `codeql-languages` and `pr-contract`, because they change what consumers run. It does not apply to `java-build-tool` and `node-package-manager`, which no consumer workflow calls.
+- The switch of `codeql-languages` waits for one release with the comparison, without a difference, because it changes what consumers run. No gate applies to `java-build-tool` and `node-package-manager`, which no consumer workflow calls.
 
 **Exit:** each command matches its Python version on every fixture, runs in shadow in ci-kit's CI, and has an open switch pull request.
 
 ### T2 · `gate`
 
 **Work:** port `gate`. See the [wave 2 plan](2026-12-22-cli-ts-wave-2-gate.md).
+
+**Switch:** the [switch plan](2026-12-22-cli-ts-switches.md) generates the rules into the step of `validate.yml`. No release runs it in shadow mode first. Instead, `tests/test_gate_step.py` runs the generated step in the required tests, also with each of its rules broken, `cli-pilot.yml` runs it on the Node.js of the runner images, and a replay gives Python and the step the inputs of real public jobs.
 
 **Exit:** as for T1.
 
@@ -180,7 +182,7 @@ The inventory ranks this second.
 
 **Superseded on 22 December 2026 by T1.** The switch goes straight to the TypeScript command. Its entry gate stays.
 
-**Entry:** two release cycles, counted from P1, with no shadow warning from the consumers that use automatic selection.
+**Entry:** one release with the comparison, with no shadow warning from the consumers that use automatic selection.
 
 **Work:** replace the YAML selection with the CLI result. Reverting the PR is the rollback.
 
