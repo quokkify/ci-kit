@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -20,6 +21,61 @@ def repository_files(root: Path, *patterns: str) -> list[Path]:
         path for pattern in patterns for path in root.rglob(pattern)
         if path.is_file() and not {".git", ".turbo", "node_modules"}.intersection(path.relative_to(root).parts)
     )
+
+
+# Runtime dependencies of pyproject.toml that no release command uses.
+FLEET_ONLY_DEPENDENCIES = {"copier"}
+
+
+def _lock_lines(text: str) -> list[str]:
+    """Return the lines of a lock as pip reads them: continuations joined, comments and blank lines gone."""
+    lines: list[str] = []
+    pending = ""
+    for line in text.splitlines():
+        comment = re.match(r"\s*#", line)
+        if line.endswith("\\") and not comment:
+            pending += line.strip("\\")
+            continue
+        lines.append(pending + (f" {line}" if comment else line))
+        pending = ""
+    lines.append(pending)
+    return [bare for line in lines if (bare := " ".join(re.sub(r"(^|\s+)#.*$", "", line).split()))]
+
+
+def release_lock_errors(root: Path) -> list[str]:
+    """Require the release lock to be a part of the fleet lock and release.in to pin what it must.
+
+    That this part is enough for the release commands is checked by tests/test_release_install.py.
+    """
+    errors: list[str] = []
+    try:
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        pins = (root / "requirements/release.in").read_text(encoding="utf-8").split()
+        release = _lock_lines((root / "requirements/release.lock").read_text(encoding="utf-8"))
+        fleet = _lock_lines((root / "requirements/fleet.lock").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        return [f"requirements/release.lock: cannot check the release lock: {exc}"]
+
+    needed = [
+        pin for pin in project["project"]["dependencies"] if pin.split("==")[0].lower() not in FLEET_ONLY_DEPENDENCIES
+    ]
+    if sorted(pins) != sorted(needed):
+        errors.append(
+            "requirements/release.in must pin exactly the pyproject.toml runtime dependencies "
+            f"without {', '.join(sorted(FLEET_ONLY_DEPENDENCIES))}: {sorted(needed)}, not {sorted(pins)}"
+        )
+    blocks = {line for line in fleet if re.match(r"[A-Za-z0-9][\w.-]*==", line)}
+    for line in release:
+        if line not in blocks:
+            errors.append(
+                f"requirements/release.lock: {line.split(' --hash')[0]!r} is not in requirements/fleet.lock "
+                "with the same version, marker and hashes"
+            )
+    for pin in pins:
+        name, _, version = pin.partition("==")
+        if not any(line.startswith(f"{name.lower()}=={version} ") for line in release):
+            errors.append(f"requirements/release.lock: does not contain {name.lower()}=={version}; regenerate it")
+    return errors
 
 
 def load_yaml_or_error(path: Path, errors: list[str], label: str) -> object | None:
