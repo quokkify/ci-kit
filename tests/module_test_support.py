@@ -51,7 +51,7 @@ def git_diff(cwd: Path, *args: str) -> str:
 
 def make_template_repo(tmp: Path) -> Path:
     repo = Path(tmp).resolve() / "ci-kit"
-    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers"))
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers", "node_modules"))
     git(repo, "init", "-q")
     # Copier clones this repo by local path; see #470 and SUITE_GIT_CONFIG in scripts/run_test_suites.py.
     git(repo, "config", "maintenance.auto", "false")
@@ -85,7 +85,7 @@ def upgrade_template_repo(base: str) -> Path:
             shutil.rmtree(entry)
         else:
             entry.unlink()
-    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers"), dirs_exist_ok=True)
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns(".git", ".omc", ".superpowers", "node_modules"), dirs_exist_ok=True)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", "snapshot")
     git(repo, "tag", "v5.0.0")

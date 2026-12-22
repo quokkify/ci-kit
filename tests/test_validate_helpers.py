@@ -21,6 +21,21 @@ sys.modules[SPEC.name] = helpers
 SPEC.loader.exec_module(helpers)
 
 
+class RepositoryFilesTests(TestCase):
+    def test_regression_installed_dependencies_are_not_validated(self) -> None:
+        # pnpm install puts third-party Markdown and JSON under the checkout.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / ".git-worktrees" / "node_modules"
+            for name in ("b.md", "docs/a.md", "docs/a.json", ".git/x.md", "node_modules/dep/Readme.md",
+                         "packages/cli/node_modules/dep/Readme.md"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("[broken](./missing.md)")
+            found = [path.relative_to(root).as_posix() for path in helpers.repository_files(root, "*.md")]
+            self.assertEqual(found, ["b.md", "docs/a.md"])
+            both = [path.relative_to(root).as_posix() for path in helpers.repository_files(root, "*.md", "*.json")]
+            self.assertEqual(both, ["b.md", "docs/a.json", "docs/a.md"])
+
+
 class LoadYamlOrErrorTests(TestCase):
     def test_missing_yaml_records_validation_error(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -86,7 +101,7 @@ class ActionReferenceTests(TestCase):
         """Changing dependency digests/tags must not require changing behavior assertions."""
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary) / "checkout"
-            shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             for relative in ("actions/allure-report/action.yml", "actions/compose-up/action.yml",
                              ".github/workflows/allure-publisher-core.yml"):
                 path = checkout / relative
@@ -108,7 +123,7 @@ class ValidatorIntegrationTests(TestCase):
     def run_validator(self, copier_content: bytes | None) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary) / "checkout"
-            shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, checkout, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             copier = checkout / "copier.yml"
             if copier_content is None:
                 copier.unlink()

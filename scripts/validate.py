@@ -20,7 +20,7 @@ from pathlib import Path
 import yaml
 
 from run_test_suites import SUITE_WEIGHTS, discover_suites, shard_suites
-from validate_helpers import action_reference_errors, load_yaml_or_error
+from validate_helpers import action_reference_errors, load_yaml_or_error, repository_files
 
 from validate_python_fixture import validate_python_fixture
 
@@ -1628,9 +1628,7 @@ def assert_generated_renovate_config(path: Path, expected_extends: list[str], la
     )
 
 
-for path in sorted([*ROOT.rglob("*.yml"), *ROOT.rglob("*.yaml")]):
-    if ".git" in path.parts:
-        continue
+for path in repository_files(ROOT, "*.yml", "*.yaml"):
     try:
         yaml.safe_load(path.read_text())
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
@@ -1858,20 +1856,20 @@ check(
     "setup policy negative probe did not reject secret context",
 )
 
-for path in sorted(ROOT.rglob("*.json")):
+for path in repository_files(ROOT, "*.json"):
     if path.is_relative_to(ROOT / "template"):
         continue
     try:
         json.loads(path.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         ERRORS.append(f"{path.relative_to(ROOT)}: JSON: {exc}")
-for path in sorted(ROOT.rglob("*.json5")):
+for path in repository_files(ROOT, "*.json5"):
     try:
         json.loads(path.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         ERRORS.append(f"{path.relative_to(ROOT)}: JSON5 subset: {exc}")
 
-for path in sorted([*ROOT.rglob("*.yml"), *ROOT.rglob("*.yaml")]):
+for path in repository_files(ROOT, "*.yml", "*.yaml"):
     try:
         text = path.read_text()
     except (OSError, UnicodeDecodeError) as exc:
@@ -1882,7 +1880,7 @@ for path in sorted([*ROOT.rglob("*.yml"), *ROOT.rglob("*.yaml")]):
     ))
 
 link_re = re.compile(r"(?<!!)\[[^]]+\]\(([^)]+)\)")
-for path in sorted(ROOT.rglob("*.md")):
+for path in repository_files(ROOT, "*.md"):
     for link in link_re.findall(path.read_text()):
         if re.match(r"^(https?://|mailto:|#)", link):
             continue
@@ -2488,7 +2486,7 @@ secret_patterns = [
     "/ho" + r"me/[^/\s]+",
     r"BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY",
 ]
-for path in sorted(p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts):
+for path in repository_files(ROOT, "*"):
     try:
         text = path.read_text()
     except UnicodeDecodeError:
