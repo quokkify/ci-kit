@@ -6,6 +6,9 @@ and governs C3 (build and publish) and C4 (shadow run). The
 [decision record](../../decisions/cli-platform.md) sets the scope: one release asset and its digest, one consumer,
 shadow mode only, no Action replacement.
 
+**Changed on 22 December 2026.** The pilot code moves to `dev` with [#680](https://github.com/quokkify/ci-kit/pull/680).
+The branch `feat/cli-junit-pilot` stays, and canary releases are still built from it.
+
 ## Intent
 
 The JUnit collector now runs on Node inside the pilot. Before anyone proposes a JavaScript Action that replaces the Python

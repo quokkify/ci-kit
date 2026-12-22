@@ -6,7 +6,7 @@ The JUnit canary approved on 16 December keeps running in the background: one ES
 
 ## How the migration works
 
-- **One command at a time.** The existing Python tests and fixtures are the reference. A port must match their output, error output and exit codes, or list each accepted difference.
+- **One command at a time.** The existing Python tests and fixtures are the reference. A port must match their output, error output and exit codes, or list each difference. The owner accepts that list by merging the switch.
 - **Shadow, then switch.** A new command first runs in ci-kit's own CI next to the Python one. The switch is a separate pull request, and the owner merges it.
 - **No lasting duplicates.** The Python version is deleted after its command switches, not before.
 - **Stop when it does not pay.** If TypeScript simplifies nothing, or parity does not hold, the pull request says so and proposes what to do instead.
@@ -16,7 +16,7 @@ The JUnit canary approved on 16 December keeps running in the background: one ES
 
 ## Current decisions
 
-- **ADR 01 · Evolve in place.** Preserve existing workflow paths, the release process, the fleet and permissions while commands move to TypeScript one by one. On 22 December this replaced the earlier choice to keep CodeQL selection in Python. The evidence behind that choice still stands: [snapshot export](https://github.com/quokkify/ci-kit/pull/681) demonstrated a reusable data boundary. The [closed comparison](https://github.com/quokkify/ci-kit/pull/682) found no delivery or reuse advantage for TypeScript. The [merged Python command](https://github.com/quokkify/ci-kit/pull/684) runs in shadow mode alongside the authoritative inline selection. The migration goes ahead for one language and one set of rules, not because each port pays off alone.
+- **ADR 01 · Evolve in place.** Preserve existing workflow paths, the release process, the fleet and permissions while commands move to TypeScript one by one. On 22 December this replaced the earlier choice to keep CodeQL selection in Python. The evidence behind that choice still stands: [snapshot export](https://github.com/quokkify/ci-kit/pull/681) demonstrated a reusable data boundary. The [closed comparison](https://github.com/quokkify/ci-kit/pull/682) found no delivery or reuse advantage for TypeScript. The [merged Python command](https://github.com/quokkify/ci-kit/pull/684) runs in shadow mode alongside the authoritative inline selection.
 - **ADR 02 · Compose commands and reporters.** Keep typed capabilities. Defer named scripts, parallel groups and lifecycle hooks until two real use cases demonstrate the need. Synthetic fixtures do not qualify.
 - **ADR 03 · Use data-only configuration.** Accept schema-validated YAML or JSON. Exclude executable TypeScript configuration. Allow local discovery and require explicit reproducible inputs in strict CI.
 - **ADR 04 · Keep packages private.** Retain pnpm workspaces and Turborepo. If packages ship, version the platform and built-ins together and optional plugins and presets independently. No installer or public SDK commitment. Delivery is one ESM file with its SHA-256 in a GitHub Release. Nothing is published to npm.
