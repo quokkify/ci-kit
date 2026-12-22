@@ -129,6 +129,15 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the generated workflow steps
         run: node scripts/render-workflow-steps.mjs --check
+      # The TypeScript tests of the rules in the generated steps and the CLI, in a required job; unit-tests proves
+      # a part with Python. The JUnit plugin is left out: no generated step runs it, and its tests compare with
+      # Expat, the XML library of python3, whose newer versions accept other names. CLI pilot runs them.
+      - name: Test the TypeScript packages
+        env:
+          TURBO_TELEMETRY_DISABLED: "1"
+        run: |
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          pnpm exec turbo run test --filter='!@quokkify/ci-plugin-junit'
 
   unit-tests:
     name: Unit tests (shard ${{ matrix.shard }}/4)
@@ -281,10 +290,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.23.0"
       - name: Install pinned template dependencies
         run: |
           python -m pip install PyYAML==6.0.4 copier==9.19.1 jsonschema==4.26.0
@@ -302,24 +307,6 @@ jobs:
           install -m 0755 actionlint "$HOME/.local/bin/actionlint"
       - name: Render and doctor core and java modules
         run: python scripts/validate_modules_fixture.py
-      - name: Compare installed PR contract CLI with the workflow (shadow)
-        run: |
-          status=0
-          timeout 90s python tests/pr_contract_shadow.py 2>/dev/null || status=$?
-          if [ "$status" -ne 0 ]; then
-            echo "::warning title=PR contract shadow::Comparison unavailable (exit code $status)."
-          fi
-      - name: Compare installed Java build-tool CLI with the workflow (shadow)
-        run: |
-          timeout 90s python tests/java_build_tool_shadow.py 2>/dev/null || echo "::warning title=Java build tool shadow::Comparison unavailable."
-      - name: Compare installed Node package-manager CLI with the workflow (shadow)
-        run: |
-          if timeout 90s python tests/node_package_manager_controls.py 2>/dev/null; then
-            echo "Node package manager shadow controls passed."
-            timeout 240s python tests/node_package_manager_shadow.py 2>/dev/null || echo "::warning title=Node package manager shadow::Comparison unavailable."
-          else
-            echo "::warning title=Node package manager shadow::Controls failed. Comparison is unreliable."
-          fi
 
   validation-complete:
     name: Validation pipeline complete

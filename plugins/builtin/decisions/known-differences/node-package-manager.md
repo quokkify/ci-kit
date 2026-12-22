@@ -1,5 +1,8 @@
 # Known differences of `node-package-manager`
 
+The Python command is deleted, so no comparison checks this list any more. It records how the TypeScript
+command differs from the Python command it was ported from.
+
 The workflow reads the project with Node.js `require()` and then hands it to
 Corepack 0.37.0, which uses the `semver` library. The TypeScript command lets
 Node.js resolve the manifest, parses it with `JSON.parse` and compares versions

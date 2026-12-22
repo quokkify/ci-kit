@@ -63,6 +63,9 @@ it. After editing a source, run `pnpm install` and `node scripts/render-workflow
 commit the workflow. `scripts/validate.py` fails on a stale or hand-edited script without Node.js;
 `--check` of the generator, which the `lint` job runs, also compares the exact bytes.
 `scripts/workflow-steps.json` lists the generated steps.
+The `lint` job also runs the tests of the TypeScript packages, all but the JUnit plugin, whose tests
+compare with Expat, the XML library of `python3`, and newer versions accept other names. The
+`CLI pilot` workflow runs them.
 
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without
@@ -73,15 +76,14 @@ Each file is loaded through unittest in an isolated process, including files wit
 a `unittest.main()` entrypoint. You can run the runner directly for focused
 verification. Missing suites and files without test cases fail closed.
 
-The toolkit's `Validate toolkit` run also compares the installed `ci-kit` preview
-subcommands with the workflow logic in shadow mode: `tests/pr_contract_shadow.py`,
-`tests/java_build_tool_shadow.py` and `tests/node_package_manager_shadow.py` replay
-fixtures, and the CodeQL workflow compares its language selection with a script generated from the
-TypeScript rules in its runs. A difference or a failed comparison is reported
-as a warning (`PR contract shadow`, `Java build tool shadow`,
-`Node package manager shadow`, `CodeQL shadow`) and never fails the job. Treat such a
-warning as a real finding: the YAML and the CLI disagree, so find the changed decision,
-fix one of the two implementations, and add or adjust the fixture that covers the case.
+The `CLI pilot` workflow also compares the TypeScript `java-build-tool` and `node-package-manager`
+commands with the workflow logic: `tests/java_build_tool_shadow.py` and
+`tests/node_package_manager_shadow.py` replay fixtures against the built bundle, and a
+difference or a failed comparison fails that run. The CodeQL workflow compares its language
+selection with a script generated from the TypeScript rules in its own runs, where a difference
+is only a `CodeQL shadow` warning. Treat either as a real finding: the two implementations
+disagree, so find the changed decision, fix one of them, and add or adjust the fixture that
+covers the case.
 
 CI runs the suites as four parallel `unit-tests` matrix shards, each invoked as
 `python scripts/run_test_suites.py --shard I/4`; `--list-shards 4` prints the layout.
