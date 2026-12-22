@@ -125,7 +125,7 @@ What exists and is reused: `Origin` (a bare repository with clones), `StatefulGh
 - [ ] **Step 3: Time.** Every wait is a call over the socket to `FakeClock` in the test process, because 8 back-merge tests change GitHub when the clock reaches a time (`clock.at`).
   - `clock.mjs`, loaded with `node --import`, replaces `Date`, `performance.now` and the global `setTimeout`. It does not reach `node:timers` and `node:timers/promises` (tried), so the port waits only through the global `setTimeout`.
   - The Python driver replaces the defaults of `back_merge`, never `time.sleep`, which `subprocess` uses too.
-- [ ] **Step 4: Route the 115 flow tests through `call`.** With the default engine nothing changes. For the bundle, `call` writes the in-memory configuration to `.ci/modules/release.yml` and hides it in `.git/info/exclude`. The test that checks `status --ignored` needs an exception for it. About 20 tests stay Python only: they patch Python internals, call helpers, or expect a GraphQL text that production never shows (`test_release_flow_back_merge.py`, lines 288, 308 and 369). Each gets a named counterpart. For example, the push race is made by the `git` shim, which pushes a commit just before the real push.
+- [ ] **Step 4: Route the 115 flow tests through `call`.** With the default engine nothing changes. For the bundle, `call` writes the in-memory configuration to `.ci/modules/release.yml` and hides it in `.git/info/exclude`. The test that checks `status --ignored` needs an exception for it. About 20 tests stay Python only: they patch Python internals, call helpers, or expect a GraphQL text that production never shows (`test_release_flow_back_merge.py`, lines 288, 298, 308 and 369). Each gets a named counterpart. For example, the push race is made by the `git` shim, which pushes a commit just before the real push.
 - [ ] **Step 5: Mixed chains.** A scenario can name an engine for each step and a point where the process is killed: after call number N.
 - [ ] **Step 6: Prove that the harness fails.** In `test_compare_release.py` these fake candidates must be reported: one more GET, two calls swapped, another payload byte, a push with `--force`, another tree with the same message, a missing comment, exit code 0 instead of 1.
 - [ ] **Step 7: Run it in CI** as a new job `release` in `cli-pilot.yml`, Python against Python. The four suites take about 280 seconds on a developer machine, so split them over a matrix, not into the job `commands`. Add the paths `tests/test_release_*.py`, `tests/release_*.py`, `tests/fixtures/release-*/**` and `.github/workflows/release*.yml`. Expected: 0 differences.
@@ -148,7 +148,7 @@ What exists and is reused: `Origin` (a bare repository with clones), `StatefulGh
 - [ ] **Step 4: Cross check of the fixed point**, the answer to "a branch cut by one version, checked by the other". For every fixture: Python writes the section, TypeScript renders it again for the same source commit and leaves the file unchanged, and the reverse. `sectionAt` of either version returns the same notes from either file. With tasks 3 and 5 the same is repeated on whole branches: Python cuts, TypeScript refreshes and pushes nothing, TypeScript guards, and the reverse.
 - [ ] **Step 5: Commit** as `chore(cli): port the release notes renderer`.
 
-**What depends on equal bytes.** `guard` does not: `prepare.check` compares the version, the source commit in the marker and the version files, never the text. (The [script assessment](../../research/scripts-to-typescript.md#release-notes-renderer) assumes that it compares the notes.) A release branch with an edited notes line passes it (tried on the 5.2.0 branch). `refresh` does: any differing byte becomes a `chore(release): refresh` commit. `tag` publishes the committed section and does not render, so only the extraction must agree.
+**What depends on equal bytes.** `guard` does not: `prepare.check` compares the version, the source commit in the marker and the version files, never the text. A release branch with an edited notes line passes it (tried on the 5.2.0 branch). `refresh` does: any differing byte becomes a `chore(release): refresh` commit. `tag` publishes the committed section and does not render, so only the extraction must agree.
 
 ### Task 3: `guard` and the shared modules
 
@@ -175,7 +175,7 @@ What exists and is reused: `Origin` (a bare repository with clones), `StatefulGh
 - [ ] **Step 2: Add mixed scenarios**: cut in one language and refresh in the other; a kill after the push and before the pull request, resumed by the other language; a second cut from an older `dev`; a push by somebody else between fetch and push. In the last one nothing of theirs may disappear.
 - [ ] **Step 3: Port.** `cut` pushes with `--force-with-lease=refs/heads/release/X.Y.Z:` (create only), `refresh` without any force option. A test looks for `--force`, `+refs` and `--delete` in every recorded push. The checklist in the pull request body keeps its ticks.
 - [ ] **Step 4: Keep the refusal of planted files.** Python refuses a branch that tracks the renderer's path. TypeScript refuses a branch that tracks any path below `.toolkit/` (`git ls-files -- .toolkit`), also with exit 1. The wording and this `git` call are the accepted difference.
-- [ ] **Step 5: Replay past releases** 4.6.0, 4.6.1, 5.0.0, 5.1.0 and 5.2.0 in both languages. A local bare repository gets the state of that day: `main` at `vX^1`, the release branch at `vX^2`, `dev` at their merge base, no later tag. `gh` sends only GETs, recorded as in task 2, and records writes without sending them. Python pushes nothing in all five (tried).
+- [ ] **Step 5: Replay past releases** 4.6.0, 4.6.1, 5.0.0, 5.1.0 and 5.2.0 in both languages. A local bare repository gets the state of that day: `main` at `vX^1`, the release branch at `vX^2`, `dev` at their merge base, no later tag. `gh` sends only GETs, recorded as in task 2, but answers 404 for the tag `vX`, and records writes without sending them. Without the 404 `refresh` stops before it renders. Expected: exit 0, no push, and `POST pulls` with the notes. Python does this in all five (tried).
 - [ ] **Step 6: Compare** and commit as `chore(cli): port release cut and refresh`.
 
 ### Task 6: `back-merge`
@@ -218,7 +218,7 @@ Each line is a fixture in the task in brackets.
 
 ## Owner step: switches
 
-Four pull requests, one workflow each, merged only by the owner. Python stays until all four have worked.
+Four pull requests, one workflow each (S2 also changes `release.yml`), merged only by the owner. Python stays until all four have worked.
 
 | Switch | Takes effect in ci-kit | After it |
 | --- | --- | --- |
@@ -231,7 +231,7 @@ Four pull requests, one workflow each, merged only by the owner. Python stays un
 
 Each switch also changes the rules that fix the exact steps: `release_flow_workflow_errors` in `scripts/validate.py` (from line 1344), the fixtures in `tests/fixtures/release-flow-workflows` (20 for branch, 5 for tag, 3 for guard), `tests/test_release_flow_workflows.py` and `tests/test_privileged_workflow_hardening.py`. The guard keeps its rule "no token".
 
-**The fleet waits for the whole release.** Today `fleet-update` needs only `tag-release`. It starts beside `back-merge` and merges its pull requests itself (`--write --auto-merge`), so consumers can get a version whose back-merge is broken. S2 adds `back-merge` to its `needs` in ci-kit's `release.yml`, and the removal of Python takes it out again. The present rule is fixed in `scripts/validate.py` (line 182) and `tests/test_own_release.py` (line 145).
+**The fleet waits for the whole release.** Today `fleet-update` needs only `tag-release`. It starts beside `back-merge` and merges its pull requests itself (`--write --auto-merge`), so consumers can get a version whose back-merge is broken. S2 adds `back-merge` to its `needs` in ci-kit's `release.yml`, and the removal of Python takes it out again. The weekly write run on Monday at 04:17 UTC ignores this rule. If a back-merge is still broken, disable `copier-fleet-auto-update.yml` before Monday. The present rule is fixed in `scripts/validate.py` (line 182) and `tests/test_own_release.py` (line 145).
 
 **Way back.** With that rule, consumers stay on their version until tag and back-merge have worked. A consumer release that is open during the change finishes in the old language, because its branch and merge commit keep the old `@vX.Y.Z`.
 
@@ -258,12 +258,12 @@ One pull request after both real releases.
 
 ## Decisions for the owner
 
-**Decision 0: port `release` now, or decide on it together with Copier (T5)?** This wave does not bring the CLI to one language: `plan`, `doctor`, `release doctor`, `add`, `update` and `drift` stay in Python until the Copier decision. About 2,830 new lines, plus 1,800 for tests, would replace about 2,700, and no rule gets simpler.
+**Decision 0: port `release` now, or decide on it together with Copier (T5)?** This wave does not bring the CLI to one language: `plan`, `doctor`, `release doctor`, `add`, `update` and `drift` stay in Python until the Copier decision. About 2,830 new lines, plus 1,800 for tests, would replace about 2,700, and no rule gets simpler. If T5 keeps Copier, the CLI stays in two languages with either option. A is recommended because the main reason for the port, one language, can only be judged at T5.
 
 | Option | Gain | Cost |
 | --- | --- | --- |
-| **A. A small lock file now, the port with T5** (recommended) | One small pull request. All four jobs install six packages (PyYAML, jsonschema and what they need; `tag` and `refresh` ran with only these) and the 3 build packages: 9 instead of 29. `guard` gets a lock, which it does not have today. At T5 one language is within reach, or it is clear that it is not | Python and the handover of the renderer stay in jobs with a write token. The order of 22 December changes: T5 no longer waits for T4. Changes to the release code until then must be checked against this plan |
-| **B. Port now, as planned here** | Keeps the order of 22 December. One verified file and no Python in jobs with a write token. The design and its critique are fresh, and the harness also protects later changes | About 4,600 lines to write and review, a rehearsal, four switches, and two releases with both languages in the jobs that can do the most damage. If T5 keeps Copier, the CLI stays in two languages |
+| **A. A small lock file now, the port with T5** (recommended) | One pull request with little code. All four jobs install six packages (PyYAML, jsonschema and what they need; `tag` and `refresh` ran with only these) and the 3 build packages: 9 instead of 29. `guard` gets a lock, which it does not have today. At T5 one language is within reach, or it is clear that it is not | The pull request changes all four shipped release workflows, the exact install step in `scripts/validate.py`, the hardening tests and the lock rules. It reaches 13 consumers and needs a real release to prove it. Python and the handover of the renderer stay in jobs with a write token. If the port follows at T5, its 4,600 lines are postponed, not saved. The order of 22 December changes: T5 no longer waits for T4. Changes to the release code until then must be checked against this plan |
+| **B. Port now, as planned here** | Keeps the order of 22 December. One verified file and no Python in jobs with a write token, and `guard` no longer installs without a lock. The design and its critique are fresh, and the harness also protects later changes | About 4,600 lines to write and review, a rehearsal, four switches, and two releases with both languages in the release jobs |
 
 Decisions 1 to 4 matter only for the port.
 
