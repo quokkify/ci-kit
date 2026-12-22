@@ -670,11 +670,11 @@ def is_ascii_digits(value: str) -> bool:
     return bool(value) and all("0" <= character <= "9" for character in value)
 
 
-# The job lint runs these scripts through turbo. A filter, a missing script or another glob would still exit 0.
-TYPESCRIPT_TEST_SCRIPTS = {
-    "package.json": "turbo run test",
-    "plugins/builtin/decisions/package.json": "node --test test/*.test.mjs",
-}
+# The test scripts that turbo runs in the job lint. A missing script or another glob would still exit 0.
+TYPESCRIPT_TEST_SCRIPTS = dict.fromkeys(
+    ("packages/cli/package.json", "packages/core/package.json", "plugins/builtin/decisions/package.json"),
+    "node --test test/*.test.mjs",
+)
 
 
 def typescript_test_script_errors(manifests: dict[str, object]) -> list[str]:
