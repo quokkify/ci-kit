@@ -13,8 +13,8 @@
     "managerFilePatterns": ["/^examples/[^/]+\\.ya?ml$/"]
   },
   "pip-compile": {
-    "description": "Regenerate the hash-locked fleet requirements from the uv command in each lock header; the manager's default weekly lock file maintenance refreshes transitive pins.",
-    "managerFilePatterns": ["/^requirements/fleet(?:-build)?\\.lock$/"]
+    "description": "Regenerate the hash-locked fleet and release requirements from the uv command in each lock header; the manager's default weekly lock file maintenance refreshes transitive pins.",
+    "managerFilePatterns": ["/^requirements/(?:fleet(?:-build)?|release)\\.lock$/"]
   },
   "packageRules": [
     {
@@ -49,7 +49,7 @@
       "pinDigests": true
     },
     {
-      "description": "Bump the ci-kit runtime pins in pyproject.toml, workflows and templates together with requirements/fleet.in and its regenerated lock, so the fleet lock never disagrees with pyproject.toml.",
+      "description": "Bump the ci-kit runtime pins in pyproject.toml, workflows and templates together with requirements/fleet.in, requirements/release.in and their regenerated locks, so no lock disagrees with pyproject.toml.",
       "matchManagers": ["custom.regex", "pip-compile"],
       "matchPackageNames": ["/^(?:PyYAML|pyyaml|copier|jsonschema)$/"],
       "groupName": "ci-kit runtime dependencies"
@@ -76,8 +76,8 @@
       "enabled": false
     },
     {
-      "description": "The fleet locks feed the job that holds FLEET_UPDATE_TOKEN: never automerge their updates or lock file maintenance, and wait a week after each release.",
-      "matchFileNames": ["requirements/fleet*"],
+      "description": "The locks feed the jobs that hold FLEET_UPDATE_TOKEN or the release App token: never automerge their updates or lock file maintenance, and wait a week after each release.",
+      "matchFileNames": ["requirements/fleet*", "requirements/release*"],
       "automerge": false,
       "minimumReleaseAge": "7 days"
     },
@@ -137,7 +137,7 @@
     },
     {
       "customType": "regex",
-      "description": "Update pinned Python validation dependencies in pyproject.toml and every workflow that installs them, including the module templates; requirements/fleet.in belongs to the pip-compile manager and is grouped with these pins.",
+      "description": "Update pinned Python validation dependencies in pyproject.toml and every workflow that installs them, including the module templates; requirements/fleet.in and requirements/release.in belong to the pip-compile manager and are grouped with these pins.",
       "managerFilePatterns": [
         "/^pyproject\\.toml$/",
         "/^\\.github/workflows/[^/]+\\.ya?ml$/",
