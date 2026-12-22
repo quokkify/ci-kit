@@ -214,7 +214,7 @@ jobs:
           // source: plugins/builtin/decisions/src/gate.ts
           // source: plugins/builtin/decisions/src/python-text.ts
           // source: scripts/render-workflow-steps.mjs
-          // sources sha256: 208872f4888ae95a835153561f745ba605f1df04b86afc635602f591cba2d78a
+          // sources sha256: 94229d5ce17d0b9a18f733a22ca61cc34993e8b20e0c68227182d38e9e60f305
           // script sha256: a7bf5ccdb733c01b213e16c81b8fc4f6cdb44a32ce7a15b8fd8624d259aa47a9
           "use strict";
 

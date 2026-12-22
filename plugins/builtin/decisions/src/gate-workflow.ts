@@ -21,7 +21,7 @@ function judge(): boolean {
     enabled: env.ENABLED || "[]", needs, planCodes: env.PLAN_CODES || "[]",
     templateCommits: env.TEMPLATE_COMMITS || "{}", ref: env.TOOLKIT_REF ?? "", jobs: readText("jobs.json"),
   });
-  // A successful plan always names `core`, so an empty value is an output that got lost.
+  // A successful plan always writes a list, at least `[]`, so an empty value is an output that got lost.
   if (!env.ENABLED && !rows.length) throw new Error("plan succeeded but named no modules");
   const summary = table(rows);
   const findings = annotations(rows);
