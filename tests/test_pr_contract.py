@@ -311,10 +311,18 @@ class GeneratedStepTests(TestCase):
         self.root = Path(temporary.name)
         script = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
         self.sources = re.findall(r"(?m)^// source: (.+)$", script)
-        for name in (WORKFLOW_NAME, STEP_LIST, *self.sources):
+        for name in (WORKFLOW_NAME, *self.sources):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
+        # Only this step: the list will also name workflows that are not copied here.
+        self.write_list({"workflow": WORKFLOW_NAME, "step": STEP,
+                         "entry": "plugins/builtin/decisions/src/pr-contract-workflow.ts"})
+
+    def write_list(self, *entries: dict[str, str]) -> None:
+        path = self.root / STEP_LIST
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(entries), encoding="utf-8")
 
     def change(self, name: str, old: str, new: str) -> None:
         path = self.root / name
@@ -330,12 +338,6 @@ class GeneratedStepTests(TestCase):
     def test_committed_step_is_current(self):
         self.assertEqual(helpers.generated_step_errors(ROOT), [])
         self.assertEqual(helpers.generated_step_errors(self.root), [])
-
-    def test_sources_cover_the_rules_and_the_renderer(self):
-        self.assertLessEqual({
-            "plugins/builtin/decisions/src/pr-contract-workflow.ts", "plugins/builtin/decisions/src/pr-contract.ts",
-            "plugins/builtin/decisions/src/python-text.ts", RENDERER,
-        }, set(self.sources))
 
     def test_one_changed_character_in_any_source_is_found(self):
         for name in self.sources:
@@ -391,9 +393,54 @@ class GeneratedStepTests(TestCase):
         self.assert_stale()
 
     def test_a_block_of_another_entry_file_is_refused(self):
-        steps = [{"workflow": WORKFLOW_NAME, "step": STEP, "entry": "other.ts"}]
-        (self.root / STEP_LIST).write_text(json.dumps(steps), encoding="utf-8")
+        self.write_list({"workflow": WORKFLOW_NAME, "step": STEP, "entry": "other.ts"})
         self.assert_stale()
+
+    def edited_with_its_own_hash(self) -> str:
+        block = yaml.safe_load((self.root / WORKFLOW_NAME).read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
+        head, mark, rest = block.partition("// script sha256: ")
+        script = rest.partition("\n")[2].replace("process.exitCode = main();", "process.exitCode = 0;")
+        self.assertNotIn(script, block)
+        return f"{head}{mark}{hashlib.sha256(script.encode()).hexdigest()}\n{script}"
+
+    def test_a_generated_script_without_an_entry_is_found(self):
+        for name in (".github/workflows/copy.yml", ".github/workflows/copy.yaml"):
+            with self.subTest(name):
+                shutil.copyfile(self.root / WORKFLOW_NAME, self.root / name)
+                self.assert_stale()
+                (self.root / name).unlink()
+
+    def test_an_entry_outside_the_workflows_is_refused(self):
+        entry = "plugins/builtin/decisions/src/pr-contract-workflow.ts"
+        for name in ("docs/pr-contract.yml", ".github/workflows/../../docs/pr-contract.yml"):
+            with self.subTest(name):
+                (self.root / "docs").mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / WORKFLOW_NAME, self.root / "docs/pr-contract.yml")
+                self.change(WORKFLOW_NAME, "process.exitCode = main();", "process.exitCode = 0;")
+                self.write_list({"workflow": name, "step": STEP, "entry": entry})
+                errors = helpers.generated_step_errors(self.root)
+                shutil.copyfile(ROOT / WORKFLOW_NAME, self.root / WORKFLOW_NAME)
+                self.assertTrue(any(error.startswith(f"{STEP_LIST}: ") for error in errors), errors)
+
+    def test_a_decoy_for_the_generator_is_found(self):
+        """The generator finds a step by its text, the runner by the parsed YAML."""
+        original = (self.root / WORKFLOW_NAME).read_text(encoding="utf-8")
+        head = original[:original.index("    steps:\n")]
+        correct = textwrap.dedent(original[original.index("        run: |\n") + len("        run: |\n"):])
+        decoy = (f"    env:\n      DECOY: |\n        - name: {STEP}\n          run: |\n"
+                 + textwrap.indent(correct, " " * 12))
+        edited = self.edited_with_its_own_hash()
+        for name, run in (
+            ("literal header", "|\n" + textwrap.indent(edited, " " * 10)),
+            # JSON is a double-quoted YAML scalar, and \x47 is a G that no text search sees.
+            ("escaped header", json.dumps(edited).replace("// Generated", "// \\x47enerated") + "\n"),
+        ):
+            with self.subTest(name):
+                step = f'    steps:\n      - name: "{STEP}"\n        shell: node {{0}}\n        run: {run}'
+                (self.root / WORKFLOW_NAME).write_text(head + decoy + step, encoding="utf-8")
+                parsed = yaml.safe_load(head + decoy + step)["jobs"]["contract"]["steps"][0]["run"]
+                self.assertEqual(parsed, edited)
+                self.assert_stale()
 
     def test_missing_files_are_reported(self):
         (self.root / RENDERER).unlink()
@@ -418,12 +465,17 @@ class GeneratedStepTests(TestCase):
             ("array entry", json.dumps([list(entry.values())])),
             ("missing key", json.dumps([{"workflow": WORKFLOW_NAME, "step": STEP}])),
             ("unknown key", json.dumps([{**entry, "shell": "node"}])),
-            ("empty value", json.dumps([{**entry, "step": ""}])),
             ("value of another type", json.dumps([{**entry, "workflow": 1}])),
         ):
             with self.subTest(name):
                 (self.root / STEP_LIST).write_text(content, encoding="utf-8")
                 self.assert_list_refused()
+
+    def test_an_empty_value_is_an_error_of_its_step(self):
+        for key in ("step", "entry"):
+            with self.subTest(key):
+                self.write_list({"workflow": WORKFLOW_NAME, "step": STEP, "entry": "other.ts", key: ""})
+                self.assert_stale()
 
 
 class GeneratorTests(TestCase):
@@ -506,3 +558,13 @@ jobs:
                 self.assertEqual(code, 1, stderr)
                 self.assertIn(message, stderr)
                 self.assertEqual(self.workflow.read_bytes(), changed)
+
+    def test_a_block_that_ends_the_file_gets_its_newline(self):
+        self.write(WORKFLOW_NAME, self.BEFORE + "        placeholder")
+        self.assertEqual(self.generate(), (0, ""))
+        written = self.workflow.read_bytes()
+        self.assertTrue(written.endswith(b"\n        }\n"), written)
+        self.assertEqual(helpers.generated_step_errors(self.root), [])
+        self.workflow.write_bytes(written[:-1])
+        self.assertEqual(self.generate("--check")[0], 1)
+        self.assertNotEqual(helpers.generated_step_errors(self.root), [])

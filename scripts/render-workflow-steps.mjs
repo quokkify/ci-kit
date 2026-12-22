@@ -45,12 +45,14 @@ async function render(entry) {
   return block;
 }
 
+// Spaces only, as scripts/validate_helpers.py reads the same lines.
+const unindented = line => line.replace(/^ +/, "");
 const indentOf = line => line.length - line.trimStart().length;
 
 // Replaces the lines of the step's `run: |` block and keeps every other byte of the workflow.
 function replaceRun(workflow, path, name, block) {
   const lines = workflow.split("\n");
-  const steps = lines.flatMap((line, index) => (line.trimStart() === `- name: ${name}` ? [index] : []));
+  const steps = lines.flatMap((line, index) => (unindented(line) === `- name: ${name}` ? [index] : []));
   if (steps.length !== 1) {
     throw new Error(`${path}: found ${steps.length} steps that start with "- name: ${name}". Write exactly one`);
   }
@@ -66,7 +68,9 @@ function replaceRun(workflow, path, name, block) {
   // Empty lines after the block separate it from what follows.
   while (end > run + 1 && !lines[end - 1].trim()) end -= 1;
   const indented = block.replace(/\n$/, "").replace(/^(?=.)/gm, " ".repeat(keys + 2));
-  return [...lines.slice(0, run + 1), indented, ...lines.slice(end)].join("\n");
+  // A block that ends the file gets the newline that the parsed script has.
+  const rest = end < lines.length ? lines.slice(end) : [""];
+  return [...lines.slice(0, run + 1), indented, ...rest].join("\n");
 }
 
 const args = process.argv.slice(2);

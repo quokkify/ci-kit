@@ -1,5 +1,5 @@
 // The rules and messages of the PR contract. .github/workflows/pr-contract.yml is generated from this file:
-// run scripts/render-pr-contract.mjs after a change.
+// run scripts/render-workflow-steps.mjs after a change.
 // check() and sections() must stay free of Node.js modules; only readJson() reads a file.
 import { readFileSync } from "node:fs";
 import { DecisionError, type DecisionCommand } from "./decision.js";

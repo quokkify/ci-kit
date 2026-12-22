@@ -1,4 +1,4 @@
-// The script of .github/workflows/pr-contract.yml. scripts/render-pr-contract.mjs bundles it into one
+// The script of .github/workflows/pr-contract.yml. scripts/render-workflow-steps.mjs bundles it into one
 // CommonJS file, which runs on the runner's Node.js without packages: render again after a change.
 import { appendFileSync } from "node:fs";
 import { check, readJson } from "./pr-contract.js";
