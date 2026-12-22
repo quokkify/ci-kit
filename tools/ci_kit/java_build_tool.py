@@ -1,4 +1,4 @@
-"""Preview build-tool: auto from java-ci.yml without executing a wrapper."""
+"""Detect the Java build tool as build-tool: auto in java-ci.yml does, without executing a wrapper."""
 
 import os
 from pathlib import Path
