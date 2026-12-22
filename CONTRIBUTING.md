@@ -56,7 +56,8 @@ The core module's `PR contract` check (`.github/workflows/pr-contract.yml`) enfo
 rules from the PR event alone. Pull requests opened by bots (GitHub Apps such as Renovate,
 Dependabot and the release App's bot) are exempt; a branch name never is.
 
-The script of its step is generated; edit the rest of the workflow by hand. The rules are in
+The script of its step is generated; edit the rest of the workflow by hand. The same holds for
+the step `Select languages with TypeScript` of `codeql-analysis.yml`. The PR contract rules are in
 `plugins/builtin/decisions/src/pr-contract.ts` and the script in `pr-contract-workflow.ts` next to
 it. After editing a source, run `pnpm install` and `node scripts/render-workflow-steps.mjs` and
 commit the workflow. `scripts/validate.py` fails on a stale or hand-edited script without Node.js;
@@ -75,8 +76,8 @@ verification. Missing suites and files without test cases fail closed.
 The toolkit's `Validate toolkit` run also compares the installed `ci-kit` preview
 subcommands with the workflow logic in shadow mode: `tests/pr_contract_shadow.py`,
 `tests/java_build_tool_shadow.py` and `tests/node_package_manager_shadow.py` replay
-fixtures, and the CodeQL workflow compares its language selection with
-`ci-kit codeql-languages` in its runs. A difference or a failed comparison is reported
+fixtures, and the CodeQL workflow compares its language selection with a script generated from the
+TypeScript rules in its runs. A difference or a failed comparison is reported
 as a warning (`PR contract shadow`, `Java build tool shadow`,
 `Node package manager shadow`, `CodeQL shadow`) and never fails the job. Treat such a
 warning as a real finding: the YAML and the CLI disagree, so find the changed decision,
