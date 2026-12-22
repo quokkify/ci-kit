@@ -7,6 +7,7 @@ generated release caller grants each called job the permissions it requests.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import json
 import re
@@ -236,6 +237,31 @@ class ReleaseFlowLockedInstallTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 (job,) = load(WORKFLOWS / name)["jobs"].values()
                 self.assertIn(f"--python-version={step_named(job, 'Set up Python')['with']['python-version']}", argv)
+
+
+def locked_file_errors(root: Path):
+    """Take the lock shape rule out of validate.py, which runs every check when it is imported."""
+    tree = ast.parse((ROOT / "scripts/validate.py").read_text(encoding="utf-8"))
+    body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "locked_file_errors"]
+    namespace = {"ROOT": root, "re": re}
+    exec(compile(ast.Module(body=body, type_ignores=[]), "validate.py", "exec"), namespace)
+    return namespace["locked_file_errors"]
+
+
+class LockHeaderPlaceTests(unittest.TestCase):
+    """pip reads a `coding` comment on the first two lines; another encoding can hide an option in a comment."""
+
+    def test_the_uv_header_must_be_the_first_two_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(ROOT / "requirements", root / "requirements")
+            for lock, source in ALL_LOCKS.items():
+                with self.subTest(lock=lock):
+                    self.assertEqual(locked_file_errors(ROOT)({lock: source}, "3.15"), [])
+                    original = (root / lock).read_text(encoding="utf-8")
+                    (root / lock).write_text(f"# coding: utf-7\n{original}", encoding="utf-8")
+                    errors = locked_file_errors(root)({lock: source}, "3.15")
+                    self.assertTrue(any("first two lines" in error for error in errors), errors)
 
 
 class ReleaseLockContentTests(unittest.TestCase):

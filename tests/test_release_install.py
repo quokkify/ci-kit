@@ -18,19 +18,21 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-# Every release handler of cli.py (test_ci_kit_release_cli, test_release_doctor), every command body
-# (the three flow suites), the declaration loader and the renderer (test_release_flow_cut_refresh).
+# Every release handler of cli.py (test_ci_kit_release_cli, test_release_doctor) and every command body
+# (the three flow suites). The flow suites replace the GitHub client, so test_release_gh runs the real one.
+# The other suites run the declaration loader, the renderer and the rest of the release package.
 # This module is not in the list, so the new environment does not run it again.
 SUITES = (
-    "test_ci_kit_release_cli", "test_release_config", "test_release_doctor", "test_release_flow_back_merge",
-    "test_release_flow_cut_refresh", "test_release_flow_guard_tag",
+    "test_ci_kit_release_cli", "test_release_gh", "test_release_config", "test_release_doctor",
+    "test_release_files", "test_release_commits", "test_release_prepare", "test_release_version",
+    "test_release_flow_back_merge", "test_release_flow_cut_refresh", "test_release_flow_guard_tag",
 )
 LOCK_PYTHON = re.search(
     r"--python-version=(\S+)", (ROOT / "requirements/release.lock").read_text(encoding="utf-8")
 ).group(1)
 # The CI job that runs the suites. It never skips: another Python there is a failure, not a skip.
 CI_JOB = "unit-tests"
-# Installed distributions that nothing in release.in or the build lock asks for, and the reverse.
+# Installed distributions that nothing in release.in or fleet-build.in asks for, and the reverse.
 UNEXPECTED = r"""
 import re, sys
 from importlib import metadata
@@ -51,7 +53,7 @@ while todo:
         todo += metadata.requires(name) or []
     except metadata.PackageNotFoundError:
         pass
-build = re.findall(r"(?m)^([A-Za-z0-9][\w.-]*)==", (requirements / "fleet-build.lock").read_text())
+build = [Requirement(pin).name for pin in (requirements / "fleet-build.in").read_text().split()]
 needed |= {canonicalize_name(name) for name in [*build, "ci-kit"]}
 installed = {canonicalize_name(dist.metadata["Name"]) for dist in metadata.distributions()}
 if installed != needed:
@@ -78,6 +80,10 @@ def install(tmp: Path, checkout: Path) -> tuple[Path, subprocess.CompletedProces
     shutil.copytree(checkout / "requirements", toolkit / "requirements")
     shutil.copyfile(checkout / "pyproject.toml", toolkit / "pyproject.toml")
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+    # The outer Python may have the `copier` program on PATH; the release jobs have none.
+    stub = venv / "bin/copier"
+    stub.write_text("#!/bin/sh\necho 'copier stub: the release jobs install no copier' >&2\nexit 1\n", encoding="utf-8")
+    stub.chmod(0o755)
     workflow = yaml.safe_load((ROOT / ".github/workflows/release-tag.yml").read_text(encoding="utf-8"))
     script = next(step["run"] for step in workflow["jobs"]["tag"]["steps"] if step.get("name") == "Install ci-kit")
     env = {**environment(venv), "GITHUB_WORKSPACE": str(workspace)}
@@ -123,32 +129,37 @@ class ReleaseInstallTests(unittest.TestCase):
         result = run_suites(self.venv, self.checkout, *SUITES)
         self.assertEqual(result.returncode, 0, result.stderr[-6000:])
 
-    def test_an_import_of_something_not_installed_fails(self) -> None:
+    def test_a_use_of_something_not_installed_fails(self) -> None:
+        handler = ("tools/ci_kit/cli.py", "    def handler(args: argparse.Namespace) -> int:\n", " " * 8)
+        client = ("tools/ci_kit/release/gh.py", '        label = f"gh api {method} {path}"\n', " " * 8)
         cases = {
-            "an import": "import copier",
-            "an import by name": 'importlib.import_module("copier")',
-            "a module run": 'subprocess.run([sys.executable, "-m", "copier", "--version"], check=True)',
+            "an import": (handler, "import copier", "No module named 'copier'"),
+            "an import by name": (handler, 'importlib.import_module("copier")', "No module named 'copier'"),
+            "a module run": (handler, 'subprocess.run([sys.executable, "-m", "copier"], check=True)', "No module named copier"),
+            "a program run": (handler, 'subprocess.run(["copier", "--version"], check=True)', "copier stub"),
+            "an import in the GitHub client": (client, "import copier", "No module named 'copier'"),
         }
-        cli = self.checkout / "tools/ci_kit/cli.py"
-        original = cli.read_text(encoding="utf-8")
-        self.addCleanup(cli.write_text, original, encoding="utf-8")
-        marker = "    def handler(args: argparse.Namespace) -> int:\n"
-        self.assertIn(marker, original)
-        for label, line in cases.items():
+        for label, ((path, marker, indent), line, fragment) in cases.items():
             with self.subTest(label):
-                cli.write_text(original.replace(marker, f"{marker}        {line}\n"), encoding="utf-8")
-                result = run_suites(self.venv, self.checkout, "test_ci_kit_release_cli")
+                source = self.checkout / path
+                original = source.read_text(encoding="utf-8")
+                self.assertIn(marker, original)
+                source.write_text(original.replace(marker, f"{marker}{indent}{line}\n"), encoding="utf-8")
+                try:
+                    result = run_suites(self.venv, self.checkout, "--failfast", *SUITES)
+                finally:
+                    source.write_text(original, encoding="utf-8")
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("copier", result.stderr)
+                self.assertIn(fragment, result.stderr)
 
-    def assert_install_rejects(self, change, fragment: str) -> None:
+    def assert_install_rejects(self, change, fragment: str, name: str = "release.lock") -> None:
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory).resolve()
             checkout = tmp / "checkout"
             for part in ("tools", "requirements"):
                 shutil.copytree(ROOT / part, checkout / part, ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copyfile(ROOT / "pyproject.toml", checkout / "pyproject.toml")
-            lock = checkout / "requirements/release.lock"
+            lock = checkout / "requirements" / name
             lock.write_text(change(lock.read_text(encoding="utf-8")), encoding="utf-8")
             _, result = install(tmp, checkout)
             self.assertNotEqual(result.returncode, 0)
@@ -160,6 +171,12 @@ class ReleaseInstallTests(unittest.TestCase):
     def test_a_package_that_nothing_needs_fails(self) -> None:
         fleet = (ROOT / "requirements/fleet.lock").read_text(encoding="utf-8")
         self.assert_install_rejects(lambda text: text + block(fleet, "colorama"), "not needed: ['colorama']")
+
+    def test_a_package_only_in_the_build_lock_fails(self) -> None:
+        fleet = (ROOT / "requirements/fleet.lock").read_text(encoding="utf-8")
+        self.assert_install_rejects(
+            lambda text: text + block(fleet, "colorama"), "not needed: ['colorama']", "fleet-build.lock"
+        )
 
     def test_a_wrong_hash_fails(self) -> None:
         def change(text: str) -> str:
