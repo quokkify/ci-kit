@@ -8,6 +8,7 @@ on:
       - .github/workflows/java-ci.yml
       - .github/workflows/node-ci.yml
       - .github/workflows/pr-contract.yml
+      - .github/workflows/validate.yml
       - actions/junit-step-summary/**
       - actions/setup-node/**
       - packages/**
@@ -17,6 +18,7 @@ on:
       - tests/cli/**
       - tests/*_shadow.py
       - tests/node_package_manager_*.py
+      - tests/test_ci_kit_gate.py
       - tests/test_pr_contract.py
       - tools/ci_kit/**
       - package.json

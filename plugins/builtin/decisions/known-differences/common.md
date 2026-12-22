@@ -30,5 +30,6 @@ with 2. TypeScript ignores it and runs the command.
 
 ## The --format option
 
-Every TypeScript command has `--format` with the single choice `json`. The
-Python `codeql-languages` command has no such option and refuses it.
+Every TypeScript decision command, which `gate` is not, has `--format` with the
+single choice `json`. The Python `codeql-languages` command has no such option
+and refuses it.

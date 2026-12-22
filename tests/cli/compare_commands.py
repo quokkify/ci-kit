@@ -10,7 +10,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +33,9 @@ class Case:
     args: tuple[str, ...]
     build: Callable[[Path], Mapping[str, str] | None]
     difference: str = ""
+    env: Mapping[str, str] = field(default_factory=dict)  # added to the environment of both sides
+    files: tuple[str, ...] = ()  # below the fixture; their bytes are compared, with or without a difference
+    code: int | None = None  # the exit code the candidate must return
 
 
 def load_commands(directory: Path = COMMANDS) -> dict:
@@ -45,8 +48,9 @@ def load_commands(directory: Path = COMMANDS) -> dict:
     return modules
 
 
-def run(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
-    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", cwd), "PYTHONPATH": str(ROOT / "tools")}
+def run(argv: list[str], cwd: str, extra: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", cwd), "PYTHONPATH": str(ROOT / "tools"),
+           **(extra or {})}
     return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=60)
 
 
@@ -61,14 +65,34 @@ def check(command: str, case: Case, candidate: list[str], known: Path) -> str | 
     if case.difference and case.difference not in headings(command, known):
         return f"no heading {case.difference!r} in the known differences"
     with tempfile.TemporaryDirectory() as fixture, tempfile.TemporaryDirectory() as cwd:
-        placeholders = {"repo": fixture, **(case.build(Path(fixture)) or {})}
-        args = [command]
-        for arg in case.args:
-            for key, value in placeholders.items():
-                arg = arg.replace("{" + key + "}", value)
-            args.append(arg)
-        results = [run(side + args, cwd) for side in (REFERENCE, candidate)]
-    reference, result = ((item.returncode, item.stdout, item.stderr) for item in results)
+        root = Path(fixture)
+
+        def build() -> list[str]:
+            placeholders = {"repo": fixture, **(case.build(root) or {})}
+            args = [command]
+            for arg in case.args:
+                for key, value in placeholders.items():
+                    arg = arg.replace("{" + key + "}", value)
+                args.append(arg)
+            return args
+
+        def read() -> dict[str, bytes | None]:
+            return {name: (root / name).read_bytes() if (root / name).is_file() else None for name in case.files}
+
+        args = build()
+        first = run(REFERENCE + args, cwd, case.env)
+        written = [read()]
+        if case.files:  # a command may append to them, so the candidate gets a fixture of its own
+            for item in root.iterdir():
+                shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink()
+            args = build()
+        second = run(candidate + args, cwd, case.env)
+        written.append(read())
+    reference, result = ((item.returncode, item.stdout, item.stderr) for item in (first, second))
+    if case.code is not None and result[0] != case.code:
+        return f"candidate returned exit code {result[0]} instead of {case.code}: {result}"
+    if written[0] != written[1]:
+        return f"files\n  reference {written[0]}\n  candidate {written[1]}"
     if case.difference:
         if result[0] not in (0, 1, 2) or not (result[1] or result[2]) or CRASH.search(result[2]):
             return f"candidate crashed: (code, stdout, stderr) {result}"

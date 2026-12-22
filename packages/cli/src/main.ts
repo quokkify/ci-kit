@@ -4,6 +4,7 @@ import { decisionCommands } from "@quokkify/ci-plugin-decisions";
 import { junitEnvironment, junitPlugin } from "@quokkify/ci-plugin-junit";
 import { appendReport } from "@quokkify/ci-provider-github";
 import { addDecisions } from "./decisions.js";
+import { gate } from "./gate.js";
 import { versionLine } from "./version.js";
 
 interface Options {
@@ -62,6 +63,16 @@ cli.command("junit").command("summary")
   .option("--fail-on-missing", "Reject empty matches")
   .action(summary);
 addDecisions(cli, decisionCommands);
+cli.command("gate")
+  .description("Decide whether the validation jobs passed")
+  .requiredOption("--enabled <json>", "Enabled modules, a JSON array")
+  .requiredOption("--needs <json>", "The needs context of the gate job")
+  .option("--jobs-file <path>", "Jobs of the run, from the GitHub API")
+  .requiredOption("--ref <ref>", "Toolkit ref of the runbook links")
+  .option("--summary <path>", "Append the table to this file")
+  .option("--plan-codes <json>", "Error codes of a failed plan", "[]")
+  .option("--template-commits <json>", "Template commit of each module", "{}")
+  .action(gate);
 
 try {
   await cli.parseAsync();
