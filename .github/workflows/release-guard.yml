@@ -33,9 +33,14 @@ jobs:
       # From here on Python runs isolated (-I) and outside the checkout, so
       # modules in the caller repository (a root pip/, json.py, yaml.py) are
       # never imported in place of the interpreter's or the toolkit's own.
+      # Everything installed is hash-locked, as in the other release jobs.
       - name: Install ci-kit
         working-directory: ${{ runner.temp }}
-        run: python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"
+        run: |
+          set -euo pipefail
+          python -I -m pip install --require-hashes --no-deps --only-binary=:all: -r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"
+          python -I -m pip install --require-hashes --no-deps --no-build-isolation -r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"
+          python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"
       - name: Run release command
         id: release
         working-directory: ${{ runner.temp }}

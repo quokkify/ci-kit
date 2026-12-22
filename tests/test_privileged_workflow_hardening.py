@@ -7,10 +7,13 @@ generated release caller grants each called job the permissions it requests.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
+import shutil
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -18,8 +21,10 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from module_test_support import render_tree, shared_template_repo
+from validate_helpers import release_lock_errors
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -30,6 +35,8 @@ FLEET_LOCKS = {
     "requirements/fleet-build.lock": "requirements/fleet-build.in",
     "requirements/fleet.lock": "requirements/fleet.in",
 }
+RELEASE_LOCKS = {"requirements/release.lock": "requirements/release.in"}
+ALL_LOCKS = {**FLEET_LOCKS, **RELEASE_LOCKS}
 FLEET_INSTALL_COMMANDS = [
     "python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/fleet-build.lock",
     "python -m pip install --require-hashes --no-deps --no-build-isolation -r requirements/fleet.lock",
@@ -118,7 +125,7 @@ class FleetLockedInstallTests(unittest.TestCase):
         self.assertLess(steps.index(self.install), steps.index(step_named(self.workflow["jobs"]["update"], "Update Copier fleet")))
 
     def test_every_locked_requirement_is_exact_and_hashed(self) -> None:
-        for lock in FLEET_LOCKS:
+        for lock in ALL_LOCKS:
             with self.subTest(lock=lock):
                 requirements = locked_requirements((ROOT / lock).read_text(encoding="utf-8"))
                 self.assertTrue(requirements)
@@ -128,7 +135,7 @@ class FleetLockedInstallTests(unittest.TestCase):
 
     def test_lock_headers_record_a_command_renovate_can_rerun(self) -> None:
         python_version = self.setup["with"]["python-version"]
-        for lock, source in FLEET_LOCKS.items():
+        for lock, source in ALL_LOCKS.items():
             with self.subTest(lock=lock):
                 argv = lock_header_command((ROOT / lock).read_text(encoding="utf-8"))
                 self.assertEqual(argv[:3], ["uv", "pip", "compile"])
@@ -148,9 +155,9 @@ class FleetLockedInstallTests(unittest.TestCase):
         config = json.loads(RENOVATE_CONFIG.read_text(encoding="utf-8"))
         self.assertIn("pip-compile", config["enabledManagers"])
         lock_patterns = [regex(item) for item in config["pip-compile"]["managerFilePatterns"]]
-        for lock in FLEET_LOCKS:
+        for lock in ALL_LOCKS:
             self.assertTrue(any(pattern.search(lock) for pattern in lock_patterns), lock)
-        for source in FLEET_LOCKS.values():
+        for source in ALL_LOCKS.values():
             self.assertFalse(any(pattern.search(source) for pattern in lock_patterns), source)
 
         inline = next(
@@ -159,7 +166,7 @@ class FleetLockedInstallTests(unittest.TestCase):
             if "(?<depName>PyYAML|copier|jsonschema)" in "".join(manager["matchStrings"])
         )
         inline_patterns = [regex(item) for item in inline["managerFilePatterns"]]
-        for path in (*FLEET_LOCKS, *FLEET_LOCKS.values()):
+        for path in (*ALL_LOCKS, *ALL_LOCKS.values()):
             self.assertFalse(any(pattern.search(path) for pattern in inline_patterns), path)
 
         group = next(
@@ -174,14 +181,17 @@ class FleetLockedInstallTests(unittest.TestCase):
         config = json.loads(RENOVATE_CONFIG.read_text(encoding="utf-8"))
         for manager in config["customManagers"]:
             patterns = [regex(item) for item in manager["managerFilePatterns"]]
-            for lock in FLEET_LOCKS:
+            for lock in ALL_LOCKS:
                 with self.subTest(manager=manager["description"], lock=lock):
                     self.assertFalse(any(pattern.search(lock) for pattern in patterns))
 
-    def test_fleet_updates_never_automerge_and_wait_a_week(self) -> None:
+    def test_lock_updates_never_automerge_and_wait_a_week(self) -> None:
         config = json.loads(RENOVATE_CONFIG.read_text(encoding="utf-8"))
         rules = config["packageRules"]
-        rule = next(item for item in rules if item.get("matchFileNames") == ["requirements/fleet*"])
+        globs = ["requirements/fleet*", "requirements/release*"]
+        rule = next(item for item in rules if item.get("matchFileNames") == globs)
+        for path in (*ALL_LOCKS, *ALL_LOCKS.values()):
+            self.assertTrue(any(fnmatch.fnmatch(path, glob) for glob in globs), path)
         self.assertEqual(set(rule) - {"description"}, {"matchFileNames", "automerge", "minimumReleaseAge"})
         self.assertIs(rule["automerge"], False)
         self.assertEqual(rule["minimumReleaseAge"], "7 days")
@@ -193,23 +203,21 @@ class FleetLockedInstallTests(unittest.TestCase):
 
 
 RELEASE_TOKEN_WORKFLOWS = ("release-branch.yml", "release-tag.yml", "release-back-merge.yml")
+RELEASE_WORKFLOWS = (*RELEASE_TOKEN_WORKFLOWS, "release-guard.yml")
 RELEASE_LOCKED_INSTALL_COMMANDS = [
     'python -I -m pip install --require-hashes --no-deps --only-binary=:all: '
     '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet-build.lock"',
     'python -I -m pip install --require-hashes --no-deps --no-build-isolation '
-    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/fleet.lock"',
+    '-r "$GITHUB_WORKSPACE/.toolkit/requirements/release.lock"',
     'python -I -m pip install --no-deps --no-build-isolation "$GITHUB_WORKSPACE/.toolkit"',
 ]
 
 
 class ReleaseFlowLockedInstallTests(unittest.TestCase):
-    """Regression guard: the jobs that mint the release App token import only hash-locked code.
+    """Regression guard: the release jobs import only hash-locked code, and only what the release commands need."""
 
-    They reuse the fleet locks, which pin exactly the ci_kit runtime dependencies (see
-    test_fleet_inputs_match_the_ci_kit_runtime_dependencies) and which Renovate keeps current."""
-
-    def test_token_jobs_install_only_from_the_hash_locks_then_the_toolkit_without_dependencies(self) -> None:
-        for name in RELEASE_TOKEN_WORKFLOWS:
+    def test_release_jobs_install_only_from_the_hash_locks_then_the_toolkit_without_dependencies(self) -> None:
+        for name in RELEASE_WORKFLOWS:
             with self.subTest(workflow=name):
                 (job,) = load(WORKFLOWS / name)["jobs"].values()
                 install = step_named(job, "Install ci-kit")
@@ -219,18 +227,89 @@ class ReleaseFlowLockedInstallTests(unittest.TestCase):
                 self.assertTrue(install["run"].startswith("set -euo pipefail\n"))
                 self.assertNotRegex(install["run"], r"[A-Za-z0-9_.-]+==")
                 steps = job["steps"]
-                self.assertLess(steps.index(install), steps.index(step_named(job, "Mint release token")))
+                after = "Run release command" if name == "release-guard.yml" else "Mint release token"
+                self.assertLess(steps.index(install), steps.index(step_named(job, after)))
 
-    def test_the_locks_the_token_jobs_install_are_the_fleet_locks(self) -> None:
-        installed = {
-            re.search(r'requirements/[\w.-]+\.lock', command).group(0)
-            for command in RELEASE_LOCKED_INSTALL_COMMANDS if " -r " in command
+    def test_the_release_lock_is_made_for_the_python_of_every_release_job(self) -> None:
+        argv = lock_header_command((ROOT / "requirements/release.lock").read_text(encoding="utf-8"))
+        for name in RELEASE_WORKFLOWS:
+            with self.subTest(workflow=name):
+                (job,) = load(WORKFLOWS / name)["jobs"].values()
+                self.assertIn(f"--python-version={step_named(job, 'Set up Python')['with']['python-version']}", argv)
+
+
+class ReleaseLockContentTests(unittest.TestCase):
+    """The release lock holds what the release commands import, at the versions of the fleet lock."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        for part in ("tools/ci_kit", "requirements"):
+            shutil.copytree(ROOT / part, self.root / part, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.root / "scripts").mkdir()
+        for part in ("pyproject.toml", "scripts/enrich_release_notes.py"):
+            shutil.copyfile(ROOT / part, self.root / part)
+
+    def edit(self, path: str, old: str, new: str) -> None:
+        text = (self.root / path).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        (self.root / path).write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def append(self, path: str, line: str) -> None:
+        with (self.root / path).open("a", encoding="utf-8") as handle:
+            handle.write(f"\n{line}\n")
+
+    def assert_rejected(self, fragment: str) -> None:
+        errors = release_lock_errors(self.root)
+        self.assertTrue(any(fragment in error for error in errors), errors)
+
+    def test_the_checkout_passes(self) -> None:
+        self.assertEqual(release_lock_errors(ROOT), [])
+        self.assertEqual(release_lock_errors(self.root), [])
+
+    def test_an_unlocked_import_on_a_release_path_is_rejected(self) -> None:
+        cases = {
+            "a release module": ("tools/ci_kit/release/flow.py", "import requests", "requests"),
+            "a lazy import": ("tools/ci_kit/release/gh.py", "def later():\n    from copier import run_copy", "copier"),
+            "a module the CLI loads": ("tools/ci_kit/gate.py", "import requests", "requests"),
+            "a lazy import behind one": ("tools/ci_kit/drift.py", "def later():\n    import requests", "requests"),
+            "the renderer": ("scripts/enrich_release_notes.py", "import requests", "requests"),
         }
-        self.assertEqual(installed, set(FLEET_LOCKS))
+        for label, (path, line, module) in cases.items():
+            with self.subTest(label):
+                original = (self.root / path).read_text(encoding="utf-8")
+                self.append(path, line)
+                self.assert_rejected(f"{path} imports {module}")
+                (self.root / path).write_text(original, encoding="utf-8")
 
-    def test_the_guard_holds_no_token_and_keeps_the_plain_install(self) -> None:
-        (job,) = load(WORKFLOWS / "release-guard.yml")["jobs"].values()
-        self.assertEqual(step_named(job, "Install ci-kit")["run"], 'python -I -m pip install "$GITHUB_WORKSPACE/.toolkit"')
+    def test_an_unlocked_import_in_a_release_handler_is_rejected(self) -> None:
+        self.edit("tools/ci_kit/cli.py", "    from .release import doctor\n", "    import copier\n    from .release import doctor\n")
+        self.assert_rejected("tools/ci_kit/cli.py imports copier")
+
+    def test_a_pin_that_differs_from_pyproject_is_rejected(self) -> None:
+        for path in ("pyproject.toml", "requirements/release.in"):
+            with self.subTest(path=path):
+                original = (self.root / path).read_text(encoding="utf-8")
+                self.edit(path, "PyYAML==6.0.4", "PyYAML==6.0.3")
+                self.assert_rejected("must pin exactly")
+                (self.root / path).write_text(original, encoding="utf-8")
+
+    def test_a_missing_or_extra_pin_is_rejected(self) -> None:
+        for label, old, new in (("missing", "PyYAML==6.0.4\n", ""), ("extra", "PyYAML", "copier==9.19.1\nPyYAML")):
+            with self.subTest(label):
+                original = (self.root / "requirements/release.in").read_text(encoding="utf-8")
+                self.edit("requirements/release.in", old, new)
+                self.assert_rejected("must pin exactly")
+                (self.root / "requirements/release.in").write_text(original, encoding="utf-8")
+
+    def test_a_pin_absent_from_the_lock_is_rejected(self) -> None:
+        self.edit("requirements/release.lock", "pyyaml==6.0.4", "pyyaml==6.0.3")
+        self.assert_rejected("does not contain pyyaml==6.0.4")
+
+    def test_a_version_that_differs_from_the_fleet_lock_is_rejected(self) -> None:
+        self.edit("requirements/release.lock", "attrs==26.1.0", "attrs==26.0.0")
+        self.assert_rejected("attrs must have the same version")
 
 
 class ReleaseFleetSecretTests(unittest.TestCase):

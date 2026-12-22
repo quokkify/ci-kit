@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
+import sys
+import tomllib
 from collections import Counter
 from pathlib import Path
 
@@ -20,6 +23,104 @@ def repository_files(root: Path, *patterns: str) -> list[Path]:
         path for pattern in patterns for path in root.rglob(pattern)
         if path.is_file() and not {".git", ".turbo", "node_modules"}.intersection(path.relative_to(root).parts)
     )
+
+
+# The distribution behind each third-party import that a release command may use.
+IMPORT_DISTRIBUTIONS = {"copier": "copier", "jsonschema": "jsonschema", "yaml": "pyyaml"}
+
+
+def _imported_names(tree: ast.Module, package: list[str], only_release_functions: bool) -> list[str]:
+    """Return the dotted names a module imports; `from a import b` also gives `a.b`, which may be a module."""
+    names: list[str] = []
+    pending: list[ast.AST] = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            names.extend([module, *(f"{module}.{alias.name}" for alias in node.names)])
+        elif (only_release_functions and isinstance(node, ast.FunctionDef)
+                and "release" not in node.name and node.name != "main"):
+            continue
+        pending.extend(ast.iter_child_nodes(node))
+    return names
+
+
+def release_imports(root: Path) -> dict[str, str]:
+    """Map each third-party module that the release commands import to a file that imports it.
+
+    The walk starts at the CLI, the release package and the renderer and follows every ci_kit import,
+    lazy ones too. In cli.py a lazy import counts only in `main` and in the functions named for release.
+    """
+    tools = root / "tools"
+    cli = tools / "ci_kit/cli.py"
+    pending = [cli, tools / "ci_kit/__init__.py", root / "scripts/enrich_release_notes.py",
+               *sorted((tools / "ci_kit/release").glob("*.py"))]
+    seen: set[Path] = set()
+    third_party: dict[str, str] = {}
+    while pending:
+        path = pending.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        package = list(path.relative_to(tools).parts[:-1]) if path.is_relative_to(tools) else []
+        for name in _imported_names(ast.parse(path.read_text(encoding="utf-8")), package, path == cli):
+            parts = name.split(".")
+            if parts[0] == "ci_kit":
+                for end in range(1, len(parts) + 1):
+                    target = tools.joinpath(*parts[:end])
+                    pending.extend([target.with_suffix(".py"), target / "__init__.py"])
+            elif parts[0] not in sys.stdlib_module_names:
+                third_party.setdefault(parts[0], path.relative_to(root).as_posix())
+    return third_party
+
+
+def _locked_versions(text: str) -> dict[str, set[str]]:
+    """Map each package of a lock to its `version ; marker` texts."""
+    versions: dict[str, set[str]] = {}
+    for name, version in re.findall(r"^([A-Za-z0-9][\w.-]*)==([^\\\n]+)", text, re.MULTILINE):
+        versions.setdefault(name.lower(), set()).add(version.strip())
+    return versions
+
+
+def release_lock_errors(root: Path) -> list[str]:
+    """Require the release lock to hold what the release commands import, at the fleet lock's versions."""
+    errors: list[str] = []
+    try:
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        pins = (root / "requirements/release.in").read_text(encoding="utf-8").split()
+        release = _locked_versions((root / "requirements/release.lock").read_text(encoding="utf-8"))
+        fleet = _locked_versions((root / "requirements/fleet.lock").read_text(encoding="utf-8"))
+        imports = release_imports(root)
+    except (OSError, UnicodeDecodeError, SyntaxError, tomllib.TOMLDecodeError) as exc:
+        return [f"requirements/release.lock: cannot check the release lock: {exc}"]
+
+    dependencies = {pin.split("==")[0].lower(): pin for pin in project["project"]["dependencies"]}
+    needed: list[str] = []
+    for module, path in sorted(imports.items()):
+        pin = dependencies.get(IMPORT_DISTRIBUTIONS.get(module, ""))
+        if pin is None or pin not in pins:
+            errors.append(f"{path} imports {module}, which the release lock does not contain")
+        if pin is not None:
+            needed.append(pin)
+    if sorted(pins) != sorted(needed):
+        errors.append(
+            "requirements/release.in must pin exactly the pyproject.toml runtime dependencies "
+            f"that the release commands import: {sorted(needed)}, not {sorted(pins)}"
+        )
+    for pin in pins:
+        name, _, version = pin.partition("==")
+        if version not in release.get(name.lower(), set()):
+            errors.append(f"requirements/release.lock: does not contain {name.lower()}=={version}; regenerate it")
+    for name in sorted(release.keys() & fleet.keys()):
+        if release[name] != fleet[name]:
+            errors.append(
+                f"requirements/release.lock: {name} must have the same version as in requirements/fleet.lock, "
+                f"{sorted(fleet[name])}, not {sorted(release[name])}"
+            )
+    return errors
 
 
 def load_yaml_or_error(path: Path, errors: list[str], label: str) -> object | None:
