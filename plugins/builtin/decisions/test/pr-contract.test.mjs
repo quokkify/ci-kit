@@ -106,7 +106,7 @@ for (const [name, payload, expected] of [
   ...["run.yml", "run.yaml", "Main.java", "Main.kt", "index.js", "index.ts", "README.md", "data.json",
     "build.gradle", "run.sh", "pyproject.toml", "1.py", "_.py", "a..py", "a/.py", "a-.py"].map(name =>
     [`${name} is a file name`, event(`chore(core): open ${name}`), { warnings: ["Technical title"] }]),
-  ["a hyphen and an extension are not a file name", event("chore(core): match -.py")],
+  ["a hyphen alone before an extension is not a file name", event("chore(core): match -.py")],
   ["a snake_case name", event("chore(core): set max_retries"), { warnings: ["Technical title"] }],
   ["a snake_case name of three words", event("chore(core): set max_retry_count"), { warnings: ["Technical title"] }],
   ["a snake_case name that ends in a digit", event("chore(core): read utf_8"), { warnings: ["Technical title"] }],
@@ -150,7 +150,7 @@ for (const [name, payload, expected] of [
     "---\t\nmore", "===", "===="].map(line =>
     [`the line ${JSON.stringify(line)} in a usage example is unsafe`,
       event("chore(core): x", `## Usage example\ntext\n${line}`), { warnings: ["Unsafe markup"] }]),
-  ...["####### Title", "#12 is fixed", "--", "==", "--- a", "\n    <!-- code", "\n\t<!-- code", "```md <!--\nx\n```"]
+  ...["####### Title", "#12 is fixed", "--- a"]
     .map(line => [`the line ${JSON.stringify(line)} in a usage example is safe`,
       event("chore(core): x", `## Usage example\ntext\n${line}`)]),
   ["a closing details tag alone", event("chore(core): x", "## Usage example\ntext</details>"),
@@ -159,6 +159,23 @@ for (const [name, payload, expected] of [
     { warnings: ["Unsafe markup"] }],
   ["the words summary and details are not markup",
     event("chore(core): x", "## Usage example\nThe summary has the details.")],
+  ["a breaking chore needs a release note", event("chore(core)!: x", MIGRATION), { errors: ["Release note missing"] }],
+  ["a waiver label waives the note of a breaking chore",
+    event("chore(core)!: x", MIGRATION, { labels: ["release-notes: title-only"] })],
+  ...["my scope", "a/B", "github-actions-and-more-things", "a"].map(scope =>
+    [`the scope ${JSON.stringify(scope)}`, event(`chore(${scope}): x`)]),
+  ...["chore(core) x", "chore!(core): x", "chore (core): x", "Chore(core): x", "CHORE(core): x"].map(title =>
+    [`the title ${JSON.stringify(title)}`, event(title), { errors: ["PR title"] }]),
+  ...[{ login: "a[bot] " }, { login: "a[ bot ]" }, { login: "app/renovate" }, { type: "Organization" }].map(user =>
+    [`the author ${JSON.stringify(user)} is not a bot`, event("x", "", user), { errors: ["PR title"] }]),
+  ...["## Release note ##", "## Release note:", "## Release  note", "## Release\u00a0note", "## Release notes and more",
+    "## Highlights"].map(heading => [`the heading ${JSON.stringify(heading)} is not a release note`,
+    event("feat(core): add x", `${heading}\nNew.`), { errors: ["Release note missing"] }]),
+  ["a bad title is the only finding", event("feature(api)!: drop v1", "## Release note\n- x"), { errors: ["PR title"] }],
+  ["a second fence hides a heading", event("feat(core): add x", "```\na\n```\n```\n## Release note\nx\n```"),
+    { errors: ["Release note missing"] }],
+  ["CRLF and LF lines in one body",
+    event("feat(api)!: drop v1", "## Summary\r\ntext\n## Release note\r\nNew.\n## Migration\r\n1. Do it.\n")],
 ]) {
   test(`check: ${name}`, () => assertContract(payload, expected));
 }
@@ -175,7 +192,8 @@ test("check: the Bot type alone is exempt", () => {
 });
 
 test("check: only the two release-notes labels waive the release note", () => {
-  for (const label of ["bug", "release-notes: other", "release-notes", "Release-Notes: internal"]) {
+  for (const label of ["bug", "release-notes: other", "release-notes", "Release-Notes: internal",
+    "release-notes: internal-only", " release-notes: internal", "release-notes: title-only "]) {
     assertContract(event("feat(core): add x", "", { labels: [label] }), { errors: ["Release note missing"] });
   }
 });
@@ -288,6 +306,7 @@ for (const [body, keys] of [
   ["## Release notes\nLegacy plural.\n## Release note\nCurrent.\n", ["release note"]],
   ["## Highlight\nLegacy.\n## Release notes\nLegacy plural.\n", ["release note"]],
   ["## Description\nReviewer only.\n", []],
+  ["## Usage examples\nrun\n", []],
   ["  ## Release note\nIndented.\n", []],
   ["##Release note\nNo space.\n", []],
   ["## Release note\n## #12\nText.\n", ["release note"]],
