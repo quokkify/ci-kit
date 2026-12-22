@@ -32,7 +32,7 @@ jobs:
           // source: plugins/builtin/decisions/src/pr-contract.ts
           // source: plugins/builtin/decisions/src/python-text.ts
           // source: scripts/render-workflow-steps.mjs
-          // sources sha256: 5eee5ade3ceb94b7000a82a934d628f6a274d62c053b5d8fc71b9e45f132c879
+          // sources sha256: 2e78730c596d9e95418f7d39663ffe62faae58d74d308b72b060fcf2e5a966d4
           // script sha256: c8ae0bc0ed0c15498a4429f2028590bf1d65f5761fb799854fab352ee7a5d74b
           "use strict";
 

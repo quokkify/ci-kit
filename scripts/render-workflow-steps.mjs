@@ -8,10 +8,8 @@ import { build } from "esbuild";
 
 const ROOT = new URL("../", import.meta.url);
 const RENDERER = "scripts/render-workflow-steps.mjs";
-// Workflow, step name and entry file. scripts/validate_helpers.py has the same list.
-const STEPS = [
-  [".github/workflows/pr-contract.yml", "Check the PR title and release-note sections", "plugins/builtin/decisions/src/pr-contract-workflow.ts"],
-];
+// Not among the hashed sources, so that a new step leaves the other blocks as they are.
+const STEPS = JSON.parse(await readFile(new URL("scripts/workflow-steps.json", ROOT), "utf8"));
 
 function sha256(...parts) {
   const hash = createHash("sha256");
@@ -76,7 +74,7 @@ if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
   console.error(`Usage: node ${RENDERER} [--check]`);
   process.exit(2);
 }
-for (const [path, name, entry] of STEPS) {
+for (const { workflow: path, step: name, entry } of STEPS) {
   const file = new URL(path, ROOT);
   const current = await readFile(file, "utf8");
   const workflow = replaceRun(current, path, name, await render(entry));

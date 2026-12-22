@@ -16,6 +16,7 @@ on:
       - providers/**
       - scripts/enrich_release_notes.py
       - scripts/render-workflow-steps.mjs
+      - scripts/workflow-steps.json
       - tests/cli/**
       - tests/*_shadow.py
       - tests/node_package_manager_*.py

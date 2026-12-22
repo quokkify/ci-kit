@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
 import yaml
 
 STEP_RENDERER = "scripts/render-workflow-steps.mjs"
-# Workflow, step name and entry file. scripts/render-workflow-steps.mjs has the same list.
-GENERATED_STEPS = (
-    (".github/workflows/pr-contract.yml", "Check the PR title and release-note sections",
-     "plugins/builtin/decisions/src/pr-contract-workflow.ts"),
-)
+# The generated steps. scripts/render-workflow-steps.mjs reads the same file.
+STEP_LIST = "scripts/workflow-steps.json"
 
 
 def repository_files(root: Path, *patterns: str) -> list[Path]:
@@ -64,10 +62,21 @@ def generated_step_errors(root: Path) -> list[str]:
     generated, so that no other line can hide among its comments. The workflow around the script is
     not checked.
     """
+    keys = {"workflow", "step", "entry"}
+    try:
+        steps = json.loads((root / STEP_LIST).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [f"{STEP_LIST}: cannot be read: {error}"]
+    # An empty list would check nothing.
+    if not (isinstance(steps, list) and steps and all(
+            isinstance(step, dict) and set(step) == keys
+            and all(isinstance(value, str) and value for value in step.values())
+            for step in steps)):
+        return [f"{STEP_LIST}: needs a list of objects with the strings workflow, step and entry"]
     return [
-        f"{label}: step {name!r} {problem}. Run node {STEP_RENDERER}"
-        for label, name, entry in GENERATED_STEPS
-        if (problem := _generated_step_problem(root, label, name, entry))
+        f"{step['workflow']}: step {step['step']!r} {problem}. Run node {STEP_RENDERER}"
+        for step in steps
+        if (problem := _generated_step_problem(root, step["workflow"], step["step"], step["entry"]))
     ]
 
 

@@ -61,6 +61,7 @@ The script of its step is generated; edit the rest of the workflow by hand. The 
 it. After editing a source, run `pnpm install` and `node scripts/render-workflow-steps.mjs` and
 commit the workflow. `scripts/validate.py` fails on a stale or hand-edited script without Node.js;
 `--check` of the generator, which the `lint` job runs, also compares the exact bytes.
+`scripts/workflow-steps.json` lists the generated steps.
 
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without
