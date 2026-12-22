@@ -33,7 +33,7 @@ A port has one more risk than `gate`. `plan` reads YAML with PyYAML, which follo
 ## Global Constraints
 
 - The Python command is the reference: same stdout bytes, same stderr bytes, same exit code, same bytes appended to `--summary`. Each accepted difference is a heading in `plugins/builtin/decisions/known-differences/gate.md`.
-- `gate` fails closed: no input may turn a failed, cancelled, missing or unreadable result into exit code 0.
+- `gate` fails closed: no input may turn a failed, cancelled, missing or unreadable result into exit code 0. Two exceptions need input that the workflow cannot produce: arguments that are not valid UTF-8, and an option that takes the next one as its value. Both are in [`gate.md`](../../../plugins/builtin/decisions/known-differences/gate.md).
 - Every `gate` fixture with an accepted difference names the exit code that TypeScript must return.
 - `gate` reads only its arguments, the jobs file and `GITHUB_ACTIONS`. It starts no process and uses no network.
 - This pull request does not change `tools/ci_kit/**`, `tests/test_*.py`, shipped workflows or Actions.

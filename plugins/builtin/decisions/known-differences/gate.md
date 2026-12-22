@@ -58,16 +58,39 @@ print the table, print no findings and exit with 1.
 ## Lone surrogates
 
 A JSON escape such as `\ud800` can put half of a surrogate pair into the table.
-Python stops with a traceback, or writes the raw byte for some of them in a C
-locale. TypeScript prints only `ci-kit gate: the output is not valid Unicode`,
-writes no summary and exits with 1.
+In a C, POSIX or C.UTF-8 locale Python writes U+DC80 to U+DCFF to stdout as raw
+bytes, so without `--summary` a passing gate exits with 0. With `--summary`, and
+for every other lone surrogate, it stops with a traceback. TypeScript prints
+only `ci-kit gate: the output is not valid Unicode`, writes no summary and exits
+with 1.
 
 ## Arguments that are not valid UTF-8
 
 Node.js replaces each invalid byte of an argument with U+FFFD while Python keeps
-it, so two different names can become one and TypeScript can pass where Python
-fails. GitHub never sends such bytes: `toJSON` and `plan` write valid UTF-8, and
-a job ID is ASCII.
+it, so two different names can become one. A missing job can then count as
+successful, and a failed job can disappear: with `--enabled '[]'` and failed and
+successful jobs whose names differ only in such a byte, Python exits with 1 and
+TypeScript with 0. The workflow cannot do this. `validate.yml` fixes the job
+names in `needs` to six ASCII words, so a damaged name in `--enabled` matches
+none of them and counts as `skipped`, and a damaged result never equals
+`success`.
+
+## An option that takes the next one as its value
+
+In `--ref --needs=<json>` or `--summary --needs=<json>` argparse refuses the
+option without a value and exits with 2. TypeScript takes `--needs=<json>` as
+that value, so an earlier `--needs` decides and the exit code can be 0.
+`validate.yml` passes every value in quotes, so each option has its own.
+
+## Output that cannot be written
+
+When stdout is closed by its reader or is full, Python exits with 120, or with 1
+for a large table, and TypeScript exits with 1. A passing gate outside GitHub
+Actions whose stderr is full exits with 0 in Python and with 1 in TypeScript. A
+table of about 1 MB into a non-blocking pipe makes Python exit with 120 and cut
+the output, while TypeScript writes all of it and exits with 0. No fixture shows
+these: the comparison reads stdout and stderr through blocking pipes until they
+close, so it cannot make them fail.
 
 ## Job names that are integers
 

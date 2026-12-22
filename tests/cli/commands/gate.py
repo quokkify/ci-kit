@@ -14,7 +14,7 @@ NOTHING = object()
 # Differences that change the table, so the summary differs as well.
 OTHER_TABLE = {"NaN and Infinity", "Very long integers", "A jobs file of another shape", "Large step numbers",
                "A trailing slash on the jobs file path", "Job names that are integers",
-               "Arguments that are not valid UTF-8"}
+               "Arguments that are not valid UTF-8", "An option that takes the next one as its value"}
 
 
 def write(jobs, repo):
@@ -267,6 +267,13 @@ CASES += both("job names that are integers", [],
 CASES += both("invalid bytes in two names", '["a\udcff"]',
               '{"plan":{"result":"success"},"a\udcfe":{"result":"success"}}',
               difference="Arguments that are not valid UTF-8", code=0)
+CASES += both("invalid bytes hide a failed job", [],
+              '{"plan":{"result":"success"},"a\udcff":{"result":"failure"},"a\udcfe":{"result":"success"}}',
+              difference="Arguments that are not valid UTF-8", code=0)
+SWALLOWED = "An option that takes the next one as its value"
+for name in ("--ref", "--summary"):
+    CASES += both(f"{name} takes the needs that follow", [], '{"plan":{"result":"success"}}',
+                  name, '--needs={"plan":{"result":"failure"}}', difference=SWALLOWED, code=0)
 
 
 def generated():

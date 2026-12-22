@@ -29,6 +29,8 @@ CASES = {
     "all jobs green": (OUTPUTS, needs(plan="success", core_checks="success", java="success"), []),
     "a failed Java test": (OUTPUTS, needs(plan="success", core_checks="success", java="failure"), JOBS),
     "a failed plan": ({name: "" for name in OUTPUTS}, needs(plan="failure"), []),
+    "a cancelled job": (OUTPUTS, needs(plan="success", core_checks="success", java="cancelled"),
+                        [{**JOBS[0], "conclusion": "cancelled", "steps": []}]),
     "no jobs.json": (OUTPUTS, needs(plan="success", core_checks="success", java="failure"), None),
 }
 

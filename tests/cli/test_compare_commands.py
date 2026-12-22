@@ -161,7 +161,7 @@ SHADOWS = []
         self.assertIn("FileNotFoundError", output)
         self.assertIn("java-build-tool: 2 cases, 1 mismatches\n", output)
 
-    def file_fixtures(self, difference="", code=None):
+    def file_fixtures(self, difference="", code=None, files=("log", "new")):
         options = self.fixtures()
         (options["commands"] / "java_build_tool.py").write_text(f"""from compare_commands import Case
 
@@ -169,7 +169,7 @@ def build(repo):
     (repo / "pom.xml").touch()
     (repo / "log").write_text("start\\n")
 
-CASES = [Case("case", ("--repo", "{{repo}}", "--format", "json"), build, {difference!r}, files=("log", "new"),
+CASES = [Case("case", ("--repo", "{{repo}}", "--format", "json"), build, {difference!r}, files={files!r},
               env={{"EXTRA": "from the case"}}, code={code!r}),
          Case("plain", ("--repo", "{{repo}}"), build)]
 SHADOWS = []
@@ -212,6 +212,13 @@ SHADOWS = []
         failures, output = self.run_compare(self.stub(self.writer("pass")), **options)
         self.assertEqual(failures, ["java-build-tool/case"])
         self.assertIn("files", output)
+
+    def test_a_path_that_the_reference_does_not_have_is_a_problem(self):
+        self.use_reference(self.writer("pass"))
+        options = self.file_fixtures(files=("lgo",))
+        failures, output = self.run_compare(self.stub(self.writer('log.write_text("other")')), **options)
+        self.assertEqual(failures, ["java-build-tool/case"])
+        self.assertIn("none of the files", output)
 
     def test_files_are_compared_for_a_case_with_a_difference(self):
         append = 'log.open("a").write("x")'

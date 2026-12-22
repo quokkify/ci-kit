@@ -91,6 +91,8 @@ def check(command: str, case: Case, candidate: list[str], known: Path) -> str | 
     reference, result = ((item.returncode, item.stdout, item.stderr) for item in (first, second))
     if case.code is not None and result[0] != case.code:
         return f"candidate returned exit code {result[0]} instead of {case.code}: {result}"
+    if case.files and not any(content is not None for content in written[0].values()):
+        return f"the reference has none of the files {case.files}"
     if written[0] != written[1]:
         return f"files\n  reference {written[0]}\n  candidate {written[1]}"
     if case.difference:
