@@ -108,8 +108,8 @@ cannot do that. There is no rollback: fix a release problem forward with a hotfi
 2. Read the hand-made rulesets on `main`
    (`gh api repos/OWNER/REPOSITORY/rulesets`, then `.../rulesets/ID`). Their
    required checks are your `--check` values, one flag each; with no such ruleset,
-   use the checks that a recent pull request published. Stop and change a ruleset
-   by hand first if it requires approvals, code-owner review, last-push approval,
+   or one that requires no checks, use checks that every pull request publishes.
+   Stop and change a ruleset by hand first if it requires approvals, code-owner review, last-push approval,
    review thread resolution or checks bound to an App, or has rules other than
    deletion, non-fast-forward, pull request and required checks: the flow rulesets
    would weaken it. If it also protects other branches, protect those first, then
@@ -143,16 +143,16 @@ cannot do that. There is no rollback: fix a release problem forward with a hotfi
 
 6. Set the merge settings. First read the present messages with
    `gh api repos/OWNER/REPOSITORY --jq '.merge_commit_message, .squash_merge_commit_message'`.
-   Keep `MERGE_MESSAGE` if it is `PR_BODY` or `BLANK`, otherwise use `PR_BODY`.
-   Keep `SQUASH_MESSAGE` if it is `PR_BODY`, `BLANK` or `COMMIT_MESSAGES`,
-   otherwise use `COMMIT_MESSAGES`.
+   `MERGE_BODY` is the first printed value if it is `PR_BODY` or `BLANK`,
+   otherwise `PR_BODY`. `SQUASH_BODY` is the second one if it is `PR_BODY`,
+   `BLANK` or `COMMIT_MESSAGES`, otherwise `COMMIT_MESSAGES`.
 
    ```sh
    gh api -X PATCH repos/OWNER/REPOSITORY \
      -F allow_merge_commit=true -F allow_squash_merge=true -F allow_rebase_merge=false \
      -F allow_auto_merge=true -F delete_branch_on_merge=true \
-     -f merge_commit_title=PR_TITLE -f merge_commit_message=MERGE_MESSAGE \
-     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=SQUASH_MESSAGE
+     -f merge_commit_title=PR_TITLE -f merge_commit_message=MERGE_BODY \
+     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=SQUASH_BODY
    ```
 
 7. Make `dev` the default branch, only after `ci-kit/flow/main` is active:
@@ -176,13 +176,16 @@ cannot do that. There is no rollback: fix a release problem forward with a hotfi
 11. In a pull request into `dev`, install the release module if it is missing and
     remove `.github/release-please/` if it exists (`git rm -r`), then merge it.
     Without the module nothing reports `Release guard / verify`, and nobody can
-    merge into `main`. Install it on a clean branch from `dev`, where `TAG` is the
-    `_commit` of `.copier-answers.core.yml`:
-    `ci-kit add --module release --repo . --to TAG`.
+    merge into `main`. Install it in a checkout of that repository, on a clean
+    branch from `dev`: `ci-kit add --module release --repo . --to TAG`. `TAG` is
+    the `_commit` of `.copier-answers.core.yml` and must be `v5.0.0` or later. If
+    it is older, first run `ci-kit update --repo . --to NEW_TAG`, where `NEW_TAG`
+    is such a release and becomes `TAG`.
 12. If the last release has no `vX.Y.Z` tag, create one on its commit. Never move
     an existing tag.
 13. Run `ci-kit release doctor --repository OWNER/REPOSITORY`, then the `Release`
-    workflow on `dev` with `dry-run: true`.
+    workflow on `dev` with `dry-run: true`. Even a dry run needs the release GitHub
+    App: see "One-time setup" in the repository's `docs/ci-kit.md`.
 
 ## Private workflow repositories
 
