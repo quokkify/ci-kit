@@ -136,11 +136,13 @@ test("node-package-manager: messages name the resolved directory", async t => {
   await symlink("real", join(root, "link"));
   await symlink("real/sub", join(root, "deep"));
   await symlink("gone", join(root, "dangling"));
+  await symlink("missing/../link", join(root, "through"));
+  await symlink("missing/../loop", join(root, "loop"));
   // Not path.join: it would remove ".." before the link is followed.
-  for (const repo of [`${root}/link`, `${root}/deep/..`]) {
-    assert.throws(() => decide(repo), fails(1, `Invalid package config ${root}/real/package.json.`));
+  for (const repo of [`${root}/link`, `${root}/deep/..`, `${root}/missing/../link`, `${root}/through`]) {
+    assert.throws(() => decide(repo, { packageManager: "pnpm" }), fails(1, `Invalid package config ${root}/real/package.json.`));
   }
-  for (const [repo, resolved] of [["link/missing", "real/missing"], ["dangling", "gone"]]) {
+  for (const [repo, resolved] of [["link/missing", "real/missing"], ["dangling", "gone"], ["loop", "loop"]]) {
     assert.throws(() => decide(join(root, repo), { packageManager: "pnpm" }),
       fails(1, `Cannot find module '${root}/${resolved}/package.json'`));
   }
@@ -262,4 +264,53 @@ test("node-package-manager: an empty object pin does not satisfy devEngines", as
 test("node-package-manager: Node.js validates the manifest it loads", async t => {
   const repo = await project(t, ["pnpm-lock.yaml"], '{"name":4,"packageManager":"pnpm@9.1.2"}');
   assert.throws(() => decide(repo), fails(1, `Invalid package config ${repo}/package.json.`));
+});
+
+// Regression guard: this text passes Node's package.json reader, and require() then ran it by the link target's name.
+for (const target of ["code.js", "code"]) {
+  test(`node-package-manager: a package.json link to ${target} is not run`, async t => {
+    const repo = await directory(t, { "pnpm-lock.yaml": "", [target]: "{}; globalThis.ciKitRan = true; {}" });
+    await symlink(target, join(repo, "package.json"));
+    delete globalThis.ciKitRan;
+    let failure;
+    try {
+      decide(repo);
+    } catch (error) {
+      failure = error;
+    }
+    assert.equal(globalThis.ciKitRan, undefined, "the linked file ran");
+    assert.ok(failure instanceof DecisionError, String(failure));
+    assert.ok(failure.message.startsWith(`SyntaxError: ${repo}/${target}: `), failure.message);
+  });
+}
+
+for (const [label, files, sub, message] of [
+  ["an exact foreign engine fails even with onFail warn",
+    { "package.json": '{"devEngines":{"packageManager":{"name":"pnpm","version":"9.1.2","onFail":"warn"}}}' }, "",
+    /^This project is configured to use pnpm because .* has a "devEngines\.packageManager" field$/],
+  ["an engine name with @ is refused", { "package.json": '{"devEngines":{"packageManager":{"name":"yarn@1"}}}' }, "",
+    /^The value of devEngines\.packageManager\.name "yarn@1" is not a supported string value$/],
+  ["a plain range does not match a prerelease",
+    { "package.json": '{"packageManager":"yarn@1.22.19-rc.1","devEngines":{"packageManager":{"name":"yarn","version":"^1"}}}' },
+    "", /does not match the value defined/],
+  ["an unsupported manager has its own message", { "package.json": '{"packageManager":"bun@1.0.0"}' }, "",
+    /^Unsupported package manager specification \(bun@1\.0\.0\)$/],
+  ["the message names a parent manifest by its relative path", { "package.json": '{"packageManager":4}' }, "sub",
+    /^Invalid package manager specification in \.\.\/package\.json; expected a string$/],
+]) {
+  test(`node-package-manager: ${label}`, async t => {
+    const root = await directory(t, { ...files, [join(sub, "yarn.lock")]: YARN_V1 });
+    assert.throws(() => decide(join(root, sub)), error => error.code === 1 && message.test(error.message));
+  });
+}
+
+test("node-package-manager: the Yarn v1 marker counts only at the start of a line", async t => {
+  const repo = await directory(t, { "yarn.lock": "x # yarn lockfile v1\n", "package.json": PIN_YARN });
+  assert.equal(decide(repo).value.classic, false);
+});
+
+test("node-package-manager: a linked manifest of another type is read as JSON", async t => {
+  const repo = await directory(t, { "pnpm-lock.yaml": "", "manifest.txt": PIN_PNPM });
+  await symlink("manifest.txt", join(repo, "package.json"));
+  assert.equal(decide(repo).value.version, "9.1.2");
 });

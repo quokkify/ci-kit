@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import semver from "semver";
 import { DecisionError, type DecisionCommand } from "./decision.js";
 
@@ -9,6 +9,10 @@ type Manifest = Readonly<Record<string, unknown>>;
 const MANAGERS = ["pnpm", "yarn", "npm"];
 const YARN_V1 = "# yarn lockfile v1";
 const IN_NODE_MODULES = /\/node_modules\/(?:@[^/]*\/)?[^@/][^/]*$/;
+const DEFAULTS = {
+  repo: ".", packageManager: "auto", installCommand: "", corepackVersion: "0.37.0",
+  cacheDependencies: "true", installDependencies: "true",
+};
 
 const isObject = (value: unknown): value is Manifest =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,25 +29,40 @@ function isFile(path: string): boolean {
 
 function linkTarget(path: string): string | undefined {
   try {
-    const target = readlinkSync(path);
-    // Not path.resolve: it would remove ".." before the links in front of it are followed.
-    return isAbsolute(target) ? target : `${dirname(path)}/${target}`;
+    return readlinkSync(path);
   } catch {
     return undefined;
   }
 }
 
-/** Python's Path.resolve(). Unlike realpathSync, the native call follows a link before it applies "..". */
+/**
+ * Python's Path.resolve(): follows the links one name at a time, applies ".." to what they lead to and keeps
+ * what does not exist. realpathSync applies ".." first, and its native form needs the whole path to exist.
+ */
 function resolvePath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch (error) {
-    // A dangling link resolves to its target. Only for ENOENT, so a link loop cannot recurse.
-    const target = (error as NodeJS.ErrnoException).code === "ENOENT" ? linkTarget(path) : undefined;
-    if (target !== undefined) return resolvePath(target);
-    const parent = dirname(path);
-    return parent === path ? path : join(resolvePath(parent), basename(path));
+  // What each link led to, undefined while it is being followed. A link met again then is a loop and stays.
+  const links = new Map<string, string | undefined>();
+  // Names still to walk. An object marks the end of the target of its link.
+  const pending: (string | { link: string })[] = path.split("/").reverse();
+  let resolved = isAbsolute(path) ? "/" : process.cwd();
+  while (pending.length) {
+    const name = pending.pop()!;
+    if (typeof name !== "string") {
+      links.set(name.link, resolved);
+      continue;
+    }
+    // join applies "..", "." and empty names, and no link is left in front of them.
+    const next = join(resolved, name);
+    const target = links.has(next) ? undefined : linkTarget(next);
+    if (target === undefined) {
+      resolved = links.get(next) ?? next;
+      continue;
+    }
+    links.set(next, undefined);
+    if (isAbsolute(target)) resolved = "/";
+    pending.push({ link: next }, ...target.split("/").reverse());
   }
+  return resolved;
 }
 
 function isClassic(lock: string): boolean {
@@ -56,17 +75,22 @@ function isClassic(lock: string): boolean {
   }
 }
 
-/** The project's own manifest, read with require() like the workflow does, so the messages are Node's. */
-function requireManifest(path: string): Manifest {
+/**
+ * The project's own manifest, with the messages of the workflow's require(). Node only resolves the path:
+ * require() would load a linked file by the name of its target and run it.
+ */
+function ownManifest(path: string): Manifest {
   if (!existsSync(path)) throw new DecisionError(`Cannot find module '${path}'`);
-  // require() would run package.json/index.js.
+  // resolve() would accept package.json/index.js.
   if (!isFile(path)) throw new DecisionError(`Invalid package config ${path}.`);
+  let file = path;
   try {
-    return createRequire(path)(path) as Manifest;
+    file = createRequire(path).resolve(path);
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\ufeff/, "")) as Manifest;
   } catch (error) {
     const { name, message } = error as Error;
     const line = message.split("\n", 1)[0]!;
-    throw new DecisionError(name === "SyntaxError" ? `SyntaxError: ${line}` : line);
+    throw new DecisionError(name === "SyntaxError" ? `SyntaxError: ${file}: ${line}` : line);
   }
 }
 
@@ -133,7 +157,7 @@ function engineConstraint(manifest: Manifest, manager: string, path: string): st
 function managerVersion(repo: string, manager: string, classic: boolean, corepack: string): string | null {
   const root = resolvePath(repo);
   if (!classic) {
-    const pin = requireManifest(join(root, "package.json")).packageManager;
+    const pin = ownManifest(join(root, "package.json")).packageManager;
     if (typeof pin !== "string" || !pin.startsWith(`${manager}@`)) {
       throw new DecisionError(`${manager} projects must pin packageManager in package.json`);
     }
@@ -179,20 +203,18 @@ export const nodePackageManager: DecisionCommand = {
   name: "node-package-manager",
   description: "Preview the Node.js package manager and install strategy",
   options: [
-    { flags: "--repo <path>", description: "Repository directory", default: "." },
-    { flags: "--package-manager <name>", description: "auto, npm, pnpm or yarn", default: "auto" },
-    { flags: "--install-command <command>", description: "Custom install command", default: "" },
-    { flags: "--corepack-version <version>", description: "Exact Corepack version", default: "0.37.0" },
-    { flags: "--cache-dependencies <boolean>", description: "true or false", default: "true" },
-    { flags: "--install-dependencies <boolean>", description: "true or false (setup-node input)", default: "true" },
+    { flags: "--repo <path>", description: "Repository directory", default: DEFAULTS.repo },
+    { flags: "--package-manager <name>", description: "auto, npm, pnpm or yarn", default: DEFAULTS.packageManager },
+    { flags: "--install-command <command>", description: "Custom install command", default: DEFAULTS.installCommand },
+    { flags: "--corepack-version <version>", description: "Exact Corepack version", default: DEFAULTS.corepackVersion },
+    { flags: "--cache-dependencies <boolean>", description: "true or false", default: DEFAULTS.cacheDependencies },
+    { flags: "--install-dependencies <boolean>", description: "true or false (setup-node input)", default: DEFAULTS.installDependencies },
   ],
   decide(options) {
-    const {
-      repo: given = ".", packageManager = "auto", installCommand = "", corepackVersion = "0.37.0",
-      cacheDependencies = "true", installDependencies = "true",
-    } = options as Readonly<Record<string, string | undefined>>;
+    const { repo: given, packageManager, installCommand, corepackVersion, cacheDependencies, installDependencies } =
+      { ...DEFAULTS, ...options as Partial<typeof DEFAULTS> };
     // Not path.join below: it collapses ".." lexically and would follow another directory than Python behind a symlink.
-    const repo = given || ".";
+    const repo = given || DEFAULTS.repo;
     for (const [name, value] of [["cache-dependencies", cacheDependencies], ["install-dependencies", installDependencies]]) {
       if (value !== "true" && value !== "false") {
         throw new DecisionError(`${name} must be 'true' or 'false': ${escape(value!)}`, 2);

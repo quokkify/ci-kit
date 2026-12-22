@@ -1,8 +1,10 @@
 # Known differences of `node-package-manager`
 
 The workflow reads the project with Node.js `require()` and then hands it to
-Corepack 0.37.0, which uses the `semver` library. The TypeScript command calls
-both libraries, where the Python command emulates them. In each case below the
+Corepack 0.37.0, which uses the `semver` library. The TypeScript command lets
+Node.js resolve the manifest, parses it with `JSON.parse` and compares versions
+with `semver`, where the Python command emulates both. It never loads a file of
+the project as a module. In each case below the
 TypeScript result is the one the workflow's tools give, checked with Corepack
 0.37.0 on Node.js 22.
 
@@ -16,8 +18,10 @@ Python ignores the field and answers. TypeScript fails, as Corepack does:
 
 ## Numbers in devEngines.packageManager
 
-A message quotes a number as `JSON.stringify` writes it. For `"version": 9.0`
-Python writes `9.0`; Corepack and TypeScript write `9`.
+A message quotes a value as `JSON.stringify` writes it. For `"version": 9.0`
+Python writes `9.0`; Corepack and TypeScript write `9`. In a quoted object
+`JSON.stringify` also puts integer-like keys first: `{"b":1,"1":2}` becomes
+`{"1":2,"b":1}`.
 
 ## Build text inside a range
 
@@ -36,6 +40,14 @@ way round.
 For `"packageManager": "pnpm@\ud800"` Python writes the escape `\ud800` in the
 message. Corepack and TypeScript write U+FFFD.
 
+## Broken JSON
+
+For a manifest that starts and ends like an object but is not JSON, such as one
+with a nested trailing comma, text before the last brace or `-Infinity`, Node.js
+writes `SyntaxError: <path>: ...` with the reason from `JSON.parse`. Python
+writes `Invalid package config <path>.` or its own version of the excerpt. Both
+exit with 1.
+
 ## Fields that Node.js validates
 
 Unless the project uses classic Yarn, its own `package.json` must load with
@@ -47,11 +59,16 @@ Unless the project uses classic Yarn, its own `package.json` must load with
 An integer of more than 4300 digits is over the limit of Python's JSON reader,
 so Python calls the manifest invalid. Node.js reads it.
 
-## A package.json link to a file that is not .json
+Python also calls a manifest invalid when it is nested too deeply, for example
+200,000 levels, and TypeScript reads it. No fixture covers this: the limit
+depends on the machine and the Python version.
 
-`require()` follows the link and picks the loader by the name of the target, so
-a JSON object in `manifest.txt` is a `SyntaxError`. Python reads the link as
-JSON and answers.
+## A loop of symbolic links
+
+For a repository path that runs into a loop of links, Python 3.12 stops with a
+traceback and later versions differ in the path they report. TypeScript reports
+that it cannot find the manifest. No fixture covers this: the result of Python
+depends on its version.
 
 ## An unreadable package.json
 
