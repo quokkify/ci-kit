@@ -86,29 +86,6 @@ function failingStep(jobs: readonly Job[], id: string): string {
   return first?.name ?? "";
 }
 
-const COLON = /[ \t\r\n]*:/y;
-
-/**
- * The keys of a JSON object in the order of its text, as Python keeps them. Object.keys puts "10" before "b".
- * The text must be valid JSON. A pattern for a whole string would overflow the stack on millions of escapes.
- */
-function keys(text: string): ReadonlySet<string> {
-  const found = new Set<string>();
-  let depth = 0;
-  for (let at = 0; at < text.length; at++) {
-    const char = text.charAt(at);
-    if (char === "{" || char === "[") depth++;
-    else if (char === "}" || char === "]") depth--;
-    else if (char === '"') {
-      const start = at;
-      while (text.charAt(++at) !== '"') if (text.charAt(at) === "\\") at++;
-      COLON.lastIndex = at + 1;
-      if (depth === 1 && COLON.test(text)) found.add(JSON.parse(text.slice(start, at + 1)) as string);
-    }
-  }
-  return found;
-}
-
 function resultOf(needs: Fields, id: string): string {
   const entry = Object.hasOwn(needs, id) ? needs[id] : undefined;
   return isFields(entry) && typeof entry.result === "string" ? entry.result : "skipped";
@@ -124,11 +101,6 @@ function evaluate(input: GateInput): { rows: GateRow[]; ok: boolean } {
   if (!isStrings(planCodes)) throw new Refusal("--plan-codes must be a JSON array of strings");
   if (!isFields(commits) || !isStrings(Object.values(commits))) {
     throw new Refusal("--template-commits must be a JSON object of strings");
-  }
-  // Node.js puts U+FFFD where an argument is not valid UTF-8, so two names could become one and a job
-  // that failed or never ran could count as successful. Python keeps them apart.
-  for (const option of ["enabled", "needs"] as const) {
-    if (input[option].includes("\ufffd")) throw new Refusal(`--${option} is not valid Unicode`);
   }
 
   const jobs = readJobs(input.jobs);
@@ -163,7 +135,7 @@ function evaluate(input: GateInput): { rows: GateRow[]; ok: boolean } {
       row(module, result, "", "", "", template);
     }
   }
-  for (const id of keys(input.needs)) {
+  for (const id of Object.keys(needs)) {
     if (handled.has(id)) continue;
     const result = resultOf(needs, id);
     if (result !== "success" && result !== "skipped") {

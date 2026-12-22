@@ -205,20 +205,11 @@ test("a failed job of a module that is not enabled fails the gate", async () => 
   assert.equal(skipped.table, HEADER);
 });
 
-test("rows of jobs that are not enabled keep the order of needs", async () => {
-  const results = '{"plan":{"result":"success"},"b":{"result":"failure"},"10":{"result":"failure"},"2":{"result":"failure"},'
-    + '"a":{"result":"failure","x":{"9":1,"y":"\\"}{"}},"\\u0030":{"result":"failure"},"b":{"result":"cancelled"}}';
-  const found = await gate([], results);
-  assert.deepEqual(found.text.match(/(?<=gate )[^:]+/g), ["b", "10", "2", "a", "0"]);
+test("rows of jobs that are not enabled follow the keys of needs", async () => {
+  const found = await gate([], '{"plan":{"result":"success"},"b":{"result":"failure"},"a":{"result":"failure"},'
+    + '"b":{"result":"cancelled"}}');
+  assert.deepEqual(found.modules, ["b", "a"]);
   assert.equal(found.rows.b.result, "cancelled");
-  const nested = await gate([], '{"plan":{"result":"success"},"a":{"result":"failure","b":1},'
-    + '"c":{"result":"failure"},"b":{"result":"failure"}}');
-  assert.deepEqual(nested.modules, ["a", "c", "b"]);
-});
-
-test("needs with millions of escapes is still decided", async () => {
-  const results = `{"plan":{"result":"success"},"a":{"result":"failure","x":"${"\\\\".repeat(5e6)}"}}`;
-  assert.deepEqual((await gate([], results)).modules, ["a"]);
 });
 
 test("names of object prototypes are unknown names", async () => {
@@ -295,12 +286,4 @@ test("malformed arguments are refused in Python's order", async () => {
     if (message.endsWith("JSON")) assert.equal(invalid.exec(outcome.message)?.[1], message.split(" ")[0]);
     else assert.equal(outcome.message, `ci-kit gate: ${message}`);
   }
-});
-
-test("a replacement character in --enabled or --needs is refused", async () => {
-  // Node.js puts it where an argument is not valid UTF-8, so two different names could become one.
-  const passing = { plan: { result: "success" }, "a\ufffd": { result: "success" } };
-  assert.deepEqual(await gate(["a\ufffd"], passing), { ok: false, code: 1, message: "ci-kit gate: --enabled is not valid Unicode" });
-  assert.deepEqual(await gate([], passing), { ok: false, code: 1, message: "ci-kit gate: --needs is not valid Unicode" });
-  assert.equal((await gate('["a\\ufffd"]', '{"a\\ufffd":{"result":"success"},"plan":{"result":"success"}}')).failed, false);
 });

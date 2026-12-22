@@ -64,12 +64,16 @@ writes no summary and exits with 1.
 
 ## Arguments that are not valid UTF-8
 
-Python keeps the bytes of such an argument apart. Node.js replaces each invalid
-one with U+FFFD, so two different names could become one, and a job that failed
-or never ran could count as successful. TypeScript therefore refuses `--enabled`
-and `--needs` that contain U+FFFD, with `ci-kit gate: --enabled is not valid
-Unicode` and exit code 1, also when the character was in the valid input. Written
-as the JSON escape `\ufffd` it is accepted.
+Node.js replaces each invalid byte of an argument with U+FFFD while Python keeps
+it, so two different names can become one and TypeScript can pass where Python
+fails. GitHub never sends such bytes: `toJSON` and `plan` write valid UTF-8, and
+a job ID is ASCII.
+
+## Job names that are integers
+
+Rows of jobs that are not enabled follow `Object.keys`, which puts an integer
+name such as `10` before the others, while Python keeps the order of `--needs`;
+a GitHub job ID starts with a letter or `_`, so only made-up input has one.
 
 ## Unicode versions
 

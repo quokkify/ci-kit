@@ -13,7 +13,8 @@ SUMMARY = "{repo}/summary.md"
 NOTHING = object()
 # Differences that change the table, so the summary differs as well.
 OTHER_TABLE = {"NaN and Infinity", "Very long integers", "A jobs file of another shape", "Large step numbers",
-               "A trailing slash on the jobs file path", "Arguments that are not valid UTF-8"}
+               "A trailing slash on the jobs file path", "Job names that are integers",
+               "Arguments that are not valid UTF-8"}
 
 
 def write(jobs, repo):
@@ -204,9 +205,8 @@ CASES += both("job names that only look alike", ["java"], FAILED, jobs=[
 CASES += both("step numbers", ["java"], FAILED, jobs=[failed_job(
     "java", step("late", 2), step("negative", -1), step("none"), step("zero", 0), step("fraction", -0.5))])
 CASES += both("equal step numbers", ["java"], FAILED, jobs=[failed_job("java", step("b", 1), step("a", 1))])
-CASES += both("needs order", [], '{"b":{"result":"failure"},"10":{"result":"failure"},"2":{"result":"failure"},'
-              '"a":{"result":"failure","x":{"9":1,"y":"\\"}{"}},"b":{"result":"cancelled"},"1":{"result":"neutral"},'
-              '"\\u0030":{"result":"failure"}}')
+CASES += both("needs order", [], '{"b":{"result":"failure"},"a":{"result":"failure","x":{"9":1,"y":"\\"}{"}},'
+              '"c":{"result":"neutral"},"b":{"result":"cancelled"},"\\u0064":{"result":"failure"}}')
 CASES += both("enabled twice and plan", ["java", "java", "plan"], FAILED)
 CASES += both("short ref", ["core"], needs(all="success"), ref="v1")
 CASES += both("ref of pictures", ["java"], needs(java="skipped"), ref="🚀|\n" * 7)
@@ -258,16 +258,15 @@ CASES += both("surrogate commit", ["core"], needs(all="success"), "--template-co
 CASES += both("surrogate module", ["\ud800"], {"\ud800": {"result": "success"}}, difference=UNICODE, code=1)
 CASES += both("surrogate step", ["java"], FAILED, jobs=jobs_with_failed_step("\udc00"), difference=UNICODE, code=1)
 
+CASES += both("job names that are integers", [],
+              '{"plan":{"result":"success"},"b":{"result":"failure"},"10":{"result":"failure"},"2":{"result":"failure"}}',
+              difference="Job names that are integers", code=1)
+
+
 # "\udcff" is how Python spells the byte 0xff in an argument.
-REPLACED = "Arguments that are not valid UTF-8"
-for name, enabled, results in (
-    ("byte in two names", '["a\udcff"]', '{"plan":{"result":"success"},"a\udcfe":{"result":"success"}}'),
-    ("byte in two job names", "[]", '{"plan":{"result":"success"},"a\udcff":{"result":"failure"},'
-                                    '"a\udcfe":{"result":"success"}}'),
-    ("replacement character", '["a\ufffd"]', '{"plan":{"result":"success"},"a\ufffd":{"result":"success"}}'),
-    ("replacement character in needs only", "[]", '{"plan":{"result":"success","x":"\ufffd"}}'),
-):
-    CASES += both(name, enabled, results, difference=REPLACED, code=1)
+CASES += both("invalid bytes in two names", '["a\udcff"]',
+              '{"plan":{"result":"success"},"a\udcfe":{"result":"success"}}',
+              difference="Arguments that are not valid UTF-8", code=0)
 
 
 def generated():
