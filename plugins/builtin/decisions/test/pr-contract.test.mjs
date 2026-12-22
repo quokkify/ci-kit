@@ -91,11 +91,24 @@ test("regression guard: bot-like branch names do not exempt a human or a fork", 
   }
 });
 
-test("check reads any value like the workflow does", () => {
+test("check reads a malformed event as empty", () => {
   for (const value of [null, 1, "x", [], {}, { pull_request: null }, { pull_request: [] }]) {
     assert.deepEqual(titles(check(value).errors), ["PR title"]);
   }
 });
+
+// The body comes from anyone who opens a pull request. A quadratic pattern takes over 10 seconds on these.
+for (const [name, body] of [
+  ["spaces inside a heading", `## a${" ".repeat(200_000)}b`],
+  ["blank-looking lines in a release note", `## Release note\na${" \n".repeat(100_000)}b`],
+]) {
+  test(`check takes linear time on ${name}`, () => {
+    const start = performance.now();
+    check(event("chore(core): x", body));
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 5000, `took ${Math.round(elapsed)} ms`);
+  });
+}
 
 test("check writes the messages of the workflow", () => {
   assert.equal(check(event("it's  wrong")).errors[0].message,

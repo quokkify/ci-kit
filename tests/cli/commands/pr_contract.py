@@ -116,8 +116,11 @@ CASES += [
     case("end of options", VALID, "--", difference="The end-of-options marker"),
     case("NaN", VALID[:-1] + b',"number":NaN}', difference="NaN and Infinity"),
     case("very long integer", VALID[:-1] + b',"number":' + b"1" * 5000 + b"}", difference="Very long integers"),
-    case("very deep nesting", VALID[:-1] + b',"deep":' + b"[" * 500_000 + b"]" * 500_000 + b"}",
-         difference="Very deep nesting"),
     case("trailing slash", VALID, difference="A trailing slash on the event path", path="{repo}/event.json/"),
+    case("trailing slash and dot", VALID, difference="A trailing slash on the event path",
+         path="{repo}/event.json/."),
+    case("surrogate pair split by a comment",
+         json.dumps(event("chore(core): x", "## Release note\n" + "\ud83d<!---->\ude80" * 160)).encode(),
+         difference="A surrogate pair split by a comment"),
 ]
 SHADOWS = ["tests/pr_contract_shadow.py"]

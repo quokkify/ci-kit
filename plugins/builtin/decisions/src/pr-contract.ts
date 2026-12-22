@@ -38,13 +38,13 @@ const TECHNICAL = new RegExp([
   `${BOUNDARY}[a-z]+[A-Z]${WORD}*${BOUNDARY}`,
 ].join("|"), "u");
 const FENCE = new RegExp(`^${SPACE}*(\`{3,}|~{3,})`, "u");
-const HEADING = /^##[ \t]+([^#][^\n]*?)[ \t]*$/u;
+const HEADING = /^##[ \t]+([^#][^\n]*)$/u;
 const COMMENT = /<!--[\s\S]*?-->/g;
 // Python's IGNORECASE also matches İ and ı to i; JavaScript's does not.
 const DETAILS = /<\/?(?:deta[iİı]ls|summary)/iu;
 const MARKDOWN_HEADING = new RegExp(`${LINE_START} {0,3}#{1,6}(?:[ \\t]|${LINE_END})`, "u");
 const RULE = new RegExp(`${LINE_START} {0,3}(?:-{3,}|={3,})[ \\t]*${LINE_END}`, "u");
-const LIST_ITEM = new RegExp(`${LINE_START}${SPACE}*(?:[-*+]|\\p{Nd}+\\.)${SPACE}`, "u");
+const LIST_ITEM = new RegExp(`${LINE_START}(?:(?!\\n)${SPACE})*(?:[-*+]|\\p{Nd}+\\.)${SPACE}`, "u");
 
 function isFields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -123,6 +123,7 @@ function unsafeMarkup(key: string, value: string): Diagnostic | undefined {
   };
 }
 
+/** Unlike the workflow, which can raise on a malformed event, this reads its missing or mistyped parts as empty. */
 export function check(event: unknown): Contract {
   const pr = fields(fields(event).pull_request);
   const title = words(text(pr.title)).join(" ");
