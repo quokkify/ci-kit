@@ -330,13 +330,18 @@ The repository also manages versions that are easy to miss with Renovate's built
   `uv pip compile` command recorded in their headers from `requirements/*.in`. Renovate's
   `pip-compile` manager bumps the `.in` pins together with `pyproject.toml` in one grouped PR,
   regenerates the locks, and refreshes transitive pins in its weekly lock file maintenance. Updates
-  to `requirements/fleet*` never automerge and wait seven days after a release.
-- The reusable release-flow workflows that mint the release App token (`release-branch.yml`,
-  `release-tag.yml`, `release-back-merge.yml`) install from the same two locks, read from the
-  toolkit checkout, and then the toolkit itself with `--no-deps --no-build-isolation`, so the
-  token never shares an interpreter with an unpinned package. The locks pin exactly the `ci_kit`
-  runtime dependencies, so they cover the release commands; `release-guard.yml` holds no token
-  and keeps the plain install.
+  to `requirements/fleet*` and `requirements/release*` never automerge and wait seven days after a
+  release.
+- The reusable release-flow workflows (`release-branch.yml`, `release-tag.yml`,
+  `release-back-merge.yml` and `release-guard.yml`) install `requirements/fleet-build.lock` and then
+  `requirements/release.lock`, read from the toolkit checkout, and then the toolkit itself with
+  `--no-deps --no-build-isolation`, so no release job runs an unpinned package. The release lock
+  holds the runtime dependencies of `pyproject.toml` without Copier, and their dependencies.
+  `scripts/validate.py` fails when `requirements/release.in` pins anything else, or when a
+  requirement of `requirements/release.lock` is not in `requirements/fleet.lock` with the same
+  version, marker and hashes. `tests/test_release_install.py` installs as the release jobs do,
+  fails when the installed packages are not exactly what `release.in` needs, and runs the release
+  suites there, so an import of something else fails on the paths that the suites run.
 - Toolkit release tags in Markdown and example YAML use the GitHub tags datasource.
 - The documented Compose health action release follows the same GitHub tag as the pinned action implementation.
 
