@@ -66,7 +66,7 @@ ci-kit calls neither workflow in its own runs, and a release leaves no pause: `f
 
 After the tag, the rollout updates three pilots one after another and requires `ci / gate` in each. A gate that fails wrongly stops at the first pilot. **A gate that passes wrongly does not stop there**, so only checks 1 and 2 protect against it.
 
-**Way back:** one revert on `dev`, then a patch release. This works until Python is deleted.
+**Way back:** one revert on `dev`, then a patch release. After Python is deleted it takes two reverts: first the deletion, then the switch.
 
 | Step | Measured |
 | --- | --- |
@@ -81,7 +81,7 @@ So a full way back takes one to two and a half hours. One repository can return 
 - The owner merges both switches (tasks 3 and 5) and task 7, and decides on every release. Agents open Draft pull requests.
 - **Owner steps** are marked. They cover releases, tags, rulesets and other repositories.
 - A switch deletes no Python. The Python version and its comparison go in the next pull request, after one ci-kit release in which the switch worked: all fleet pull requests are merged, and a replay of the new jobs shows no difference.
-- The switch is the last pull request before its release that touches these files, so that its revert applies cleanly.
+- The switch is the last pull request before its release that touches these files, so that its revert applies cleanly. Until its Python is deleted, nothing changes the generator, `python-text.ts`, `decision.ts` or the esbuild version either, because each of them rewrites the generated blocks.
 - Workflow names, inputs, job names, outputs and the `ci / gate` check do not change. No npm package, no `package.json` for consumers.
 - A step script uses only Node.js built-ins and contains no `${{`.
 - `gate` fails closed: every path without a verdict ends with a nonzero exit code.
@@ -138,18 +138,18 @@ The template file goes away. `validate.yml` and `codeql-analysis.yml` hold 16 pi
 
 ### Task 2: Compare CodeQL selection with the generated script
 
-**Files:** Create `codeql-languages-workflow.ts`. Modify `codeql-languages.ts`, `.github/workflows/codeql-analysis.yml`, `cli-pilot.yml`, `tests/test_codeql_module.py`.
+**Files:** Create `codeql-languages-workflow.ts`. Modify `codeql-languages.ts`, `scripts/render-workflow-steps.mjs`, `scripts/validate_helpers.py`, `.github/workflows/codeql-analysis.yml`, `cli-pilot.yml`, `tests/test_codeql_module.py`, `tests/test_codeql_languages.py` (its tests of the step `shadow`).
 
 **Interfaces:** Produces a script that reads `OVERRIDE`, `EVENT_NAME` and `BASE_SHA` and writes the output `languages`. Task 5 uses it unchanged.
 
 - [ ] **Step 1:** Two fixes in `codeql-languages.ts`. `listing()` treats every read error as an empty directory. Only `ENOENT` and `ENOTDIR` may count as empty. `git` runs with `GIT_NO_LAZY_FETCH=1`.
 - [ ] **Step 2: Who needs a base.** For `pull_request` and `pull_request_target` the script requires `BASE_SHA`: an empty, invalid or missing commit fails. For every other event it does not read the variable. Test each case: a base that cannot be read never drops a language silently.
 - [ ] **Step 3:** Write the script. It keeps both `CodeQL languages` notices, and gets the comment on file types (CodeQL 2.27.4) from `codeql.py`.
-- [ ] **Step 4:** The script runs as a step of its own with `continue-on-error: true` and a limit of one minute. The existing step `shadow` compares its output with `EXPECTED` instead of calling the Python command. The inline Python still decides.
+- [ ] **Step 4:** The script runs as the new step `Select languages with TypeScript`, with `continue-on-error: true` and a limit of one minute. `Select languages` is still the inline Python. The existing step `shadow` compares its output with `EXPECTED` instead of calling the Python command. The inline Python still decides.
 
 ### Task 3: Switch `gate`
 
-**Files:** Create `gate-workflow.ts`, `tests/test_gate_step.py`. Modify `plugins/builtin/decisions/src/gate.ts`, `.github/workflows/validate.yml`, `cli-pilot.yml`, `tests/test_modular_validate_workflow.py`, `docs/decisions/cli-platform.md`, the roadmap.
+**Files:** Create `gate-workflow.ts`, `tests/test_gate_step.py`. Modify `plugins/builtin/decisions/src/gate.ts`, `scripts/render-workflow-steps.mjs`, `scripts/validate_helpers.py`, `.github/workflows/validate.yml`, `cli-pilot.yml`, `tests/test_modular_validate_workflow.py`, `tests/cli/commands/gate.py`, `docs/decisions/cli-platform.md`, the roadmap. Delete `tests/gate_shadow.py` and its `SHADOWS` entry: it runs the step with Bash.
 
 **Interfaces:** Consumes `evaluate`, `table` and `findings` of `gate.ts`, which become exports. The step keeps its name and its variables `ENABLED`, `NEEDS`, `PLAN_CODES`, `TEMPLATE_COMMITS` and `TOOLKIT_REF`, and reads `jobs.json` from the working directory.
 
@@ -173,7 +173,7 @@ The script calls these functions directly and synchronously. In the plugin `fail
 - [ ] **Step 4:** Write the script and generate. In the job `gate`, remove `Check out toolkit`, `Set up Python` and `Install ci-kit`. `Fetch job results` stays. A test compares the whole job except the script with a literal value: steps, `env`, `shell`, no `if` and no `continue-on-error` on a step.
 - [ ] **Step 5:** Add the job `steps` to `cli-pilot.yml`: `ubuntu-latest` and `ubuntu-24.04`, no `setup-node`, the step tests. Add `validate.yml` to its paths.
 - [ ] **Step 6:** Repeat the replay with the generated step: every public red job of all attempts since 7 November and at least 500 green ones. Report the counts. One difference blocks the switch.
-- [ ] **Step 7:** Add the exception to ADR 04, and record in the roadmap how the replay and the tests replace the shadow release.
+- [ ] **Step 7:** Add the exception to ADR 04, and record in the roadmap how the replay and the tests replace the shadow release. If the owner accepts decision 4, correct the two release cycles in roadmap items T1 and P5.
 - [ ] **OWNER, before the merge:** allow the rehearsal in `office-sandbox`: one green run and one with a failing check.
 - [ ] **OWNER:** merge, then make release A.
 
@@ -181,14 +181,14 @@ The script calls these functions directly and synchronously. In the plugin `fail
 
 ### Task 4: Delete the Python gate
 
-**Files:** Delete `tools/ci_kit/gate.py`, `tests/test_ci_kit_gate.py`, `tests/cli/commands/gate.py`, `tests/gate_shadow.py`. Modify `cli.py`, `tests/test_modular_validate_workflow.py`, `tests/cli/compare_commands.py`, `docs/usage.md`.
+**Files:** Delete `tools/ci_kit/gate.py`, `tests/test_ci_kit_gate.py`, `tests/cli/commands/gate.py`. Modify `cli.py`, `tests/test_modular_validate_workflow.py`, `tests/cli/compare_commands.py`, `docs/usage.md`.
 
 - [ ] **Step 1:** Replay the consumers' `gate` jobs that ran release A, red ones included. Python is still the reference. One difference means a revert of task 3 instead.
 - [ ] **Step 2:** Delete the files, the parser in `cli.py` and the `gate` row in `docs/usage.md`. `compare_commands.py` gets a list of commands without a Python reference.
 
 ### Task 5: Switch CodeQL selection
 
-**Files:** Modify `.github/workflows/codeql-analysis.yml`, `tests/test_codeql_module.py`.
+**Files:** Modify `.github/workflows/codeql-analysis.yml`, `scripts/render-workflow-steps.mjs`, `scripts/validate_helpers.py` (the script moves to the step `Select languages`), `tests/test_codeql_module.py`, `tests/test_codeql_languages.py`. The last one loses its comparison with the workflow steps and keeps the tests of the Python command until task 6.
 
 **Why counting proves little here.** The hard rule concerns a language that only the base commit declares. The workflow has it since 21 November, and none of the 148 public pull request runs with automatic selection since then reached it. So neither the 51 comparisons so far (25 pull requests, no warning) nor the 37 replayed selections (all equal) say anything about it. Its proof is `tests/test_codeql_module.py` and a rehearsal that reaches it.
 
@@ -294,10 +294,10 @@ Consumers lose one warning, `ci-kit plan reported findings`. Validate reports th
 | --- | --- | --- |
 | 1 | Deliver `gate` and CodeQL selection as generated steps or as a released file? | Generated steps, with an exception in ADR 04. Both save about the same time, but the file needs a second release process |
 | 2 | Switch `gate` without a shadow release, although the roadmap and the wave 2 plan ask for one? | Yes. A shadow would see about 230 runs a week, with the job list as the gate really gets it. But neither it nor the replay reaches cancelled jobs or failed jobs that are not enabled. Only the tests prove those |
-| 3 | Rehearse both switches in Draft pull requests in `office-sandbox`, before the merge? | Yes |
+| 3 | Rehearse both switches in Draft pull requests in `office-sandbox`, before the merge? They are public, and the CodeQL one also needs a temporary base branch with a Python module | Yes. It is the only run on a real runner before consumers get the switch |
 | 4 | Count two release cycles again for CodeQL in TypeScript? | No. One release with the comparison is enough, because real runs do not reach the hard rule. The tests and the rehearsal prove it |
-| 5 | Merge the switches (3 and 5) and make releases A and B? | Yes, one switch per release. Tasks 4 and 6 then follow without a new question, once the release worked |
-| 6 | Delete the Python commands `java-build-tool`, `node-package-manager` and `pr-contract`? They never switched, and `docs/usage.md` lists them | Yes, with a release note. No workflow calls them |
+| 5 | Merge the switches (3 and 5) and make releases A and B? Each Python version then stays for one more release, and after tasks 4 and 6 a way back needs two reverts | Yes, one switch per release. Tasks 4 and 6 then follow without a new question, once the release worked |
+| 6 | Delete the Python commands `java-build-tool`, `node-package-manager` and `pr-contract`? They never switched, and `docs/usage.md` lists them. Anyone who runs them by hand loses them, and use outside the organization was not checked | Yes, with a release note. No workflow calls them |
 | 7 | Keep the TypeScript previews that nobody calls? | Until T5. Then use them for the YAML copies or delete them |
 | 8 | Part B: ruleset and `cli-v0.2.0`? | Not now. With the port of `release` yes, and the ruleset before the tag |
 

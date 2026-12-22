@@ -117,4 +117,4 @@ export const gatePlugin: Plugin;
 
 ## After this plan
 
-The switch of `validate.yml` needs the first `cli-vX.Y.Z` release and the pin file, like the switches of wave 1. All of them share one plan, and the owner starts it. `validate.yml` decides whether consumer pull requests can merge, so its switch first runs both commands side by side and reports a difference as a warning.
+The [switch plan](2026-12-22-cli-ts-switches.md) replaces this section: it proposes a step generated into the workflow, which needs no published file. Written before it: the switch of `validate.yml` needs the first `cli-vX.Y.Z` release and the pin file, like the switches of wave 1. All of them share one plan, and the owner starts it. `validate.yml` decides whether consumer pull requests can merge, so its switch first runs both commands side by side and reports a difference as a warning.
