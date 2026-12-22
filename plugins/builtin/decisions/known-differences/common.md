@@ -4,8 +4,9 @@ The Python commands are the reference. For the same input the TypeScript
 commands write the same stdout and stderr bytes and exit with the same code,
 apart from the cases below and those in `<command>.md`.
 [The comparison](../../../../tests/cli/compare_commands.py) checks this for
-every fixture. For a fixture that names one of these headings it checks only
-that the results still differ and that TypeScript did not crash.
+every fixture. For a fixture that names one of these headings it checks that
+stdout, stderr or the exit code still differ and that TypeScript did not crash,
+and also the exit code and the files that the fixture names.
 
 ## Usage errors
 
@@ -30,5 +31,6 @@ with 2. TypeScript ignores it and runs the command.
 
 ## The --format option
 
-Every TypeScript command has `--format` with the single choice `json`. The
-Python `codeql-languages` command has no such option and refuses it.
+Every TypeScript decision command, which `gate` is not, has `--format` with the
+single choice `json`. The Python `codeql-languages` command has no such option
+and refuses it.
