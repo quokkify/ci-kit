@@ -129,16 +129,15 @@ Java/q4j test automation is a separate template, [quokkify/java-test-automation-
 
 ### Preview CI decisions locally
 
-The `ci-kit` command installs from an exact released tag and previews, without running any build, what the toolkit workflows will decide: the Java build tool, the Node.js package manager and install strategy, and the CodeQL languages are previewed from a checkout, and the PR contract verdict from a saved pull request event. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs with a TypeScript copy of the same rules, and a difference is reported as a warning that never changes a job result.
+The `ci-kit` command installs from an exact released tag and previews, without running any build, which CodeQL languages the toolkit workflow will analyze in a checkout. The workflow stays authoritative: ci-kit's own validation compares its selection with a TypeScript copy of the same rules, and a difference is reported as a warning that never changes a job result.
+
+The previews `ci-kit java-build-tool`, `ci-kit node-package-manager` and `ci-kit pr-contract` were removed from this command because no workflow called them; the Java, Node.js and PR contract workflows decide as before.
 
 The command names come from `ci-kit --help`; the purposes come from this documentation and the code.
 
 | Command                | Purpose                                                             | Described                                                                  |
 | ---------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | `plan`                 | Render the module declarations of a repository and report findings. | [modules](modules.md)                                                      |
-| `java-build-tool`      | Preview which build tool Java CI selects.                           | [Preview Java build-tool detection](#preview-java-build-tool-detection)    |
-| `node-package-manager` | Preview the Node.js package manager and install strategy.           | [Preview the Node.js package manager](#preview-the-nodejs-package-manager) |
-| `pr-contract`          | Preview PR contract findings from a local event.                    | [Preview a PR contract locally](#preview-a-pr-contract-locally)            |
 | `codeql-languages`     | Print the CodeQL language array for a checkout.                     | [CodeQL languages](#codeql-languages)                                      |
 | `doctor`               | Check a generated repository against its template.                  | the generated `docs/ci-kit.md`                                             |
 | `update`               | Update every installed module of a repository.                      | [Copier](#copier)                                                          |
@@ -146,13 +145,7 @@ The command names come from `ci-kit --help`; the purposes come from this documen
 | `gate`                 | Verify the `Validate` gate from CI inputs.                          | see `ci-kit gate --help`                                                   |
 | `release`              | Cut, guard, tag and back-merge dev/main releases.                   | [versioning](versioning.md)                                                |
 
-Every preview command prints its decision as one line of JSON; `--format json` is the only format and the default:
-
-```text
-{"tool":"maven"}
-["actions"]
-{"verdict":"pass","skipped":null,"findings":[{"severity":"warning","title":"Release note missing"}]}
-```
+`codeql-languages` prints its decision as one line of JSON, such as `["actions"]`.
 
 ### CodeQL languages
 
@@ -175,60 +168,6 @@ ci-kit codeql-languages --repo .
 For a pull request append `--base FULL_BASE_SHA` using the exact base commit available locally. The command inspects module filenames and the current Git index. It does not fetch the base. An invalid or missing requested commit returns 2 without a decision. For local replay of an explicit list, use `--override '["actions","go"]'`.
 
 The reusable workflow still selects the matrix inline. Automatic runs also select the languages with a script generated from the TypeScript rules of this command, which runs on the Node.js of the runner image. A difference, a failure or a timeout of the script produces a `CodeQL shadow` warning. The script never supplies the matrix and cannot fail the job. Explicit overrides skip the comparison, checkout and installation.
-
-### Preview a PR contract locally
-
-Save a GitHub pull request event as `event.json`. The command expects a GitHub pull request event object, so wrap the API response in a `pull_request` key; the minimal example below produces a missing release note warning.
-
-```json
-{ "pull_request": { "title": "feat(core): add a preview", "body": "" } }
-```
-
-For a real pull request, fetch it with `gh api` and wrap it in the `pull_request` key:
-
-```sh
-gh api "repos/quokkify/ci-kit/pulls/701" --jq '{pull_request: .}' > event.json
-```
-
-```sh
-ci-kit pr-contract --event event.json
-ci-kit pr-contract --event event.json --format json --enforce
-```
-
-The command reads the file offline. JSON includes `verdict` (`pass`, `fail` or `skip`), `skipped` (`bot` or null) and ordered `findings` with severity and title. Include `pull_request.user` and `pull_request.labels` to replay author exemptions and waivers. Warning mode exits 0. With `--enforce`, contract errors exit 1. An unreadable file, invalid JSON or a missing PR title exits 2.
-
-Only ci-kit validation compares the installed CLI with the [reusable workflow](../.github/workflows/pr-contract.yml). It replays fixtures and the toolkit's own PR event in both modes. Differences or unavailable comparisons produce a warning. The workflow retains its verdict and summary. Adoption requires a matching PR replay, no unexplained fixture differences and a separate delivery decision for consumers.
-
-### Preview Java build-tool detection
-
-Run `ci-kit java-build-tool --repo . --format json` in a Java component to preview
-`build-tool: auto` without executing a wrapper. An executable `gradlew`, a
-`build.gradle` file or a `build.gradle.kts` file selects `{"tool":"gradle"}`,
-even alongside `pom.xml`. Otherwise `pom.xml` selects `{"tool":"maven"}`.
-With no matching marker (including `mvnw` alone), the command prints
-`Could not detect Gradle or Maven` to stderr and exits 2.
-
-For compatibility with [#551](https://github.com/quokkify/ci-kit/pull/551),
-the Allure component upload path still defaults to `build/allure-results`
-when detection fails. This path does not select a build tool. The Java workflow
-remains authoritative. Toolkit validation warns if the preview differs on fixtures.
-
-### Preview the Node.js package manager
-
-Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. After input validation, a nonempty `--install-command` overrides even an explicit manager and selects npm with the `custom` strategy. Otherwise `--package-manager auto` selects pnpm for `pnpm-lock.yaml`, then Yarn for `yarn.lock`, then npm. npm uses `ci` with a package lock or shrinkwrap and `install` otherwise.
-
-```sh
-ci-kit node-package-manager --repo .
-ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
-```
-
-A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin or a Yarn version constraint, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
-
-`--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
-
-For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. If only a range such as `^4` is available, `version` is `null` because Corepack selects a release from the registry in CI. The preview still reports the manager and install strategy.
-
-Toolkit validation compares both YAML definitions with the preview using real Corepack and an isolated local registry. It reports differences as warnings.
 
 ### Repository options
 

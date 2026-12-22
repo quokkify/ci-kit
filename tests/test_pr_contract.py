@@ -20,8 +20,8 @@ STEP = "Check the PR title and release-note sections"
 RENDERER = "scripts/render-workflow-steps.mjs"
 STEP_LIST = "scripts/workflow-steps.json"
 CALLER = ROOT / "modules/core/template/.github/workflows/pr-contract.yml.jinja"
-# Absolute, because the step runs without PATH. The shadow test replaces PATH and passes it down.
-NODE = os.environ.get("PR_CONTRACT_NODE") or shutil.which("node")
+# Absolute, because the step runs without PATH.
+NODE = shutil.which("node")
 spec = importlib.util.spec_from_file_location("enrich_release_notes", ROOT / "scripts/enrich_release_notes.py")
 assert spec and spec.loader
 notes = importlib.util.module_from_spec(spec)
@@ -53,7 +53,7 @@ class PrContractTests(TestCase):
         cls.workflow = workflow
         cls.step = workflow["jobs"]["contract"]["steps"][0]
         if not NODE:
-            raise AssertionError("Node.js is required: put node on PATH or set PR_CONTRACT_NODE")
+            raise AssertionError("Node.js is required: put node on PATH")
 
     def run_check(self, payload: dict[str, Any], *, enforce: bool = False) -> tuple[int, str, str]:
         code, stdout, stderr, summary = self.run_check_streams(payload, enforce=enforce)

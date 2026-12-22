@@ -1,8 +1,6 @@
-import json
+# The events of tests/cli/pr_contract_equivalence.py. The Python command is gone, so there are no CASES.
 import random
-from functools import partial
 
-from compare_commands import Case
 from test_pr_contract import PrContractTests, event
 
 # The generator of tests/pr_contract_equivalence.py on the feat/pr-contract-generation branch.
@@ -32,21 +30,6 @@ def generated():
         login, kind = rng.choice((("human", "User"),) * 6 + (("app[bot]", "User"), ("app%\r\n::error::", "Bot")))
         yield event(f"{rng.choice(titles)} #{number}", body, labels=(label,) if label else (),
                     login=login, user_type=kind)
-
-
-def write(content, repo):
-    if content is not None:
-        (repo / "event.json").write_bytes(content)
-
-
-def case(name, content, *options, difference="", path="{repo}/event.json"):
-    args = ("--event", path, "--format", "json", *options)
-    return Case(name, args, partial(write, content), difference)
-
-
-def both_modes(name, payload):
-    content = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
-    return [case(f"{name}, warn", content), case(f"{name}, enforce", content, "--enforce")]
 
 
 def pull_request(**fields):
@@ -92,35 +75,4 @@ PAYLOADS = {
     "non-ASCII digits in a list": event("feat(core): x", "## Release note\n\u0663. item"),
     "lone surrogate": b'{"pull_request":{"title":"chore(core): \\ud800"}}',
 }
-CASES = [item for number, payload in enumerate(SHADOWED, 1) for item in both_modes(f"shadow {number}", payload)]
-CASES += [item for name, payload in PAYLOADS.items() for item in both_modes(name, payload)]
-# One mode for each generated event, in turn: the mode only renames the severity of errors and sets the exit code,
-# and both modes for all of them take the CI runner more than a minute.
-CASES += [both_modes(f"generated {number}", payload)[number % 2] for number, payload in enumerate(generated(), 1)]
-
-VALID = json.dumps(event("chore(core): x")).encode()
-CASES += [
-    case("missing file", None),
-    case("directory", None, path="{repo}"),
-    case("empty path", VALID, path=""),
-    case("invalid JSON", b"{"),
-    case("byte order mark", b"\xef\xbb\xbf" + VALID),
-    case("invalid UTF-8", b'{"pull_request":{"title":"\xff"}}'),
-    case("UTF-16", VALID.decode().encode("utf-16")),
-    case("raw carriage returns between tokens", VALID.replace(b" ", b"\r\n")),
-    case("event given twice", VALID, "--event", "{repo}/event.json"),
-    case("enforce with a value", VALID, "--enforce=true", difference="Usage errors"),
-    case("no event option", VALID, path="--enforce", difference="Usage errors"),
-    case("abbreviation", VALID, "--enf", difference="Option abbreviations"),
-    case("hyphen value", VALID, difference="Option values that start with a hyphen", path="-x"),
-    case("end of options", VALID, "--", difference="The end-of-options marker"),
-    case("NaN", VALID[:-1] + b',"number":NaN}', difference="NaN and Infinity"),
-    case("very long integer", VALID[:-1] + b',"number":' + b"1" * 5000 + b"}", difference="Very long integers"),
-    case("trailing slash", VALID, difference="A trailing slash on the event path", path="{repo}/event.json/"),
-    case("trailing slash and dot", VALID, difference="A trailing slash on the event path",
-         path="{repo}/event.json/."),
-    case("surrogate pair split by a comment",
-         json.dumps(event("chore(core): x", "## Release note\n" + "\ud83d<!---->\ude80" * 160)).encode(),
-         difference="A surrogate pair split by a comment"),
-]
-SHADOWS = ["tests/pr_contract_shadow.py"]
+SHADOWS = []

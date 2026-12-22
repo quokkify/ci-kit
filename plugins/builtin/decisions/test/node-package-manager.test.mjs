@@ -75,6 +75,14 @@ for (const [label, options, locks, manifest, expected] of [
   ["yarn classic install disabled", { installDependencies: "false" }, ["yarn.lock:classic"], NO_PIN,
     answer("yarn", true, "1.22.22", null)],
   ["trailing newline", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2\\n"}', answer("pnpm", false, "9.1.2", FROZEN)],
+  ["trailing space", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2 "}', answer("pnpm", false, "9.1.2", FROZEN)],
+  ["pin with a leading v", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@v9.1.2"}', answer("pnpm", false, "9.1.2", FROZEN)],
+  ["override yarn on pnpm repo", { packageManager: "yarn" }, ["pnpm-lock.yaml"], PIN_YARN,
+    answer("yarn", false, "4.5.0", "yarn install --immutable")],
+  ["override pnpm on yarn berry repo", { packageManager: "pnpm" }, ["yarn.lock"], PIN_PNPM,
+    answer("pnpm", false, "9.1.2", FROZEN)],
+  ["npm ignores a bad corepack-version", { corepackVersion: "0.37" }, ["package-lock.json"], PIN_PNPM,
+    answer("npm", false, null, "npm ci")],
 ]) {
   test(`node-package-manager: ${label}`, async t => {
     const repo = await project(t, locks, manifest);
@@ -104,6 +112,19 @@ for (const [label, options, locks, manifest, code, message] of [
     1, "Invalid package manager specification in package.json (pnpm@latest); expected a semver version"],
   ["pnpm missing pin", {}, ["pnpm-lock.yaml"], NO_PIN, 1, "pnpm projects must pin packageManager in package.json"],
   ["yarn berry missing pin", {}, ["yarn.lock"], NO_PIN, 1, "yarn projects must pin packageManager in package.json"],
+  ["pnpm with the pin of another manager", {}, ["pnpm-lock.yaml"], PIN_YARN,
+    1, "pnpm projects must pin packageManager in package.json"],
+  ["pin without a version", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@"}',
+    1, 'No version specified for pnpm@ in "packageManager" of package.json'],
+  ["pin with a version longer than 256 characters", {}, ["pnpm-lock.yaml"],
+    `{"packageManager":"pnpm@9.1.2+${"a".repeat(260)}"}`, 1,
+    `Invalid package manager specification in package.json (pnpm@9.1.2+${"a".repeat(260)}); expected a semver version`],
+  ["U+0085 after a version", {}, ["pnpm-lock.yaml"], '{"packageManager":"pnpm@9.1.2\u0085"}',
+    1, "Invalid package manager specification in package.json (pnpm@9.1.2\u0085); expected a semver version"],
+  ["classic manifest that is null", {}, ["yarn.lock:classic"], "null", 1, "Invalid package.json in package.json"],
+  // Node.js strips the byte order mark when it loads the manifest; Corepack does not.
+  ["berry manifest with a byte order mark", {}, ["yarn.lock"], `\ufeff${PIN_YARN}`,
+    1, "Invalid package.json in package.json"],
   ["unsupported manager with a newline", { packageManager: "pnp\nrm -rf /" }, [], "",
     2, "Unsupported package-manager: pnp%0Arm -rf /"],
   ["bad cache-dependencies", { cacheDependencies: "maybe" }, [], "",
@@ -230,6 +251,29 @@ test("node-package-manager: a classic Yarn range is left to Corepack", async t =
   }
 });
 
+test("node-package-manager: Node.js refuses a null manifest and one that is not UTF-8", async t => {
+  for (const manifest of ["null", Buffer.from('{"description":"caf\xe9","packageManager":"pnpm@9.1.2"}', "latin1")]) {
+    const repo = await project(t, ["pnpm-lock.yaml"], manifest);
+    assert.throws(() => decide(repo), fails(1, `Invalid package config ${repo}/package.json.`));
+  }
+});
+
+const LONG = " || ^8".repeat(60);
+for (const [label, engines, expected] of [
+  ["a numeric version", { name: "pnpm", version: 9 }, /version 9 is not a valid semver range$/],
+  ["a null version", { name: "pnpm", version: null }, "9.1.2"],
+  ["a range longer than 256 characters", { name: "pnpm", version: `^9${LONG}` }, "9.1.2"],
+  ["a long range that does not match", { name: "pnpm", version: `^7${LONG}` }, /does not match the value defined/],
+  ["an array, which is ignored", [{ name: "yarn" }], "9.1.2"],
+]) {
+  test(`node-package-manager: devEngines with ${label}`, async t => {
+    const manifest = JSON.stringify({ packageManager: "pnpm@9.1.2", devEngines: { packageManager: engines } });
+    const repo = await project(t, ["pnpm-lock.yaml"], manifest);
+    if (expected instanceof RegExp) assert.throws(() => decide(repo), error => expected.test(error.message) && error.code === 1);
+    else assert.equal(decide(repo).value.version, expected);
+  });
+}
+
 const INVALID = /is not a valid semver range$/;
 const MISMATCH = /does not match the value defined/;
 for (const [constraint, expected] of [
@@ -258,7 +302,7 @@ for (const [constraint, expected] of [
   });
 }
 
-// Where Corepack and Node.js disagree with the former Python port, they win: see known-differences.
+// Where Corepack and Node.js disagree with the former Python command, they win: see known-differences.
 test("node-package-manager: ranges and versions are read as semver reads them", async t => {
   const manifest = JSON.stringify({
     packageManager: "pnpm@9.1.2\ufeff", devEngines: { packageManager: { name: "pnpm", version: "^9 +b" } },

@@ -162,7 +162,7 @@ The inventory ranks this second.
 
 **Superseded on 22 December 2026 by T1.** The text below records the Python plan and its constraints, which still hold for the TypeScript version.
 
-**Decision:** on 17 December 2026 the owner chose generation. The inline Python in [`pr-contract.yml`](../../../.github/workflows/pr-contract.yml) is generated from [`tools/ci_kit/pr_contract.py`](../../../tools/ci_kit/pr_contract.py). Consumers keep the job they have: no checkout, token or installer is added. That is the constraint the [inventory](../../research/yaml-logic-inventory.md#first-pr--compare-pr-feedback-in-shadow-mode) set for this path.
+**Decision:** on 17 December 2026 the owner chose generation. The choice was to generate the inline Python in [`pr-contract.yml`](../../../.github/workflows/pr-contract.yml) from `tools/ci_kit/pr_contract.py`. Consumers keep the job they have: no checkout, token or installer is added. That is the constraint the [inventory](../../research/yaml-logic-inventory.md#first-pr--compare-pr-feedback-in-shadow-mode) set for this path.
 
 **Shadow:** the comparison from #687 already replays the reference fixtures and each ci-kit pull request against the CLI in `validate-toolkit.yml`. It is the shadow for this item.
 

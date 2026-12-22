@@ -145,7 +145,10 @@ def compare(candidate: list[str], name: str | None = None, commands: Path = COMM
             print(f"{command}: not a registered command of the candidate")
             failures.append(command)
             continue
-        cases = modules[command].CASES
+        cases = getattr(modules[command], "CASES", None)
+        if cases is None:
+            print(f"{command}: no Python version to compare with")
+            continue
         if all(case.difference for case in cases):
             print(f"{command}: no cases without a difference")
             failures.append(command)

@@ -9,21 +9,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from java_build_tool_shadow import CASES, ROOT, fixture
 
+sys.path.insert(0, str(ROOT / "tools"))
+
+from ci_kit.java_build_tool import detect
+
 
 class JavaBuildToolTests(TestCase):
-    def test_preview(self):
+    def test_detect(self):
         for markers, tool in zip(CASES, (
             "maven", "gradle", "gradle", "gradle", None, None, None, "gradle", "gradle", "maven",
         ), strict=True):
             with self.subTest(markers=markers), tempfile.TemporaryDirectory() as directory:
                 fixture(Path(directory), markers)
-                result = subprocess.run(
-                    [sys.executable, "-m", "ci_kit.cli", "java-build-tool", "--repo", directory, "--format", "json"],
-                    cwd=ROOT / "tools", capture_output=True, text=True, timeout=10,
-                )
-                self.assertEqual(result.returncode, 0 if tool else 2)
-                self.assertEqual(result.stdout, f'{{"tool":"{tool}"}}\n' if tool else "")
-                self.assertEqual(result.stderr, "" if tool else "Could not detect Gradle or Maven\n")
+                self.assertEqual(detect(Path(directory)), tool)
 
     def test_wrong_tool_or_status_only_warns_once(self):
         for tool, code in (("gradle", 0), ("maven", 2)):

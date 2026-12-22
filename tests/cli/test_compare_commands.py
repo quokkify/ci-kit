@@ -10,12 +10,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import compare_commands
-from compare_commands import REFERENCE, compare
+from compare_commands import compare
 
 HELP = 'import sys\nif "--help" in sys.argv:\n    print(f"usage: stub {sys.argv[1]} [-h]")\n    raise SystemExit\n'
+# The reference of these tests, so that they need no command of the Python CLI. Stubs find it next to themselves.
+BESIDE = '__import__("pathlib").Path(__file__).with_name("answer.py")'
+ANSWER = 'import sys\nif sys.argv[1] != "java-build-tool":\n    raise SystemExit(2)\n' + HELP + """import pathlib
+repo = pathlib.Path(sys.argv[sys.argv.index("--repo") + 1])
+tool = "gradle" if (repo / "build.gradle").is_file() else "maven" if (repo / "pom.xml").is_file() else None
+if tool is None:
+    print("Could not detect Gradle or Maven", file=sys.stderr)
+    raise SystemExit(2)
+print('{"tool":"%s"}' % tool)
+"""
 FORWARD = (HELP + "import subprocess\n"
-           'result = subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]], capture_output=True)\n'
-           "sys.stdout.buffer.write(result.stdout)\n")
+           'result = subprocess.run([sys.executable, ANSWER_PATH, *sys.argv[1:]], capture_output=True)\n'
+           "sys.stdout.buffer.write(result.stdout)\n").replace("ANSWER_PATH", BESIDE)
+THREE_CASES = """from compare_commands import Case
+
+CASES = [Case(marker or "empty", ("--repo", "{repo}"), lambda repo, marker=marker: marker and (repo / marker).touch())
+         for marker in ("pom.xml", "build.gradle", "")]
+SHADOWS = []
+"""
 CASE = """from compare_commands import Case
 
 CASES = [Case("maven", ("--repo", "{{repo}}"), lambda repo: (repo / "pom.xml").touch(), {difference!r})]
@@ -25,7 +41,7 @@ SHADOWS = []
 PLAIN_CASE = 'CASES += [Case("plain", ("--repo", "{repo}", "--format", "json"), CASES[0].build)]\n'
 PLAIN = (HELP + "import subprocess\n"
          'if "--format" in sys.argv:\n'
-         '    raise SystemExit(subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]]).returncode)\n')
+         '    raise SystemExit(subprocess.run([sys.executable, ANSWER_PATH, *sys.argv[1:]]).returncode)\n').replace("ANSWER_PATH", BESIDE)
 
 
 class CompareCommandsTests(unittest.TestCase):
@@ -33,6 +49,10 @@ class CompareCommandsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
+        answer = self.directory / "answer.py"
+        answer.write_text(ANSWER, encoding="utf-8")
+        self.addCleanup(setattr, compare_commands, "REFERENCE", compare_commands.REFERENCE)
+        compare_commands.REFERENCE = self.reference = [sys.executable, str(answer)]
 
     def stub(self, source):
         path = self.directory / "stub.py"
@@ -55,29 +75,35 @@ class CompareCommandsTests(unittest.TestCase):
         (known / "java-build-tool.md").write_text("".join(f"## {name}\n" for name in headings), encoding="utf-8")
         return {"commands": commands, "known": known}
 
+    def three_cases(self):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text(THREE_CASES, encoding="utf-8")
+        return {**options, "name": "java-build-tool"}
+
     def test_reference_on_both_sides_has_no_mismatches(self):
-        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **self.fixtures())
+        failures, output = self.run_compare(self.reference, name="java-build-tool", **self.fixtures())
         self.assertEqual(failures, [])
         self.assertIn("java-build-tool: 1 cases, 0 mismatches\n", output)
 
     def test_a_wrong_result_names_the_fixture(self):
         candidate = self.stub(HELP + """print('{"tool":"maven"}')\n""")
-        failures, output = self.run_compare(candidate, name="java-build-tool")
+        failures, output = self.run_compare(candidate, **self.three_cases())
         self.assertIn("java-build-tool/build.gradle", failures)
         self.assertNotIn("java-build-tool/pom.xml", failures)
         self.assertIn("java-build-tool/build.gradle", output)
 
     def test_a_changed_exit_code_or_stderr_alone_is_a_mismatch(self):
+        options = self.three_cases()
         for change in (
             "sys.stderr.buffer.write(result.stderr)\nraise SystemExit((result.returncode + 1) % 3)\n",
             'sys.stderr.buffer.write(result.stderr + b"x")\nraise SystemExit(result.returncode)\n',
         ):
             with self.subTest(change=change):
-                failures, _ = self.run_compare(self.stub(FORWARD + change), name="java-build-tool")
-                self.assertEqual(len(failures), 10)
+                failures, _ = self.run_compare(self.stub(FORWARD + change), **options)
+                self.assertEqual(len(failures), 3)
 
     def test_a_difference_that_no_longer_happens_fails(self):
-        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **self.fixtures("Stated"))
+        failures, output = self.run_compare(self.reference, name="java-build-tool", **self.fixtures("Stated"))
         self.assertEqual(failures, ["java-build-tool/maven"])
         self.assertIn("unused difference", output)
 
@@ -93,8 +119,6 @@ class CompareCommandsTests(unittest.TestCase):
 
     def test_a_reference_traceback_is_a_mismatch(self):
         options = self.fixtures()
-        original = compare_commands.REFERENCE
-        self.addCleanup(setattr, compare_commands, "REFERENCE", original)
         compare_commands.REFERENCE = self.stub(HELP + 'raise RuntimeError("boom")\n')
         failures, output = self.run_compare(compare_commands.REFERENCE, name="java-build-tool", **options)
         self.assertEqual(failures, ["java-build-tool/maven"])
@@ -107,7 +131,8 @@ class CompareCommandsTests(unittest.TestCase):
             'import { spawnSync } from "node:child_process";\n'
             'if (process.argv.includes("--help")) console.log("Usage: stub java-build-tool [options]");\n'
             'else if (process.argv.includes("--format")) process.exitCode = spawnSync('
-            f'{json.dumps(sys.executable)}, ["-m", "ci_kit.cli", ...process.argv.slice(2)], {{stdio: "inherit"}}).status;\n'
+            f'{json.dumps(sys.executable)}, [{json.dumps(self.reference[1])}, ...process.argv.slice(2)], '
+            '{stdio: "inherit"}).status;\n'
         )
         for crash in (
             'throw new TypeError("boom");',
@@ -131,9 +156,16 @@ class CompareCommandsTests(unittest.TestCase):
     def test_a_command_with_no_cases_fails(self):
         options = self.fixtures()
         (options["commands"] / "java_build_tool.py").write_text("CASES = []\nSHADOWS = []\n", encoding="utf-8")
-        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **options)
+        failures, output = self.run_compare(self.reference, name="java-build-tool", **options)
         self.assertEqual(failures, ["java-build-tool"])
         self.assertIn("no cases", output)
+
+    def test_a_command_without_a_python_version_is_not_compared(self):
+        options = self.fixtures()
+        (options["commands"] / "java_build_tool.py").write_text("SHADOWS = []\n", encoding="utf-8")
+        failures, output = self.run_compare(self.stub(HELP), name="java-build-tool", **options)
+        self.assertEqual(failures, [])
+        self.assertIn("no Python version to compare with", output)
 
     def test_a_command_with_only_differences_fails(self):
         options = self.fixtures("Stated", plain=False)
@@ -144,7 +176,7 @@ class CompareCommandsTests(unittest.TestCase):
 
     def test_fixtures_of_an_unregistered_command_fail(self):
         options = self.fixtures(module="no_such_command")
-        failures, output = self.run_compare(REFERENCE, name="no-such-command", **options)
+        failures, output = self.run_compare(self.reference, name="no-such-command", **options)
         self.assertEqual(failures, ["no-such-command"])
         self.assertIn("not a registered command", output)
 
@@ -156,7 +188,7 @@ CASES = [Case("broken", (), lambda repo: (repo / "no" / "such").touch()),
          Case("maven", ("--repo", "{repo}"), lambda repo: (repo / "pom.xml").touch())]
 SHADOWS = []
 """, encoding="utf-8")
-        failures, output = self.run_compare(REFERENCE, name="java-build-tool", **options)
+        failures, output = self.run_compare(self.reference, name="java-build-tool", **options)
         self.assertEqual(failures, ["java-build-tool/broken"])
         self.assertIn("FileNotFoundError", output)
         self.assertIn("java-build-tool: 2 cases, 1 mismatches\n", output)
@@ -178,18 +210,17 @@ SHADOWS = []
         return options
 
     def writer(self, body, code="result.returncode"):
-        """A reference or candidate that answers like the Python CLI and then changes the fixture."""
+        """A reference or candidate that answers like the reference and then changes the fixture."""
         return (HELP + "import os, pathlib, subprocess\n"
-                'result = subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]], capture_output=True)\n'
+                'result = subprocess.run([sys.executable, ANSWER_PATH, *sys.argv[1:]], capture_output=True)\n'
                 "sys.stdout.buffer.write(result.stdout)\n"
                 'repo = pathlib.Path(sys.argv[sys.argv.index("--repo") + 1])\n'
                 'log, new = repo / "log", repo / "new"\n'
-                f"if 'json' in sys.argv:\n    {body}\nraise SystemExit({code})\n")
+                f"if 'json' in sys.argv:\n    {body}\nraise SystemExit({code})\n").replace("ANSWER_PATH", BESIDE)
 
     def use_reference(self, source):
         path = self.directory / "reference.py"
         path.write_text(source, encoding="utf-8")
-        self.addCleanup(setattr, compare_commands, "REFERENCE", compare_commands.REFERENCE)
         compare_commands.REFERENCE = [sys.executable, str(path)]
 
     def test_files_and_environment_are_compared_in_a_fresh_fixture(self):
@@ -248,14 +279,14 @@ if sys.argv[1:] == ["--help"]:
 elif "--help" in sys.argv:
     print("usage: stub java-build-tool [-h]")
 else:
-    raise SystemExit(subprocess.run([sys.executable, "-m", "ci_kit.cli", *sys.argv[1:]]).returncode)
+    raise SystemExit(subprocess.run([sys.executable, {BESIDE}, *sys.argv[1:]]).returncode)
 """)
         failures, output = self.run_compare(candidate, **self.fixtures())
         self.assertEqual(failures, ["other"])
         self.assertIn("without a fixture module", output)
 
     def test_a_command_without_fixtures_fails(self):
-        failures, _ = self.run_compare(REFERENCE, name="no-such-command")
+        failures, _ = self.run_compare(self.reference, name="no-such-command")
         self.assertEqual(failures, ["no-such-command"])
 
 

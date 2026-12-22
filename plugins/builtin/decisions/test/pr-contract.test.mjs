@@ -74,6 +74,17 @@ for (const [name, payload, expected] of [
   ["non-ASCII word characters", event("chore(core): call функция()"), { warnings: ["Technical title"] }],
   ["no boundary inside a non-ASCII word", event("chore(core): fixédFooBar and ёsnake_case")],
   ["no boundary between an extension and a non-ASCII letter", event("chore(core): open file.pyé")],
+  ["file name after a hyphen", event("chore(core): open -.py and é.py"), { warnings: ["Technical title"] }],
+  ["empty title", event(""), { errors: ["PR title"] }],
+  ["Python whitespace in the title and a heading",
+    event("\u001cfeat(core):\u0085add\u3000x\u001f", "##\tRelease note\u0085\n\u001cNew.\u001f")],
+  ["byte order mark is not whitespace", event("\ufeffchore(core): x"), { errors: ["PR title"] }],
+  ["fence after Python whitespace hides a heading", event("feat(core): add x", "\u0085```\n## Release note\nx\n```"),
+    { errors: ["Release note missing"] }],
+  ["non-ASCII digit numbers a list", event("feat(core): add x", "## Release note\n\u0663. item"),
+    { warnings: ["Long release note"] }],
+  ["lone surrogate in a title", event("chore(core): \ud800")],
+  ["body that is not text", event("feat(core): add x", ["## Release note", "x"]), { errors: ["Release note missing"] }],
 ]) {
   test(`check: ${name}`, () => assertContract(payload, expected));
 }
@@ -100,6 +111,16 @@ for (const [characters, warnings] of [[300, []], [301, ["Long release note"]]]) 
     assertContract(event("feat(core): add x", `## Release note\n${"x".repeat(characters)}\n`), { warnings });
   });
 }
+
+test("check: labels that are not objects waive nothing", () => {
+  const pr = { title: "feat(core): add x", labels: ["release-notes: internal", null, { name: 1 }] };
+  assertContract({ pull_request: pr }, { errors: ["Release note missing"] });
+});
+
+test("check: a login that is not text does not exempt", () => {
+  const pr = { title: "feat(core): add x", user: { login: ["a[bot]"] } };
+  assertContract({ pull_request: pr }, { errors: ["Release note missing"] });
+});
 
 test("regression guard: bot-like branch names do not exempt a human or a fork", () => {
   for (const branch of ["renovate/x", "release-please--branches--main", "ci-kit/update", "automation/y"]) {
@@ -229,6 +250,7 @@ test("pr-contract skips a bot without its login", async t => {
 for (const [name, content] of [
   ["a missing file", undefined],
   ["invalid JSON", "{"],
+  ["NaN, which JSON does not have", '{"pull_request":{"title":"chore(core): x"},"number":NaN}'],
   ["a byte order mark", `\ufeff${JSON.stringify(event("chore(core): x"))}`],
   ["invalid UTF-8", Buffer.from('{"pull_request":{"title":"\xff"}}', "latin1")],
   ["an array", "[]"],

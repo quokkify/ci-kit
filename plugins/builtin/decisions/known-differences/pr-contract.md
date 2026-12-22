@@ -1,5 +1,8 @@
 # Known differences of `pr-contract`
 
+The Python command is deleted, so no comparison checks this list any more. It records how the TypeScript
+command differs from the Python command it was ported from.
+
 ## NaN and Infinity
 
 GitHub writes no such event. Python's `json` reads `NaN`, `Infinity` and
