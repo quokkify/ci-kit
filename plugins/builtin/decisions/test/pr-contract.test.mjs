@@ -90,6 +90,75 @@ for (const [name, payload, expected] of [
     { warnings: ["Long release note"] }],
   ["lone surrogate in a title", event("chore(core): \ud800")],
   ["body that is not text", event("feat(core): add x", ["## Release note", "x"]), { errors: ["Release note missing"] }],
+  ["a revert needs no release note", event("revert(core): drop the cache")],
+  ["the waiver label may follow another label",
+    event("feat(core): add x", "", { labels: ["bug", "release-notes: internal"] })],
+  ["a scope is not checked for identifiers", event("chore(java_build_tool): tidy")],
+  ["a space before the scope", event("chore( core): x"), { errors: ["PR title"] }],
+  ["an opening parenthesis in the scope", event("chore(a(b): x"), { errors: ["PR title"] }],
+  ["a closing parenthesis in the scope", event("chore(a)b): x"), { errors: ["PR title"] }],
+  ["an empty scope", event("chore(): x"), { errors: ["PR title"] }],
+  ["two breaking marks", event("chore(core)!!: x"), { errors: ["PR title"] }],
+  ["no space after the colon", event("chore(core):x"), { errors: ["PR title"] }],
+  ["a lower-case bot type is not a bot", event("x", "", { type: "bot" }), { errors: ["PR title"] }],
+  ["[bot] inside a login is not a bot", event("x", "", { login: "a[bot]x" }), { errors: ["PR title"] }],
+  ["an upper-case [BOT] login is not a bot", event("x", "", { login: "a[BOT]" }), { errors: ["PR title"] }],
+  ...["run.yml", "run.yaml", "Main.java", "Main.kt", "index.js", "index.ts", "README.md", "data.json",
+    "build.gradle", "run.sh", "pyproject.toml", "1.py", "_.py", "a..py", "a/.py", "a-.py"].map(name =>
+    [`${name} is a file name`, event(`chore(core): open ${name}`), { warnings: ["Technical title"] }]),
+  ["a hyphen and an extension are not a file name", event("chore(core): match -.py")],
+  ["a snake_case name", event("chore(core): set max_retries"), { warnings: ["Technical title"] }],
+  ["a snake_case name of three words", event("chore(core): set max_retry_count"), { warnings: ["Technical title"] }],
+  ["a snake_case name that ends in a digit", event("chore(core): read utf_8"), { warnings: ["Technical title"] }],
+  ["a blank of underscores is not a name", event("chore(core): fill the ___ blank")],
+  ["a trailing underscore is not a snake_case name", event("chore(core): label the x_ axis")],
+  ["a capital before an underscore is not a snake_case name", event("chore(core): label the X_axis")],
+  ["no boundary between a snake_case name and a non-ASCII letter", event("chore(core): read snake_caseé")],
+  ["no boundary after a non-ASCII digit", event("chore(core): read \u0663snake_case")],
+  ["a camelCase name", event("chore(core): rename fooBar"), { warnings: ["Technical title"] }],
+  ["a camelCase name that ends in its capital", event("chore(core): rename getX"), { warnings: ["Technical title"] }],
+  ["a camelCase name with one letter before the capital",
+    event("chore(core): move xAxis"), { warnings: ["Technical title"] }],
+  ["a capitalised word is not camelCase", event("chore(core): support Java")],
+  ["a call of the underscore function", event("chore(core): call _()"), { warnings: ["Technical title"] }],
+  ["empty parentheses alone are not a call", event("chore(core): drop the () suffix")],
+  ["a plural in parentheses is not a call", event("chore(core): allow a value(s) list")],
+  ["two backticks are not a fence", event("feat(core): add x", "``\n## Release note\nNew.")],
+  ["two tildes are not a fence", event("feat(core): add x", "~~\n## Release note\nNew.")],
+  ["an indented fence hides a heading", event("feat(core): add x", "  ```\n## Release note\nx\n  ```"),
+    { errors: ["Release note missing"] }],
+  ["a shorter fence does not close", event("feat(core): add x", "````\n```\n## Release note\nx\n````"),
+    { errors: ["Release note missing"] }],
+  ["the other fence character does not close", event("feat(core): add x", "```\n~~~\n## Release note\nx\n```"),
+    { errors: ["Release note missing"] }],
+  ["a longer fence closes", event("feat(core): add x", "```\nx\n````\n## Release note\nNew.")],
+  ["comments of several lines and in a row leave no release note",
+    event("feat(core): add x", "## Release note\n<!-- one\ntwo -->\n<!-- three -->\n"),
+    { errors: ["Release note missing"] }],
+  ["an empty comment leaves no release note", event("feat(core): add x", "## Release note\n<!---->\n"),
+    { errors: ["Release note missing"] }],
+  ["text between two comments is kept",
+    event("feat(core): add x", "## Release note\n<!-- a -->\nNew.\n<!-- b -->\n")],
+  ["CRLF lines are one paragraph", event("feat(core): add x", "## Release note\r\nOne line\r\nand the next.\r\n")],
+  ["a release note of 300 characters after its spaces collapse",
+    event("feat(core): add x", `## Release note\n${"x".repeat(150)}     ${"x".repeat(149)}\n`)],
+  ...["- item", "* item", "+ item", "  - item", "10. item"].map(item =>
+    [`a release note with the list line ${JSON.stringify(item)}`,
+      event("feat(core): add x", `## Release note\nNew:\n${item}`), { warnings: ["Long release note"] }]),
+  ["a number without a dot is not a list", event("feat(core): add x", "## Release note\nNow with\n2 reports.")],
+  ...["# Title", "   # Title", "###### Title", "#\tTitle", "#\nmore", "---\nmore", "   ---", "----", "--- \nmore",
+    "---\t\nmore", "===", "===="].map(line =>
+    [`the line ${JSON.stringify(line)} in a usage example is unsafe`,
+      event("chore(core): x", `## Usage example\ntext\n${line}`), { warnings: ["Unsafe markup"] }]),
+  ...["####### Title", "#12 is fixed", "--", "==", "--- a", "\n    <!-- code", "\n\t<!-- code", "```md <!--\nx\n```"]
+    .map(line => [`the line ${JSON.stringify(line)} in a usage example is safe`,
+      event("chore(core): x", `## Usage example\ntext\n${line}`)]),
+  ["a closing details tag alone", event("chore(core): x", "## Usage example\ntext</details>"),
+    { warnings: ["Unsafe markup"] }],
+  ["details markup in a fenced block", event("chore(core): x", "## Usage example\n```html\n<details>\n```"),
+    { warnings: ["Unsafe markup"] }],
+  ["the words summary and details are not markup",
+    event("chore(core): x", "## Usage example\nThe summary has the details.")],
 ]) {
   test(`check: ${name}`, () => assertContract(payload, expected));
 }
@@ -152,6 +221,18 @@ for (const [name, body] of [
   });
 }
 
+test("pr-contract declares its name and options", () => {
+  const { name, description, options } = prContract;
+  assert.deepEqual({ name, description, options }, {
+    name: "pr-contract",
+    description: "Preview PR contract findings from a local event",
+    options: [
+      { flags: "--event <path>", description: "Pull request event file", required: true },
+      { flags: "--enforce", description: "Fail on contract errors" },
+    ],
+  });
+});
+
 test("check writes the messages of the workflow", () => {
   assert.equal(check(event("it's  wrong")).errors[0].message,
     "The title \"it's wrong\" is not `type(scope): summary`. Rename the PR to, for example:\n\n"
@@ -207,6 +288,10 @@ for (const [body, keys] of [
   ["## Release notes\nLegacy plural.\n## Release note\nCurrent.\n", ["release note"]],
   ["## Highlight\nLegacy.\n## Release notes\nLegacy plural.\n", ["release note"]],
   ["## Description\nReviewer only.\n", []],
+  ["  ## Release note\nIndented.\n", []],
+  ["##Release note\nNo space.\n", []],
+  ["## Release note\n## #12\nText.\n", ["release note"]],
+  ["## Migration\n## Q\nA one-letter heading ends the section.\n", []],
 ]) {
   test(`sections: ${JSON.stringify(body.slice(0, 30))}`, () => {
     assert.deepEqual([...sections(body).keys()], keys);
