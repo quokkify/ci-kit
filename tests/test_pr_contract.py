@@ -1,9 +1,12 @@
-import ast
+import hashlib
 import importlib.util
 import json
+import os
+import re
+import shutil
 import subprocess
-import sys
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 from unittest import TestCase
@@ -13,10 +16,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pr-contract.yml"
 CALLER = ROOT / "modules/core/template/.github/workflows/pr-contract.yml.jinja"
+# Absolute, because the step runs without PATH. The shadow test replaces PATH and passes it down.
+NODE = os.environ.get("PR_CONTRACT_NODE") or shutil.which("node")
 spec = importlib.util.spec_from_file_location("enrich_release_notes", ROOT / "scripts/enrich_release_notes.py")
 assert spec and spec.loader
 notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notes)
+helpers_spec = importlib.util.spec_from_file_location("validate_helpers", ROOT / "scripts/validate_helpers.py")
+assert helpers_spec and helpers_spec.loader
+helpers = importlib.util.module_from_spec(helpers_spec)
+helpers_spec.loader.exec_module(helpers)
 
 NOTE = "## Release note\n\nYou can now upload one results directory per component.\n"
 MIGRATION = "## Migration\n\n1. Rename `x` to `y`.\n"
@@ -39,19 +48,29 @@ class PrContractTests(TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         cls.workflow = workflow
         cls.step = workflow["jobs"]["contract"]["steps"][0]
+        if not NODE:
+            raise AssertionError("Node.js is required: put node on PATH or set PR_CONTRACT_NODE")
 
     def run_check(self, payload: dict[str, Any], *, enforce: bool = False) -> tuple[int, str, str]:
         code, stdout, stderr, summary = self.run_check_streams(payload, enforce=enforce)
         return code, stdout + stderr, summary
 
     def run_check_streams(self, payload: dict[str, Any], *, enforce: bool) -> tuple[int, str, str, str]:
-        self.assertEqual(self.step["shell"], "python")
+        return self.run_step(json.dumps(payload).encode(), enforce=enforce)
+
+    def run_step(self, content: bytes | None, *, enforce: bool = False,
+                 summary_name: str = "summary.md") -> tuple[int, str, str, str]:
+        self.assertEqual(self.step["shell"], "node {0}")
         with tempfile.TemporaryDirectory(prefix="pr-contract-") as temporary:
             event_path = Path(temporary) / "event.json"
-            summary_path = Path(temporary) / "summary.md"
-            event_path.write_text(json.dumps(payload), encoding="utf-8")
+            summary_path = Path(temporary) / summary_name
+            if content is not None:
+                event_path.write_bytes(content)
+            # As the runner does it: a file without an extension.
+            script_path = Path(temporary) / "step"
+            script_path.write_text(self.step["run"], encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, "-I", "-c", self.step["run"]],
+                [NODE, str(script_path)],
                 env={
                     "GITHUB_EVENT_PATH": str(event_path),
                     "GITHUB_STEP_SUMMARY": str(summary_path),
@@ -59,12 +78,12 @@ class PrContractTests(TestCase):
                 },
                 cwd=temporary, capture_output=True, check=False, timeout=5,
             )
-            summary = summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
+            summary = summary_path.read_bytes().decode() if summary_path.is_file() else ""
         # Decode without universal newline translation so raw CRs remain detectable.
         return result.returncode, result.stdout.decode(), result.stderr.decode(), summary
 
     def test_harness_keeps_stderr_and_raw_carriage_returns(self):
-        self.step = {**self.step, "run": "import sys; print('ok'); sys.stderr.write('::error::x\\ry')"}
+        self.step = {**self.step, "run": "console.log('ok'); process.stderr.write('::error::x\\ry')"}
         code, output, _ = self.run_check(event("chore(core): check streams"))
         self.assertEqual(code, 0)
         self.assertEqual(output, "ok\n::error::x\ry")
@@ -186,43 +205,60 @@ class PrContractTests(TestCase):
         self.assertIn("## Release note\n\n<one paragraph, at most 300 characters", summary)
         self.assertIn('label "release-notes: title-only"', summary)
 
-    def test_section_parser_matches_the_release_notes_helper(self):
-        namespace: dict[str, Any] = {"__name__": "contract"}
-        script = self.step["run"].replace("sys.exit(main())", "")
-        exec(compile(script, "pr-contract", "exec"), namespace)
-        sections = namespace["sections"]
-        corpus = [
-            NOTE + MIGRATION,
-            "## Release note\n<!-- only a comment -->\n## Migration\nStep.\n",
-            "## Usage example\n````md\n```java\n## Migration\n```\n````\n## Migration\nApply.\n",
-            "## Highlight\nLegacy.\n## Breaking changes\nOld alias.\n## Checklist\n- [ ] x\n",
-            "## Release note\nfirst\n## Release note\nduplicate\n",
-            "## Release notes\nLegacy plural.\n## Release note\nCurrent.\n",
-            "## Highlight\nLegacy.\n## Release notes\nLegacy plural.\n",
-            "## Description\nReviewer only.\n",
-        ]
-        for body in corpus:
-            with self.subTest(body=body[:30]):
-                helper = notes.extract_rich_sections(body)
-                published = {
-                    "release note" if key == "highlight" else key: notes._neutralize(value)
-                    for key, value in helper.items()
-                    if notes._neutralize(value)
-                }
-                if "highlight" in helper and "release note" in helper:
-                    published["release note"] = notes._neutralize(helper["release note"])
-                self.assertEqual(set(sections(body)), set(published))
+    def test_check_script_needs_only_the_file_module_of_node(self):
+        script = self.step["run"]
+        self.assertEqual(set(re.findall(r"\brequire\(([^)]*)\)", script)), {'"node:fs"'})
+        self.assertNotRegex(script, r"\bimport\s*\(|\bfetch\s*\(|\bgetBuiltinModule\b")
 
-    def test_regression_check_script_has_no_unreachable_code(self):
-        tree = ast.parse(self.step["run"])
-        for node in ast.walk(tree):
-            for field in ("body", "orelse", "finalbody"):
-                statements = getattr(node, field, None)
-                if not isinstance(statements, list):
-                    continue
-                for position, statement in enumerate(statements[:-1]):
-                    if isinstance(statement, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
-                        self.fail(f"unreachable code after line {statement.lineno} of the check script")
+    def test_crash_fails_with_one_line_that_keeps_the_event_private(self):
+        for name, content, reason in (
+            ("invalid JSON", b"{::error::private", "SyntaxError"),
+            ("missing file", None, "Error ENOENT"),
+        ):
+            for enforce in (False, True):
+                with self.subTest(name, enforce=enforce):
+                    self.assertEqual(self.run_step(content, enforce=enforce),
+                                     (1, "", f"PR contract: cannot check the event ({reason})\n", ""))
+
+    def test_crash_on_an_unwritable_summary_names_the_cause(self):
+        code, _, stderr, _ = self.run_step(json.dumps(event("chore(core): x")).encode(), summary_name=".")
+        self.assertEqual((code, stderr), (1, "PR contract: cannot check the event (Error EISDIR)\n"))
+
+    def test_exact_output_of_an_invalid_title(self):
+        message = (
+            "The title 'bad %0A::error::x' is not `type(scope): summary`. Rename the PR to, for example:\n\n"
+            "fix(allure): fail component mode instead of publishing an empty report\n\n"
+            "type is one of: feat, fix, perf, revert, refactor, docs, test, ci, chore, build, style, deps. "
+            "The scope is required; add `!` before the colon for a breaking change. The title is the release-note "
+            "headline: say what the user notices, not which files changed. Editing the PR re-runs this check."
+        )
+        escaped = message.replace("%", "%25").replace("\n", "%0A")
+        self.assertEqual(self.run_check_streams(event("bad %0A::error::x"), enforce=True), (
+            1, f"::error title=PR title::{escaped}\n", "", f"## PR contract\n\n### PR title\n\n{message}\n\n",
+        ))
+
+    def test_exact_output_of_a_bot(self):
+        payload = event("x", login="a%\rb\n::error::", user_type="Bot")
+        self.assertEqual(self.run_check_streams(payload, enforce=True), (
+            0, "::notice title=PR contract::Skipped: bot pull request (a%25%0Db%0A::error::)\n", "",
+            "## PR contract\n\nSkipped: bot pull request (a%\rb\n::error::).\n",
+        ))
+
+    def test_exact_output_of_a_clean_pull_request(self):
+        self.assertEqual(self.run_check_streams(event("chore(core): x"), enforce=True), (
+            0, "", "", "## PR contract\n\nThe title and release-note sections follow the contract.\n",
+        ))
+
+    def test_errors_come_before_warnings_each_at_its_own_level(self):
+        payload = event("feat(core): change file.py")
+        for enforce, level in ((True, "error"), (False, "warning")):
+            with self.subTest(enforce=enforce):
+                code, stdout, _, summary = self.run_check_streams(payload, enforce=enforce)
+                self.assertEqual(code, int(enforce))
+                self.assertEqual([line.split("::")[1] for line in stdout.splitlines()],
+                                 [f"{level} title=Release note missing", "warning title=Technical title"])
+                self.assertEqual(re.findall(r"(?m)^### (.+)$", summary), ["Release note missing", "Technical title"])
+                self.assertEqual("Warn mode" in summary, not enforce)
 
     def test_workflow_reads_only_the_event_payload(self):
         job = self.workflow["jobs"]["contract"]
@@ -249,3 +285,95 @@ class PrContractTests(TestCase):
         self.assertEqual(caller["permissions"], {})
         self.assertEqual(caller["jobs"]["contract"]["uses"], "quokkify/ci-kit/.github/workflows/pr-contract.yml@v9.9.9")
         self.assertEqual(caller["jobs"]["contract"]["with"], {"enforce": False})
+
+
+class GeneratedWorkflowTests(TestCase):
+    """The required check needs no Node.js to find a stale or hand-edited workflow."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="pr-contract-guard-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        script = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["contract"]["steps"][0]["run"]
+        self.sources = re.findall(r"(?m)^// source: (.+)$", script)
+        for name in (".github/workflows/pr-contract.yml", *self.sources):
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+
+    def change(self, name: str, old: str, new: str) -> None:
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def assert_stale(self) -> None:
+        errors = helpers.pr_contract_errors(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("node scripts/render-pr-contract.mjs", errors[0])
+
+    def test_committed_workflow_is_current(self):
+        self.assertEqual(helpers.pr_contract_errors(ROOT), [])
+        self.assertEqual(helpers.pr_contract_errors(self.root), [])
+
+    def test_sources_cover_the_rules_the_template_and_the_renderer(self):
+        self.assertLessEqual({
+            "plugins/builtin/decisions/src/pr-contract-workflow.ts", "plugins/builtin/decisions/src/pr-contract.ts",
+            "plugins/builtin/decisions/src/python-text.ts", "scripts/pr_contract.yml.in",
+            "scripts/render-pr-contract.mjs",
+        }, set(self.sources))
+
+    def test_one_changed_character_in_any_source_is_found(self):
+        for name in self.sources:
+            with self.subTest(name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                self.assert_stale()
+                path.write_bytes(original)
+
+    def test_one_changed_character_in_the_template_is_found(self):
+        self.change("scripts/pr_contract.yml.in", "timeout-minutes: 5", "timeout-minutes: 6")
+        self.assert_stale()
+
+    def test_hand_edits_of_the_workflow_are_found(self):
+        workflow = ".github/workflows/pr-contract.yml"
+        original = (self.root / workflow).read_text(encoding="utf-8")
+        for name, old, new in (
+            ("script", "PR contract: cannot", "PR contract: Cannot"),
+            ("job", "permissions: {}", "permissions: {contents: write}"),
+            ("lost indentation", "\n          function ", "\nfunction "),
+            ("line after the script", original[-20:], original[-20:] + "      - run: id\n"),
+            ("source list", "          // source: scripts/render-pr-contract.mjs\n", ""),
+            ("line before the header", "          // Generated by", "          process.exit(0);\n          // Generated by"),
+            ("line between the header lines", "          // source: ",
+             "          process.exit(0);\n          // source: "),
+            ("line after the source list", "          // sources sha256: ",
+             "          process.exit(0);\n          // sources sha256: "),
+            ("line before the script hash", "          // script sha256: ",
+             "          process.exit(0);\n          // script sha256: "),
+            ("empty line in the header", "          // sources sha256: ", "\n          // sources sha256: "),
+            ("text after a header line", "run it again.\n", "run it again. */\n"),
+            ("U+2028 in the first line", "Do not edit:", "Do not edit:\u2028process.exit(0);//"),
+            ("U+2028 in a source line", "// source: ", "// source: \u2028process.exit(0);//"),
+            ("U+2028 in the script hash line", "// script sha256: ", "// script sha256: \u2028"),
+            ("second script hash line", "          // script sha256: ",
+             "          // script sha256: 0\n          process.exit(0);\n          // script sha256: "),
+            ("NUL in a source path", "// source: scripts/", "// source: scripts/\0"),
+        ):
+            with self.subTest(name):
+                (self.root / workflow).write_text(original, encoding="utf-8")
+                self.change(workflow, old, new)
+                self.assert_stale()
+
+    def test_an_expression_is_refused_even_with_a_matching_hash(self):
+        path = self.root / ".github/workflows/pr-contract.yml"
+        head, mark, rest = path.read_text(encoding="utf-8").partition("// script sha256: ")
+        script = textwrap.dedent(rest.partition("\n")[2]) + "// ${{ github.event.pull_request.title }}\n"
+        digest = hashlib.sha256(script.encode()).hexdigest()
+        path.write_text(f"{head}{mark}{digest}\n{textwrap.indent(script, ' ' * 10)}", encoding="utf-8")
+        self.assert_stale()
+
+    def test_missing_files_are_reported(self):
+        (self.root / "scripts/pr_contract.yml.in").unlink()
+        self.assert_stale()

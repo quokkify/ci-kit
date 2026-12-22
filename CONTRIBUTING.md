@@ -56,6 +56,11 @@ The core module's `PR contract` check (`.github/workflows/pr-contract.yml`) enfo
 rules from the PR event alone. Pull requests opened by bots (GitHub Apps such as Renovate,
 Dependabot and the release App's bot) are exempt; a branch name never is.
 
+The workflow is generated. Its rules are in `plugins/builtin/decisions/src/pr-contract.ts`, its
+script in `pr-contract-workflow.ts` next to it and its job in `scripts/pr_contract.yml.in`. After
+editing a source, run `pnpm install` and `node scripts/render-pr-contract.mjs` and commit the
+workflow. `scripts/validate.py` fails on a stale or hand-edited workflow without Node.js.
+
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without
 editing a list in the validator. Intentional exclusions belong in the runner's

@@ -7,10 +7,17 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
+from test_pr_contract import NODE
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ShadowTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not NODE:
+            raise AssertionError("Node.js is required: put node on PATH or set PR_CONTRACT_NODE")
+
     def test_only_a_fixed_warning_escapes_the_comparison(self):
         for command, code in (
             (None, 127),
@@ -25,7 +32,7 @@ class ShadowTests(TestCase):
                     cli.chmod(0o700)
                 result = subprocess.run(
                     [sys.executable, str(ROOT / "tests/pr_contract_shadow.py")],
-                    env={"PATH": directory}, capture_output=True, text=True, timeout=10,
+                    env={"PATH": directory, "PR_CONTRACT_NODE": NODE}, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(result.stderr, "")

@@ -14,6 +14,9 @@ on:
       - patches/**
       - plugins/**
       - providers/**
+      - scripts/enrich_release_notes.py
+      - scripts/pr_contract.yml.in
+      - scripts/render-pr-contract.mjs
       - tests/cli/**
       - tests/*_shadow.py
       - tests/node_package_manager_*.py
@@ -143,9 +146,18 @@ jobs:
         run: |
           pnpm build
           pnpm bundle
+      - name: Check the generated PR contract workflow
+        run: |
+          node scripts/render-pr-contract.mjs --check
+          python -m unittest discover -s tests/cli -p pr_contract_equivalence.py
       - name: Compare decision commands with the Python CLI
         run: |
           python -m unittest discover -s tests/cli -p test_compare_commands.py
           python tests/cli/compare_commands.py --bundle dist/ci-kit.mjs
       - name: Run the YAML shadows against the bundle
         run: python tests/cli/shadow_commands.py --bundle dist/ci-kit.mjs
+
+  # Runs the generated script of this pull request on a GitHub runner, in warn mode.
+  contract:
+    permissions: {}
+    uses: ./.github/workflows/pr-contract.yml

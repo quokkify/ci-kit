@@ -1,5 +1,6 @@
-// The messages and rules are those of check() in .github/workflows/pr-contract.yml.
-// check() and sections() must stay free of Node.js modules; only the command reads a file.
+// The rules and messages of the PR contract. .github/workflows/pr-contract.yml is generated from this file:
+// run scripts/render-pr-contract.mjs after a change.
+// check() and sections() must stay free of Node.js modules; only readJson() reads a file.
 import { readFileSync } from "node:fs";
 import { DecisionError, type DecisionCommand } from "./decision.js";
 import { SPACE, length, repr, strip, words } from "./python-text.js";
@@ -123,7 +124,7 @@ function unsafeMarkup(key: string, value: string): Diagnostic | undefined {
   };
 }
 
-/** Unlike the workflow, which can raise on a malformed event, this reads its missing or mistyped parts as empty. */
+/** A missing or mistyped part of the event reads as empty. */
 export function check(event: unknown): Contract {
   const pr = fields(fields(event).pull_request);
   const title = words(text(pr.title)).join(" ");
@@ -212,10 +213,14 @@ function empty(value: unknown): boolean {
   return !value || (typeof value === "object" && Object.keys(value).length === 0);
 }
 
-function readEvent(path: string): unknown {
+export function readJson(path: string): unknown {
   // Strict UTF-8, and a byte order mark stays in the text so that JSON.parse refuses it.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  const event: unknown = JSON.parse(decoder.decode(readFileSync(path)));
+  return JSON.parse(decoder.decode(readFileSync(path)));
+}
+
+function readEvent(path: string): unknown {
+  const event = readJson(path);
   const pr = fields(fields(event).pull_request);
   if (typeof pr.title !== "string"
     || !(empty(pr.user) || isFields(pr.user))
