@@ -156,3 +156,8 @@ jobs:
           python tests/cli/compare_commands.py --bundle dist/ci-kit.mjs
       - name: Run the YAML shadows against the bundle
         run: python tests/cli/shadow_commands.py --bundle dist/ci-kit.mjs
+
+  # Runs the generated script of this pull request on a GitHub runner, in warn mode.
+  contract:
+    permissions: {}
+    uses: ./.github/workflows/pr-contract.yml

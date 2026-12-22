@@ -28,6 +28,8 @@ async function render() {
     platform: "node",
     format: "cjs",
     target: "node20",
+    // Instead of the tsconfig files, which are not among the sources that scripts/validate.py hashes.
+    tsconfigRaw: { compilerOptions: { strict: true } },
     metafile: true,
     write: false,
   });

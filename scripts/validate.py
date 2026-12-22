@@ -755,7 +755,7 @@ def validate_toolkit_workflow_errors(
             "needs": {"detect-runner", "lint"},
         },
         "modules": {
-            "setups": {"actions/setup-python"},
+            "setups": {"actions/setup-python", "actions/setup-node"},
             "command": "python scripts/validate_modules_fixture.py",
             "needs": {"detect-runner", "lint"},
         },

@@ -85,6 +85,22 @@ for (const [login, type] of [["renovate[bot]", "Bot"], ["github-actions[bot]", "
   });
 }
 
+test("check: the Bot type alone is exempt", () => {
+  assert.equal(check(event("x", "", { login: "app", type: "Bot" })).skipped, "bot pull request (app)");
+});
+
+test("check: only the two release-notes labels waive the release note", () => {
+  for (const label of ["bug", "release-notes: other", "release-notes", "Release-Notes: internal"]) {
+    assertContract(event("feat(core): add x", "", { labels: [label] }), { errors: ["Release note missing"] });
+  }
+});
+
+for (const [characters, warnings] of [[300, []], [301, ["Long release note"]]]) {
+  test(`check: a release note of ${characters} characters`, () => {
+    assertContract(event("feat(core): add x", `## Release note\n${"x".repeat(characters)}\n`), { warnings });
+  });
+}
+
 test("regression guard: bot-like branch names do not exempt a human or a fork", () => {
   for (const branch of ["renovate/x", "release-please--branches--main", "ci-kit/update", "automation/y"]) {
     assertContract(event("feat: add x", "", { branch }), { errors: ["PR title"] });

@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ShadowTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not NODE:
+            raise AssertionError("Node.js is required: put node on PATH or set PR_CONTRACT_NODE")
+
     def test_only_a_fixed_warning_escapes_the_comparison(self):
         for command, code in (
             (None, 127),

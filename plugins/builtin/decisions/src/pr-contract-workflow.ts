@@ -38,7 +38,8 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (error) {
-  // Only the name: Node.js would print text of the event, which can hold workflow commands.
-  process.stderr.write(`PR contract: cannot check the event (${(error as Error).name})\n`);
+  // Never the message: it can quote the event, which can hold workflow commands.
+  const { name, code } = error as NodeJS.ErrnoException;
+  process.stderr.write(`PR contract: cannot check the event (${code ? `${name} ${code}` : name})\n`);
   process.exitCode = 1;
 }

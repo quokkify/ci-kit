@@ -4,6 +4,10 @@ Run after a build with python tests/cli/pr_contract_equivalence.py [--node PATH]
 checkout with the baseline commit in its history. It runs both scripts as the runner does, each from a
 temporary file, and compares the exit code, stdout, stderr, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY.
 
+One difference is left out of the corpus, because it depends on the two interpreters: an invalid title is
+quoted in a message, and a character added to Unicode after the version of the Python on the runner (15.0
+for 3.12) is printed there as an escape, while a newer Node.js prints the character. The verdict is the same.
+
 The unit test in this file needs only the build:
 python -m unittest discover -s tests/cli -p pr_contract_equivalence.py
 """

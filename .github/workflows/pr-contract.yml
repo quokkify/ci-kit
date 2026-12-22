@@ -33,8 +33,8 @@ jobs:
           // source: plugins/builtin/decisions/src/python-text.ts
           // source: scripts/pr_contract.yml.in
           // source: scripts/render-pr-contract.mjs
-          // sources sha256: 43284ce14cb894def07977e49485752541a4e154beb70d82ee5217faa2181bf5
-          // script sha256: 09a276cec93eb878f1d2a93342ead9da07400497452010497d8977449a63ca24
+          // sources sha256: 352a3eef708c07378bbad2321867639e2257b91685548411281d038bb8cd5a47
+          // script sha256: c8ae0bc0ed0c15498a4429f2028590bf1d65f5761fb799854fab352ee7a5d74b
           "use strict";
 
           // plugins/builtin/decisions/src/pr-contract-workflow.ts
@@ -287,7 +287,8 @@ jobs:
           try {
             process.exitCode = main();
           } catch (error) {
-            process.stderr.write(`PR contract: cannot check the event (${error.name})
+            const { name, code } = error;
+            process.stderr.write(`PR contract: cannot check the event (${code ? `${name} ${code}` : name})
           `);
             process.exitCode = 1;
           }
