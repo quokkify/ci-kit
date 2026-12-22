@@ -7,10 +7,10 @@ import yaml
 
 
 def repository_files(root: Path, *patterns: str) -> list[Path]:
-    """List the checkout's own files, without Git metadata and installed npm dependencies."""
+    """List the checkout's own files, without Git metadata, installed npm dependencies and Turborepo output."""
     return sorted(
         path for pattern in patterns for path in root.rglob(pattern)
-        if path.is_file() and not {".git", "node_modules"}.intersection(path.relative_to(root).parts)
+        if path.is_file() and not {".git", ".turbo", "node_modules"}.intersection(path.relative_to(root).parts)
     )
 
 

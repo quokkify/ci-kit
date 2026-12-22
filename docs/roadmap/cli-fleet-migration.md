@@ -1,6 +1,6 @@
 # Moving the fleet from Copier to the TypeScript CLI
 
-Proposed operator playbook. The commands in [fleet health](../fleet-health.md) describe today's updater. The CLI migration, ownership checks and new presets below are future work. Keep the existing Python runtime and reusable workflow contracts available throughout the transition.
+Proposed operator playbook. It applies only if the owner decides to replace Copier, which is [still open](../superpowers/plans/2026-12-16-cli-next-steps-roadmap.md#t5--decide-on-copier). The commands in [fleet health](../fleet-health.md) describe today's updater. The CLI migration, ownership checks and new presets below are future work. Keep the existing Python runtime and reusable workflow contracts available throughout the transition.
 
 ## Inventory before writing
 

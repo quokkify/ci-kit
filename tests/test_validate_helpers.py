@@ -23,11 +23,11 @@ SPEC.loader.exec_module(helpers)
 
 class RepositoryFilesTests(TestCase):
     def test_regression_installed_dependencies_are_not_validated(self) -> None:
-        # pnpm install puts third-party Markdown and JSON under the checkout.
+        # pnpm install puts third-party files under the checkout, and Turborepo logs absolute paths there.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / ".git-worktrees" / "node_modules"
             for name in ("b.md", "docs/a.md", "docs/a.json", ".git/x.md", "node_modules/dep/Readme.md",
-                         "packages/cli/node_modules/dep/Readme.md"):
+                         "packages/cli/node_modules/dep/Readme.md", "packages/cli/.turbo/log.md"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("[broken](./missing.md)")
             found = [path.relative_to(root).as_posix() for path in helpers.repository_files(root, "*.md")]

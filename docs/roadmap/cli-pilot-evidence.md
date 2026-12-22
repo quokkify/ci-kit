@@ -16,7 +16,7 @@ No consumer upgrade, replacement Action, package release or command-name handove
 
 ## Private preview
 
-The workspace is intentionally private. Build in a dedicated checkout with Node 24 and pnpm 10.32.1. The CLI runs the Node JUnit collector and needs no Python. Keep this checkout separate from the Python static-validation tree because its scans include installed dependencies.
+The workspace is intentionally private. Build in a dedicated checkout with Node 24 and pnpm 10.32.1. The CLI runs the Node JUnit collector and needs no Python. `scripts/validate.py` skips `node_modules`, so one checkout serves both.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
