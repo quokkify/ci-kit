@@ -80,7 +80,7 @@ permissions:
   contents: read
 jobs:
   python:
-    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v4.6.1
+    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v5.2.0
     with:
       python-version: "3.12"
       test-command: pytest
