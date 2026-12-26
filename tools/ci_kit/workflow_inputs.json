@@ -215,7 +215,7 @@
       "type": "string"
     },
     "pip-version": {
-      "default": "26.3",
+      "default": "26.3.1",
       "type": "string"
     },
     "poetry-version": {
