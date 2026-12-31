@@ -529,6 +529,12 @@ class AllureConcurrencyTests(TestCase):
         for source in (CORE, yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())):
             self.assertTrue(source['concurrency']['cancel-in-progress'])
 
+    def test_publications_of_one_repository_wait_for_each_other(self) -> None:
+        # Regression guard: two publications that both remove the oldest report cannot be rebased onto each other.
+        job = PAGES['jobs']['pages']
+        self.assertEqual(job['concurrency'], {'group': 'allure-pages-branch', 'queue': 'max'})
+        self.assertNotEqual(job['concurrency']['group'], PAGES['concurrency']['group'])
+
 
 class AllureCallerContracts(TestCase):
     def test_generated_variants_delegate_exact_inputs_and_no_broad_token(self) -> None:

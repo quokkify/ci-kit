@@ -47,6 +47,10 @@ jobs:
     if: ${{ github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","neutral","timed_out"]'), github.event.workflow_run.conclusion) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One at a time: two publications that remove the same old report cannot be rebased onto each other.
+    concurrency:
+      group: allure-pages-branch
+      queue: max
     permissions:
       actions: read
       contents: write
