@@ -69,6 +69,11 @@ on:
         required: false
         default: action
         type: string
+      keep:
+        description: Newest pr-N report directories to keep on gh-pages; 0 removes nothing. Above 0 the destination must end in pr-N.
+        required: false
+        default: 0
+        type: number
       history-path:
         description: Workspace-relative <directory>/<file>.jsonl equal to the Allure config historyPath; restores and persists per-PR history. Empty disables history transport.
         required: false
@@ -175,6 +180,7 @@ jobs:
       source-workflow-path: ${{ inputs.source-workflow-path }}
       managed-pages-layout: ${{ inputs.managed-pages-layout }}
       publisher: ${{ inputs.publisher }}
+      keep: ${{ inputs.keep }}
       pr-number: ${{ needs.report.outputs.pr-number }}
       pages-destination-directory: ${{ inputs.managed-pages-layout && format('allure/pr-{0}', needs.report.outputs.pr-number) || inputs.pages-destination-directory }}
     secrets:

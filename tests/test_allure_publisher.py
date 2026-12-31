@@ -736,6 +736,13 @@ class AllurePagesPublisherInputTests(TestCase):
         spec = PAGES[True]['workflow_call']['inputs']['publisher']
         self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('string', 'action', False))
 
+    def test_keep_defaults_to_no_pruning_and_the_wrapper_forwards_it(self) -> None:
+        wrapper = yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())
+        for workflow in (PAGES, wrapper):
+            spec = workflow[True]['workflow_call']['inputs']['keep']
+            self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('number', 0, False))
+        self.assertEqual(wrapper['jobs']['pages']['with']['keep'], '${{ inputs.keep }}')
+
     def test_plugin_publisher_installs_from_the_toolkit_lock_without_a_token(self) -> None:
         install = PAGES_STEPS['Install pinned Pages publisher']
         self.assertEqual(install['working-directory'], '.toolkit/tools/allure-gh-pages')
@@ -743,12 +750,14 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertNotIn('env', install)
         self.assertNotIn('with', install)
         publish = PAGES_STEPS['Publish Allure HTML with the plugin command']
-        self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR'})
+        self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR', 'KEEP'})
         self.assertEqual(publish['env'], {
             'GITHUB_TOKEN': '${{ secrets.github-token || github.token }}',
             'PUBLISH_DIR': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
-            'DESTINATION_DIR': '${{ inputs.pages-destination-directory }}'})
+            'DESTINATION_DIR': '${{ inputs.pages-destination-directory }}',
+            'KEEP': '${{ inputs.keep }}'})
         self.assertNotIn('${{', publish['run'])
+        self.assertIn('--keep "$KEEP"', publish['run'])
         setup = PAGES_STEPS['Set up Node.js for the Pages publisher']
         self.assertRegex(setup['uses'], r'^actions/setup-node@[0-9a-f]{40}$')
         self.assertEqual(setup['with'], {'node-version': '>=22.18 <23', 'package-manager-cache': False})
@@ -772,7 +781,8 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertEqual(step['with'], {
             'token': '${{ secrets.github-token || github.token }}',
             'publish-dir': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
-            'destination-dir': '${{ inputs.pages-destination-directory }}'})
+            'destination-dir': '${{ inputs.pages-destination-directory }}',
+            'retention-count': '${{ inputs.keep }}'})
 
     def test_only_the_publish_steps_sit_between_the_final_recheck_and_the_push(self) -> None:
         names = [step.get('name') for step in PAGES['jobs']['pages']['steps']]
@@ -923,6 +933,24 @@ class AllurePagesPublisherAnswerTests(TestCase):
             git(repo, 'add', '-A')
             git(repo, 'commit', '-q', '-m', f'switch to {target}')
         self.assertEqual((repo / CALLER).read_bytes(), original)
+
+    def test_keep_is_absent_from_the_caller_unless_it_is_set(self) -> None:
+        self.assertEqual(self.caller(allure_pages_keep='0'), DEFAULT_CALLER_GOLDEN.read_bytes())
+        for publisher in ('action', 'plugin'):
+            with self.subTest(publisher=publisher):
+                default = self.caller(allure_pages_publisher=publisher)
+                kept = self.caller(allure_pages_publisher=publisher, allure_pages_keep='30')
+                self.assertEqual(kept.decode().replace('      keep: 30\n', ''), default.decode())
+                self.assertEqual(yaml.safe_load(kept)['jobs']['pages']['with'],
+                                 {**yaml.safe_load(default)['jobs']['pages']['with'], 'keep': 30})
+
+    def test_invalid_keep_answer_is_rejected(self) -> None:
+        # Copier itself refuses a word where a number is asked, without naming the question.
+        for value, reason in (('-1', 'allure_pages_keep'), ('501', 'allure_pages_keep'), ('many', "invalid literal for int() with base 10: 'many'")):
+            with self.subTest(value=value):
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    render_tree(self.template, None, {**PAGES_DATA, 'allure_pages_keep': value})
+                self.assertIn(reason, raised.exception.stdout + raised.exception.stderr)
 
 
 if __name__ == '__main__':

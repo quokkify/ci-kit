@@ -28,6 +28,11 @@ on:
         required: false
         default: action
         type: string
+      keep:
+        description: Newest pr-N report directories to keep next to the published one, itself included; 0 removes nothing. Above 0 the destination must end in pr-N.
+        required: false
+        default: 0
+        type: number
     secrets:
       github-token:
         description: Optional legacy token override; prefer scoped per-job github.token.
@@ -235,10 +240,12 @@ jobs:
         token: ${{ secrets.github-token || github.token }}
         publish-dir: ${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}
         destination-dir: ${{ inputs.pages-destination-directory }}
+        retention-count: ${{ inputs.keep }}
     - name: Publish Allure HTML with the plugin command
       if: ${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
       env:
         GITHUB_TOKEN: ${{ secrets.github-token || github.token }}
         PUBLISH_DIR: ${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}
         DESTINATION_DIR: ${{ inputs.pages-destination-directory }}
-      run: .toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"
+        KEEP: ${{ inputs.keep }}
+      run: .toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR" --keep "$KEEP"
