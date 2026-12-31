@@ -38,7 +38,7 @@ def fixture() -> dict:
     return {
         'run': {'id': 41, 'run_attempt': 1, 'workflow_id': 7, 'name': 'Run tests',
                 'path': '.github/workflows/test.yml', 'event': 'pull_request', 'conclusion': 'success',
-                'head_sha': 'abc', 'head_repository': {'full_name': 'example/project'}},
+                'head_sha': 'abc', 'head_branch': 'topic', 'head_repository': {'full_name': 'example/project'}},
         'pull': {'number': 42, 'state': 'open', 'head': {'sha': 'abc', 'repo': {'full_name': 'example/project'}},
                  'base': {'repo': {'full_name': 'example/project'}}, 'user': {'login': 'author'}},
         'runs': [{'id': 41, 'run_attempt': 1}],
@@ -47,6 +47,11 @@ def fixture() -> dict:
         'body': 'Trusted compact report\n' + MARKER,
         'comments': [],
     }
+
+
+def merged(pull: dict) -> dict:
+    """The pull request as the API returns it once auto-merge has closed it."""
+    return {**copy.deepcopy(pull), 'state': 'closed', 'merged_at': '2026-12-31T21:35:04Z'}
 
 
 def execute(scripts: str | list[str], data: dict, mode: str = 'external', minimum: int = 1,
@@ -145,6 +150,27 @@ class AllureResolverRuntimeTests(TestCase):
                 self.assertNotEqual(result['outputs'].get('ready'), 'true')
                 self.assertFalse(any(item['operation'] == 'artifacts' for item in result['requests']))
 
+    def test_merged_pull_request_is_resolved(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        result = self.resolve(data)
+        self.assertEqual((result['outputs'].get('ready'), result['outputs'].get('pr-number')), ('true', '42'))
+        listed = next(item['params'] for item in result['requests'] if item['operation'] == 'pulls')
+        self.assertEqual(listed, {'owner': 'example', 'repo': 'project', 'state': 'all', 'head': 'example:topic', 'per_page': 100})
+
+    def test_open_pull_request_wins_over_a_merged_one_of_the_same_commit(self) -> None:
+        # A release: the commit was merged into dev, and the pull request into main is open.
+        data = fixture(); data['pulls'] = [merged(data['pull']), {**copy.deepcopy(data['pull']), 'number': 43}]
+        result = self.resolve(data)
+        self.assertEqual((result['outputs'].get('ready'), result['outputs'].get('pr-number')), ('true', '43'))
+
+    def test_two_merged_pull_requests_of_one_commit_are_ambiguous(self) -> None:
+        data = fixture(); data['pulls'] = [merged(data['pull']), {**merged(data['pull']), 'number': 43}]
+        self.assertNotEqual(self.resolve(data)['outputs'].get('ready'), 'true')
+
+    def test_closed_pull_request_without_a_merge_gets_nothing(self) -> None:
+        data = fixture(); data['pull'].update(state='closed', merged_at=None)
+        self.assertNotEqual(self.resolve(data)['outputs'].get('ready'), 'true')
+
     def test_external_empty_skip_and_partial_contract_failure(self) -> None:
         data = fixture(); data['artifacts'] = []
         self.assertEqual(self.resolve(data, minimum=2, skip_empty=True)['outputs']['ready'], 'false')
@@ -185,6 +211,20 @@ class AllureResolverRuntimeTests(TestCase):
 class AllurePublicationRuntimeTests(TestCase):
     def pages(self, data: dict) -> dict:
         return execute(script(PAGES['jobs']['pages'], 'freshness'), data)
+
+    def test_closed_pull_request_without_a_merge_is_not_published(self) -> None:
+        data = fixture(); data['pull'].update(state='closed', merged_at=None)
+        self.assertNotEqual(self.pages(data)['outputs'].get('fresh'), 'true')
+        self.assertEqual(execute(script(CORE['jobs']['comment'], 'Revalidate source freshness and update comment'), data)['posted'], [])
+
+    def test_merge_between_the_checks_does_not_stop_the_publication(self) -> None:
+        data = fixture(); data['pull_sequence'] = [data['pull'], merged(data['pull'])]
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'true'])
+
+    def test_merged_pull_request_gets_the_comment(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        self.assertEqual(len(execute(script(CORE['jobs']['comment'], 'Revalidate source freshness and update comment'), data)['posted']), 1)
 
     def test_pages_revalidate_exact_report_identity_and_current_same_repository_pr(self) -> None:
         result = self.pages(fixture())

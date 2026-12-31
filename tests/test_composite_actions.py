@@ -2031,7 +2031,7 @@ const outputs = {};
 const failures = [];
 const warnings = [];
 const run = {name: process.env.SOURCE_WORKFLOW, path: input.source_path, head_repository: {full_name: "example/fork"}, head_sha: "abc", id: 1, workflow_id: 7};
-const pull = {number: 42, base: {repo: {full_name: "example/project"}}, head: {repo: {full_name: "example/fork"}, sha: "abc"}, user: {login: "author"}};
+const pull = {state: "open", number: 42, base: {repo: {full_name: "example/project"}}, head: {repo: {full_name: "example/fork"}, sha: "abc"}, user: {login: "author"}};
 const github = {
   rest: {pulls: {list: "pulls"}, actions: {listWorkflowRuns: "runs", listWorkflowRunArtifacts: "artifacts"}},
   paginate: async (operation) => operation === "pulls" ? [pull] : operation === "runs" ? [{id: 1}] : input.artifacts.map((name, id) => ({name, id: id + 1, expired: false, size_in_bytes: 1})),
