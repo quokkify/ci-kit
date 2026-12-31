@@ -222,6 +222,16 @@ class AllurePublicationRuntimeTests(TestCase):
         result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
         self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'true'])
 
+    def test_pull_request_merged_before_the_first_check_is_published(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'true'])
+
+    def test_close_without_a_merge_between_the_checks_stops_the_publication(self) -> None:
+        data = fixture(); data['pull_sequence'] = [data['pull'], {**data['pull'], 'state': 'closed', 'merged_at': None}]
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'false'])
+
     def test_merged_pull_request_gets_the_comment(self) -> None:
         data = fixture(); data['pull'] = merged(data['pull'])
         self.assertEqual(len(execute(script(CORE['jobs']['comment'], 'Revalidate source freshness and update comment'), data)['posted']), 1)
