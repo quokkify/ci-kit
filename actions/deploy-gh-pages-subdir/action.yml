@@ -27,7 +27,7 @@ runs:
   using: composite
   steps:
     - name: Publish with the standalone action
-      uses: quokkify/gh-pages-subdir-action@8b3b829924b615e6f7f600925173dea2b8e2c9ad # v0.1.3
+      uses: quokkify/gh-pages-subdir-action@f908f4f763ef151786311c61bdd0f7efb314704f # v0.1.4
       with:
         token: ${{ inputs.token }}
         publish-dir: ${{ inputs.publish-dir }}
