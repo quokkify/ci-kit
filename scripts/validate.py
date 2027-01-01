@@ -2215,7 +2215,7 @@ def allure_pages_workflow_errors(path: Path) -> list[str]:
     freshness = next((step for step in pages.get("steps", []) if step.get("id") == "freshness"), {})
     script = freshness.get("with", {}).get("script", "")
     for guard in ('run.name !== process.env.SOURCE_WORKFLOW || run.path !== process.env.SOURCE_WORKFLOW_PATH',
-                  'pull.state === "open" && pull.head?.sha === run.head_sha',
+                  '(pull.state === "open" || Boolean(pull.merged_at)) && pull.head?.sha === run.head_sha',
                   'pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`',
                   'pull.user?.login === "dependabot[bot]"',
                   'if (!sameHead || !latest)', 'matches.length !== 1 || matches[0].expired',

@@ -113,7 +113,7 @@ on:
         description: Source identity and artifacts passed the resolver contract.
         value: ${{ jobs.resolve.outputs.ready }}
       pr-number:
-        description: Exactly one current open pull request matched the source head.
+        description: Exactly one open or merged pull request matched the source head.
         value: ${{ jobs.resolve.outputs.pr-number }}
       fork-pr:
         description: True for fork or Dependabot sources which must not publish Pages.
@@ -195,16 +195,21 @@ jobs:
           const pulls = await github.paginate(github.rest.pulls.list, {
             owner: context.repo.owner,
             repo: context.repo.repo,
-            state: "open",
+            state: "all",
+            head: `${headRepository.split("/")[0]}:${run.head_branch}`,
             per_page: 100,
           });
-          const matches = pulls.filter((pull) =>
+          const candidates = pulls.filter((pull) =>
             pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}` &&
             pull.head?.repo?.full_name === headRepository &&
             pull.head?.sha === run.head_sha
           );
+          // Auto-merge closes a green PR before this workflow starts. An open PR of the same
+          // commit still wins: a release PR carries a commit that was merged elsewhere before.
+          const open = candidates.filter((pull) => pull.state === "open");
+          const matches = open.length > 0 ? open : candidates.filter((pull) => pull.merged_at);
           if (matches.length !== 1) {
-            skip(`Expected exactly one current open PR for source SHA; found ${matches.length}.`);
+            skip(`Expected exactly one open or merged PR for source SHA; found ${matches.length}.`);
             return;
           }
           const sourceRuns = await github.paginate(github.rest.actions.listWorkflowRuns, {
@@ -594,9 +599,9 @@ jobs:
             repo: context.repo.repo,
             pull_number: prNumber,
           });
-          if (pull.state !== "open" || pull.head?.sha !== run.head_sha ||
+          if ((pull.state !== "open" && !pull.merged_at) || pull.head?.sha !== run.head_sha ||
               pull.head?.repo?.full_name !== run.head_repository?.full_name) {
-            core.warning("PR head changed; stale Allure comment suppressed.");
+            core.warning("PR head changed or PR closed without a merge; stale Allure comment suppressed.");
             return;
           }
           const sourceRuns = await github.paginate(github.rest.actions.listWorkflowRuns, {
