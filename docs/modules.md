@@ -21,7 +21,7 @@ The repository options `gitleaks_job_name`, `gitleaks_scan`, `gitleaks_aggregate
 
 ci-kit itself carries only `.ci/modules/release.yml` for the `release` module and no `.copier-answers.release.yml`. `ci-kit release doctor` accepts the declaration on `dev` in place of the answers.
 
-The `allure` module also asks `allure_pages_publisher` (`action`, the default, or `plugin`) when `allure_publish_pages` is true; see the Pages paragraph of [usage](usage.md) for what `plugin` changes.
+The `allure` module also asks `allure_pages_publisher` (`action`, the default, or `plugin`) when `allure_publish_pages` is true; see the Pages paragraph of [usage](usage.md) for what `plugin` changes. There it also asks `allure_pages_keep`: how many of the newest reports stay on the Pages branch, `0` (the default) for all of them.
 
 A new repository is `core` plus any of `security`, `release`, `allure` and `renovate` plus one language module per stack.
 

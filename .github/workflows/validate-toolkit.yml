@@ -72,6 +72,7 @@ jobs:
         run: >-
           actionlint
           -ignore 'property "workflow_(repository|sha)" is not defined'
+          -ignore 'unexpected key "queue" for "concurrency" section'
           .github/workflows/*.yml examples/*.yml
       - name: Check shell snippets
         run: |

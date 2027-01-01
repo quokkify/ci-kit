@@ -2286,9 +2286,10 @@ esac
     if publish_step.get("env") != {
             "GITHUB_TOKEN": "${{ secrets.github-token || github.token }}",
             "PUBLISH_DIR": "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
-            "DESTINATION_DIR": "${{ inputs.pages-destination-directory }}"}:
-        errors.append("Allure Pages plugin publication must receive exactly GITHUB_TOKEN, PUBLISH_DIR and DESTINATION_DIR with the pinned values")
-    if (publish_step.get("run") != '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"'
+            "DESTINATION_DIR": "${{ inputs.pages-destination-directory }}",
+            "KEEP": "${{ inputs.keep }}"}:
+        errors.append("Allure Pages plugin publication must receive exactly GITHUB_TOKEN, PUBLISH_DIR, DESTINATION_DIR and KEEP with the pinned values")
+    if (publish_step.get("run") != '.toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR" --keep "$KEEP"'
             or "${{" in str(publish_step.get("run", ""))):
         errors.append("Allure Pages plugin publication must run the pinned binary with expressions passed through env")
     helper = next((step for step in steps if step.get("name") == "Check out trusted toolkit extractor"), {})
@@ -2725,6 +2726,8 @@ with tempfile.TemporaryDirectory(prefix="project-toolkit-validation-") as tmp:
         invalid_cases.append(("allure", f"allure_pages_url {invalid_label}", {"allure_publish_pages": True, "allure_pages_url": invalid_url}))
     for invalid_label, invalid_publisher in (("unknown", "npm"), ("wrong-case", "Plugin"), ("empty", "")):
         invalid_cases.append(("allure", f"allure_pages_publisher {invalid_label}", {"allure_publish_pages": True, "allure_pages_url": "https://owner.github.io/repository", "allure_pages_publisher": invalid_publisher}))
+    for invalid_label, invalid_keep in (("negative", -1), ("over-limit", 501), ("text", "many")):
+        invalid_cases.append(("allure", f"allure_pages_keep {invalid_label}", {"allure_publish_pages": True, "allure_pages_url": "https://owner.github.io/repository", "allure_pages_keep": invalid_keep}))
     for invalid_label, field, invalid_value in (
         ("workflow-path-traversal", "allure_external_workflow_path", "../test.yml"),
         ("artifact-prefix-glob", "allure_external_artifact_prefix", "allure-*"),
