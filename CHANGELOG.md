@@ -1,5 +1,62 @@
 # Changelog
 
+## [5.3.0](https://github.com/quokkify/ci-kit/compare/v5.2.0...v5.3.0) (2027-01-01)
+
+<!-- project-toolkit:release-notes v2 source=cf7665ba578f744c54af925dfed8e7427948b3aa -->
+**At a glance:** 1 new · 3 fixed · 29 internal
+
+### ✨ New
+
+- **allure:** keep only the newest reports on Pages — The allure module can remove old reports from GitHub Pages. Set `allure_pages_keep` to the number of pull request reports to keep; the default 0 keeps all of them. Direct callers of the Pages workflow pass the same number as `keep`. ([#748](https://github.com/quokkify/ci-kit/pull/748))
+  ```console
+  copier update --defaults -a .copier-answers.allure.yml --vcs-ref <release> --data toolkit_version=<release> --data allure_pages_keep=30
+  ```
+
+### 🐛 Fixed
+
+- **allure:** merged pull requests get their report — The Allure report and its comment now also appear when a pull request was merged right after its checks. Before, auto-merge usually left it without both. Repositories that publish to GitHub Pages will publish more reports. ([#747](https://github.com/quokkify/ci-kit/pull/747))
+- pnpm 10.32.1 → 10.34.5 ([#717](https://github.com/quokkify/ci-kit/pull/717))
+- turbo 2.8.20 → 2.9.14 ([#718](https://github.com/quokkify/ci-kit/pull/718))
+
+<details><summary>Internal changes (29 PRs)</summary>
+
+**Dependencies**
+
+- python 3.12 → 3.15 ([#742](https://github.com/quokkify/ci-kit/pull/742))
+- pyyaml 6.0.4 → 6.0.5 ([#674](https://github.com/quokkify/ci-kit/pull/674))
+- renovate 45.38.0 → 45.50.2 ([#743](https://github.com/quokkify/ci-kit/pull/743))
+- uv 0.13.16 → 0.14.0 ([#744](https://github.com/quokkify/ci-kit/pull/744))
+
+**Maintenance**
+
+- **cli:** add the private TypeScript CLI workspace ([#680](https://github.com/quokkify/ci-kit/pull/680))
+- **cli:** assess the helper scripts for the TypeScript move ([#725](https://github.com/quokkify/ci-kit/pull/725))
+- **cli:** host decision commands and port the Java build tool preview ([#716](https://github.com/quokkify/ci-kit/pull/716))
+- **cli:** list every command and how to get started ([#714](https://github.com/quokkify/ci-kit/pull/714))
+- **cli:** move the plan command next to the Copier decision ([#724](https://github.com/quokkify/ci-kit/pull/724))
+- **cli:** plan the first wave of TypeScript ports ([#715](https://github.com/quokkify/ci-kit/pull/715))
+- **cli:** plan the switches from Python to TypeScript ([#728](https://github.com/quokkify/ci-kit/pull/728))
+- **cli:** plan the TypeScript port of the release commands ([#727](https://github.com/quokkify/ci-kit/pull/727))
+- **cli:** plan the TypeScript port of the validate gate ([#723](https://github.com/quokkify/ci-kit/pull/723))
+- **cli:** port the CodeQL language selection ([#719](https://github.com/quokkify/ci-kit/pull/719))
+- **cli:** port the Node package manager preview ([#721](https://github.com/quokkify/ci-kit/pull/721))
+- **cli:** port the pull request contract preview ([#720](https://github.com/quokkify/ci-kit/pull/720))
+- **cli:** port the validate gate ([#726](https://github.com/quokkify/ci-kit/pull/726))
+- **codeql:** compare with the generated language selection ([#731](https://github.com/quokkify/ci-kit/pull/731))
+- **contributing:** explain the shadow comparison warnings ([#707](https://github.com/quokkify/ci-kit/pull/707))
+- **pr-contract:** generate the check from the TypeScript rules ([#722](https://github.com/quokkify/ci-kit/pull/722))
+- **pr-contract:** prove every rule of the shipped check ([#737](https://github.com/quokkify/ci-kit/pull/737))
+- **release:** install only locked release packages ([#730](https://github.com/quokkify/ci-kit/pull/730))
+- **release:** read the locked versions from the files ([#735](https://github.com/quokkify/ci-kit/pull/735))
+- **scripts:** delete the finished release flow migration ([#733](https://github.com/quokkify/ci-kit/pull/733))
+- **scripts:** delete the finished validate migration ([#732](https://github.com/quokkify/ci-kit/pull/732))
+- update quokkify/ci-kit to v5 ([#745](https://github.com/quokkify/ci-kit/pull/745))
+- **usage:** introduce the local preview sections ([#712](https://github.com/quokkify/ci-kit/pull/712))
+- **workflows:** generate TypeScript rules into single steps ([#729](https://github.com/quokkify/ci-kit/pull/729))
+- **cli:** delete the Python preview commands — The preview commands `ci-kit java-build-tool`, `ci-kit node-package-manager` and `ci-kit pr-contract` are removed. No workflow called them, and the Java, Node.js and PR contract workflows decide as before. ([#734](https://github.com/quokkify/ci-kit/pull/734))
+
+</details>
+
 ## [5.2.0](https://github.com/quokkify/ci-kit/compare/v5.1.0...v5.2.0) (2026-12-17)
 
 <!-- project-toolkit:release-notes v2 source=ac7075d5fa835589e79c6bf1b1f53e797a3bb097 -->
