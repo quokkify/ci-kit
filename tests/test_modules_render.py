@@ -574,10 +574,10 @@ class ModuleOptionsTests(unittest.TestCase):
         setup = guide[guide.index("\n### One-time setup\n"):guide.index("\n### Normal release\n")]
         for text in ("Before a repository adds the release module", "`ci-kit/flow/dev`", "`ci-kit/flow/main`", "`ci-kit/flow/release`",
                      "`ci-kit/flow/tags`", "`Release guard / verify`", "`.github/release-please/`",
-                     "`scripts/migrate_release_flow.py`", "ci-kit release doctor --repository"):
+                     "docs/security.md#move-a-repository-to-the-release-flow", "ci-kit release doctor --repository"):
             self.assertIn(text, setup)
         self.assertLess(setup.index("ci-kit release doctor --repository"), setup.index("RELEASE_APP_PRIVATE_KEY"))
-        for text in ("retargets open pull requests", "reports them as pending", "`gh` login",
+        for text in ("`gh` login",
                      "edit the repository's rulesets", "read `unknown`"):
             self.assertIn(text, setup)
         self.assertNotIn("prepare them with", setup)

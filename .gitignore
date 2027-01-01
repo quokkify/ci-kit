@@ -10,3 +10,5 @@ target/
 
 # oh-my-claudecode runtime state
 .omc/
+
+.turbo/

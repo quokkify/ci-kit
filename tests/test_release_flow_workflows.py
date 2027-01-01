@@ -17,7 +17,7 @@ FIXTURES = ROOT / "tests/fixtures/release-flow-workflows"
 CONTRACTS = ("release-branch", "release-guard", "release-tag", "release-back-merge")
 VALIDATOR = "release_flow_workflow_errors"
 CONSTANTS = {
-    "RELEASE_FLOW_JOB_PERMISSIONS", "RELEASE_FLOW_TOKEN_PERMISSIONS", "RELEASE_FLOW_PLAIN_INSTALL_RUN",
+    "RELEASE_FLOW_JOB_PERMISSIONS", "RELEASE_FLOW_TOKEN_PERMISSIONS",
     "RELEASE_FLOW_LOCKED_INSTALL_RUN", "RELEASE_FLOW_STEP_SHAPES", "RELEASE_FLOW_TOKEN_STEP", "RELEASE_FLOW_TOKEN_ACTION",
     "RELEASE_FLOW_FORBIDDEN_JOB_KEYS", "RELEASE_FLOW_ROOT_KEYS", "RELEASE_FLOW_RUNNER",
 }
@@ -28,7 +28,10 @@ EXPECTED_ERRORS = {
     "release-branch/invalid-token-before-install.yml": "steps must be exactly",
     "release-branch/invalid-checkout-order.yml": "steps must be exactly",
     "release-branch/invalid-install-source.yml": "Install ci-kit must",
-    "release-tag/invalid-unlocked-install.yml": "hash-locked fleet requirements",
+    "release-tag/invalid-unlocked-install.yml": "hash-locked release requirements",
+    "release-tag/invalid-fleet-lock-install.yml": "hash-locked release requirements",
+    "release-back-merge/invalid-unlocked-toolkit.yml": "hash-locked release requirements",
+    "release-guard/invalid-unlocked-install.yml": "hash-locked release requirements",
     "release-branch/invalid-secret-optional.yml": "required: true",
     "release-branch/invalid-key-outside-token.yml": "only as private-key",
     "release-branch/invalid-inline-input.yml": "must not interpolate",

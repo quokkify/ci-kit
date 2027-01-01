@@ -9,12 +9,12 @@ node scripts/validate_node_fixture.mjs
 bash scripts/validate_java_fixture.sh
 # Or run the complete canonical suite:
 python scripts/validate.py
-actionlint -ignore 'property "workflow_(repository|sha)" is not defined' .github/workflows/*.yml examples/*.yml
+actionlint -ignore 'property "workflow_(repository|sha)" is not defined' -ignore 'unexpected key "queue" for "concurrency" section' .github/workflows/*.yml examples/*.yml
 git diff --check
 ```
 
-The `actionlint` line matches CI, which pins actionlint 1.7.12. That version reports
-`job.workflow_repository` and `job.workflow_sha` as unknown properties, so the command ignores only those two.
+The `actionlint` line matches CI, which pins actionlint 1.7.12. That version does not know the properties
+`job.workflow_repository` and `job.workflow_sha` and the key `concurrency.queue`, so the command ignores only those three.
 
 ## Branch and PR title rules
 
@@ -56,6 +56,17 @@ The core module's `PR contract` check (`.github/workflows/pr-contract.yml`) enfo
 rules from the PR event alone. Pull requests opened by bots (GitHub Apps such as Renovate,
 Dependabot and the release App's bot) are exempt; a branch name never is.
 
+The script of its step is generated; edit the rest of the workflow by hand. The same holds for
+the step `Select languages with TypeScript` of `codeql-analysis.yml`. The PR contract rules are in
+`plugins/builtin/decisions/src/pr-contract.ts` and the script in `pr-contract-workflow.ts` next to
+it. After editing a source, run `pnpm install` and `node scripts/render-workflow-steps.mjs` and
+commit the workflow. `scripts/validate.py` fails on a stale or hand-edited script without Node.js;
+`--check` of the generator, which the `lint` job runs, also compares the exact bytes.
+`scripts/workflow-steps.json` lists the generated steps.
+The `lint` job also runs the tests of the TypeScript packages, all but the JUnit plugin, whose tests
+compare with Expat, the XML library of `python3`, and newer versions accept other names. The
+`CLI pilot` workflow runs them.
+
 The canonical validator automatically runs every root `tests/test_*.py` suite in
 filename order through `scripts/run_test_suites.py`. Add new suites there without
 editing a list in the validator. Intentional exclusions belong in the runner's
@@ -64,6 +75,15 @@ editing a list in the validator. Intentional exclusions belong in the runner's
 Each file is loaded through unittest in an isolated process, including files without
 a `unittest.main()` entrypoint. You can run the runner directly for focused
 verification. Missing suites and files without test cases fail closed.
+
+The `CLI pilot` workflow also compares the TypeScript `java-build-tool` and `node-package-manager`
+commands with the workflow logic: `tests/java_build_tool_shadow.py` and
+`tests/node_package_manager_shadow.py` replay fixtures against the built bundle, and a
+difference or a failed comparison fails that run. The CodeQL workflow compares its language
+selection with a script generated from the TypeScript rules in its own runs, where a difference
+is only a `CodeQL shadow` warning. Treat either as a real finding: the two implementations
+disagree, so find the changed decision, fix one of them, and add or adjust the fixture that
+covers the case.
 
 CI runs the suites as four parallel `unit-tests` matrix shards, each invoked as
 `python scripts/run_test_suites.py --shard I/4`; `--list-shards 4` prints the layout.

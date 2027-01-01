@@ -1,7 +1,7 @@
 # Versioning
 
 - The toolkit publishes SemVer releases.
-- Production examples and generated callers use exact immutable tags such as `@v4.6.1`; release tags are never rewritten.
+- Production examples and generated callers use exact immutable tags such as `@v5.2.0`; release tags are never rewritten.
 - Breaking workflow/input/template changes require a new major release.
 - ci-kit releases through the flow it ships: `dev → release/X.Y.Z → main`. Its declaration is `.ci/modules/release.yml`; it has no version file and no publish workflow.
 - Running `Release` on `dev` cuts `release/X.Y.Z` and opens the pull request into `main`; a push to a `release/**` branch refreshes the notes. `Release guard / verify` is a required check on `main`; merge the pull request with a merge commit.

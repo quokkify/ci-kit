@@ -263,7 +263,7 @@
       "type": "boolean"
     },
     "uv-version": {
-      "default": "0.13.16",
+      "default": "0.14.0",
       "type": "string"
     },
     "working-directory": {

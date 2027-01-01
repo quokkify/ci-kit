@@ -1,0 +1,191 @@
+name: CLI pilot
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cli-pilot.yml
+      - .github/workflows/codeql-analysis.yml
+      - .github/workflows/java-ci.yml
+      - .github/workflows/node-ci.yml
+      - .github/workflows/pr-contract.yml
+      - .github/workflows/validate.yml
+      - actions/junit-step-summary/**
+      - actions/setup-node/**
+      - packages/**
+      - patches/**
+      - plugins/**
+      - providers/**
+      - scripts/enrich_release_notes.py
+      - scripts/render-workflow-steps.mjs
+      - scripts/workflow-steps.json
+      - tests/cli/**
+      - tests/*_shadow.py
+      - tests/module_test_support.py
+      - tests/test_codeql_languages.py
+      - tests/test_codeql_module.py
+      - tests/node_package_manager_*.py
+      - tests/test_ci_kit_gate.py
+      - tests/test_pr_contract.py
+      - tools/ci_kit/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - turbo.json
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify generated XML tables
+        run: |
+          python3 --version
+          python3 plugins/builtin/junit/scripts/gen-xml.py
+          git diff --exit-code -- plugins/builtin/junit/src/xml-data.ts
+      - name: Check negative controls and reference stability
+        run: |
+          python3 --version
+          python3 -m unittest discover -s tests/cli -p test_compare.py
+          python3 -m unittest discover -s tests/cli -p test_fuzz_known.py
+          python3 tests/cli/compare_junit.py --self-check
+
+  candidate:
+    needs: reference
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "24"
+          - os: ubuntu-latest
+            node: "26"
+          - os: macos-15
+            node: "24"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          python-version: "3.14.4"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund "$(node -p 'require("./package.json").packageManager')"
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          node --version
+          python3 --version
+          pnpm --version
+          time pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Build and verify incremental compilation
+        run: |
+          pnpm build
+          pnpm build
+      - name: Check contracts
+        run: pnpm test
+      - name: Check external JUnit reporter against packed v1 contracts
+        run: |
+          consumer=$(mktemp -d "$RUNNER_TEMP/ci-reporter.XXXXXXXX")
+          sh tests/cli/pack-reporter.sh "$consumer"
+          node packages/cli/acceptance/external-reporter.mjs "$consumer/failure-share.mjs"
+      - name: Verify repeatable standalone ESM without child processes
+        run: |
+          isolated=$(mktemp -d "$RUNNER_TEMP/ci-bundle.XXXXXXXX")
+          pnpm bundle
+          cp dist/ci-kit.mjs "$isolated/"
+          pnpm bundle
+          cmp "$isolated/ci-kit.mjs" dist/ci-kit.mjs
+          python3 tests/cli/compare_junit.py --bundle "$isolated/ci-kit.mjs"
+      - name: Compare workspace JUnit results and process timings
+        run: |
+          pnpm parity
+          python3 tests/cli/compare_junit.py --measure
+          du -sk node_modules
+          git diff --exit-code
+      - name: Short differential fuzz run
+        run: python3 tests/cli/fuzz_junit.py --count 100
+
+  commands:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install reference dependencies
+        run: python -m pip install PyYAML==6.0.5 jsonschema==4.26.0
+      - name: Install private workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund "$(node -p 'require("./package.json").packageManager')"
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code
+      - name: Build the bundle
+        run: |
+          pnpm build
+          pnpm bundle
+      - name: Compare the PR contract script with the Python version
+        run: |
+          python -m unittest discover -s tests/cli -p pr_contract_equivalence.py
+      - name: Compare decision commands with the Python CLI
+        run: |
+          python -m unittest discover -s tests/cli -p test_compare_commands.py
+          python tests/cli/compare_commands.py --bundle dist/ci-kit.mjs
+      - name: Run the YAML shadows against the bundle
+        run: python tests/cli/shadow_commands.py --bundle dist/ci-kit.mjs
+
+  # The generated CodeQL step runs on the Node.js of the runner image, so these jobs have no setup-node.
+  runner-node:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Install reference dependencies
+        run: python -m pip install PyYAML==6.0.5 copier==9.19.1 jsonschema==4.26.0
+      - name: Run the CodeQL selection steps on the Node.js of the image
+        run: |
+          node --version
+          python -m unittest discover -s tests -p test_codeql_languages.py
+          python -m unittest discover -s tests -p test_codeql_module.py -k CodeqlBaseLanguageTests \
+            -k CodeqlSourceDetectionTests -k CodeqlPlanIsolationTests
+
+  # Runs the generated script of this pull request on a GitHub runner, in warn mode.
+  contract:
+    permissions: {}
+    uses: ./.github/workflows/pr-contract.yml

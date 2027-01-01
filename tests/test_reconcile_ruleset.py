@@ -205,6 +205,39 @@ class RulesetReconcilerTests(TestCase):
         self.assertTrue(result["matches"])
         self.assertIn({"type": "merge_queue", "parameters": {"method": "ALLGREEN", "timeout": 60}}, result["desired"]["rules"])
 
+    def test_only_the_ruleset_with_the_managed_name_is_updated(self) -> None:
+        name = module.managed_name("acme", "widgets")
+        desired = module.build_desired(name, "main", ["gitleaks"], "active", None)
+        foreign = {"id": 3, "name": "main"}
+        client = self._client([foreign, {"id": 7, "name": name}])
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = deque(
+            [{"id": 7, **desired, "enforcement": "evaluate"}, {"id": 7, **desired}])
+        client.responses[("PUT", "/repos/acme/widgets/rulesets/7")] = {"id": 7}
+        module.reconcile(client, "acme/widgets", "main", ["gitleaks"], "abc", "active", False)
+        self.assertEqual([path for method, path, _ in client.calls if method == "PUT"],
+                         ["/repos/acme/widgets/rulesets/7"])
+
+        client = self._client([foreign])
+        client.responses[("POST", "/repos/acme/widgets/rulesets")] = {"id": 7, **desired}
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = {"id": 7, **desired}
+        module.reconcile(client, "acme/widgets", "main", ["gitleaks"], "abc", "active", False)
+        self.assertEqual([method for method, _, _ in client.calls if method != "GET"], ["POST"])
+
+    def test_list_order_inside_an_unmanaged_rule_is_not_a_mismatch(self) -> None:
+        name = module.managed_name("acme", "widgets")
+        desired = module.build_desired(name, "main", ["gitleaks"], "active", None)
+
+        def detail(tools: list[str]) -> dict[str, Any]:
+            rule = {"type": "operator_rule", "parameters": {"tools": tools}}
+            return {"id": 7, **desired, "rules": desired["rules"] + [rule]}
+
+        client = self._client([{"id": 7, "name": name}])
+        client.responses[("GET", "/repos/acme/widgets/rulesets/7")] = deque(
+            [{**detail(["a", "b"]), "enforcement": "evaluate"}, detail(["b", "a"])])
+        client.responses[("PUT", "/repos/acme/widgets/rulesets/7")] = {"id": 7}
+        result = module.reconcile(client, "acme/widgets", "main", ["gitleaks"], "abc", "active", False)
+        self.assertTrue(result["matches"])
+
     def test_unknown_rule_parameter_readback_mismatch_fails_closed(self) -> None:
         existing = [{"id": 7, "name": module.managed_name("acme", "widgets")}]
         client = self._client(existing)

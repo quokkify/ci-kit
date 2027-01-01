@@ -7,7 +7,7 @@ Copy a small caller workflow from [`examples/`](../examples/) and replace comman
 ```yaml
 jobs:
   backend:
-    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v4.6.1
+    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v5.2.0
     with:
       working-directory: backend
       install-command: python -m pip install -e .[test]
@@ -59,8 +59,8 @@ The caller must grant `packages: write` when its registry requires it. Never pas
 ## Copier
 
 ```console
-copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.1 -d module=core
-copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v4.6.1 -d module=python
+copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v5.2.0 -d module=core
+copier copy https://github.com/quokkify/ci-kit.git my-project --vcs-ref v5.2.0 -d module=python
 cd my-project
 python -m pip install "git+https://github.com/quokkify/ci-kit@<release>"
 ci-kit update --repo . --to <release>
@@ -91,7 +91,7 @@ GH_TOKEN="$(gh auth token)" python scripts/update_copier_fleet.py --org quokkify
 gh workflow run copier-fleet-auto-update.yml --repo quokkify/ci-kit -f dry-run=true
 ```
 
-The first command creates or refreshes pull requests using the caller's token without copying it into repository or organization secrets. The second command starts the read-only audit and refreshes the badge. Use `--repo owner/repository` to target one consumer and `--template-ref REF` to test an explicit released template tag such as `v4.6.1`; arbitrary branches and commit SHAs are rejected by the generated self-service workflow. Omit `--public-only` locally when a private consumer is the target.
+The first command creates or refreshes pull requests using the caller's token without copying it into repository or organization secrets. The second command starts the read-only audit and refreshes the badge. Use `--repo owner/repository` to target one consumer and `--template-ref REF` to test an explicit released template tag such as `v5.2.0`; arbitrary branches and commit SHAs are rejected by the generated self-service workflow. Omit `--public-only` locally when a private consumer is the target.
 
 **Install a new module across the fleet.** `--add-module MODULE` (for example `labels`) adds a module to every managed repository instead of running a template update. Each repository must already be on the target release (`--template-ref`, default the latest tag); a repository whose `core` answers are at another ref is reported as `needs-update-first`. The updater runs `ci-kit add` in a clone and opens a pull request from the `ci-kit/add-MODULE` branch titled `chore(ci-kit): add MODULE module`; an open pull request on that branch is reused and its branch refreshed. Statuses: `up-to-date` (already installed), `needs-update-first`, `would-add` (`--dry-run`), `add-rejected` (detail lists the `CIK-ADD-*` codes) and `pull-request`. The flag cannot be combined with `--auto-merge` or `--merge-ready`; `rollout_copier_fleet.py --add-module MODULE` forwards it to the pilot and fanout stages.
 
@@ -127,6 +127,26 @@ The split is by file, not by manager: Renovate in the generated project keeps fu
 
 Java/q4j test automation is a separate template, [quokkify/java-test-automation-template](https://github.com/quokkify/java-test-automation-template). Generate it into its own folder, for example `copier copy gh:quokkify/java-test-automation-template test-automation`. Add `java` to `renovate_presets` if Renovate should maintain it.
 
+### Preview CI decisions locally
+
+The `ci-kit` command installs from an exact released tag and previews, without running any build, which CodeQL languages the toolkit workflow will analyze in a checkout. The workflow stays authoritative: ci-kit's own validation compares its selection with a TypeScript copy of the same rules, and a difference is reported as a warning that never changes a job result.
+
+The previews `ci-kit java-build-tool`, `ci-kit node-package-manager` and `ci-kit pr-contract` were removed from this command because no workflow called them; the Java, Node.js and PR contract workflows decide as before.
+
+The command names come from `ci-kit --help`; the purposes come from this documentation and the code.
+
+| Command                | Purpose                                                             | Described                                                                  |
+| ---------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `plan`                 | Render the module declarations of a repository and report findings. | [modules](modules.md)                                                      |
+| `codeql-languages`     | Print the CodeQL language array for a checkout.                     | [CodeQL languages](#codeql-languages)                                      |
+| `doctor`               | Check a generated repository against its template.                  | the generated `docs/ci-kit.md`                                             |
+| `update`               | Update every installed module of a repository.                      | [Copier](#copier)                                                          |
+| `add`                  | Install one module into a repository.                               | [modules](modules.md#adding-a-module)                                      |
+| `gate`                 | Verify the `Validate` gate from CI inputs.                          | see `ci-kit gate --help`                                                   |
+| `release`              | Cut, guard, tag and back-merge dev/main releases.                   | [versioning](versioning.md)                                                |
+
+`codeql-languages` prints its decision as one line of JSON, such as `["actions"]`.
+
 ### CodeQL languages
 
 The generated CodeQL workflow scans `actions` plus the languages of the installed language modules. A repository that builds real source without a language module therefore gets `actions` only, and its application code is silently not scanned. Set `codeql_languages` to an explicit list to say what CodeQL should analyze:
@@ -139,7 +159,7 @@ Supported names are `actions`, `c-cpp`, `csharp`, `go`, `java-kotlin`, `javascri
 
 On pull requests the derived list is the union of the modules declared by the pull request and by its base commit, so deleting a module's `.copier-answers.<module>.yml` in a pull request does not stop CodeQL from analyzing that language. The base commit's module files are read with git and planned by the pinned ci-kit; if the base commit cannot be read, the `plan` job fails instead of planning from the pull request alone. A language that only the base commit declares is skipped, with a notice, only when the pull request leaves no file that CodeQL would read for it: any file type its extractor accepts (for example `.cjs`, `.mts`, `.pyw` or `.jsp`) or an extension-less `node`/`python` script counts as source. The skip exists only so that removing a module together with all of its code stays mergeable, since CodeQL fails a language without source; when in doubt the language is analyzed. The planning scripts run with Python's isolated mode outside the checkout, so modules committed in the pull request cannot replace the ones they import. Pushes, schedules and manual runs plan from the checked-out commit only. An explicit `codeql_languages` list is used as is.
 
-With ci-kit installed, preview the ordered JSON array from a checkout using the same command as the automatic comparison step.
+With ci-kit installed, preview the ordered JSON array from a checkout.
 
 ```sh
 ci-kit codeql-languages --repo .
@@ -147,55 +167,7 @@ ci-kit codeql-languages --repo .
 
 For a pull request append `--base FULL_BASE_SHA` using the exact base commit available locally. The command inspects module filenames and the current Git index. It does not fetch the base. An invalid or missing requested commit returns 2 without a decision. For local replay of an explicit list, use `--override '["actions","go"]'`.
 
-The reusable workflow still selects the matrix inline. Automatic runs compare its output with the CLI from the installed toolkit. A difference, a timeout or an older toolkit without this command produces a warning. The comparison never supplies the matrix. Explicit overrides skip the comparison, checkout and installation.
-
-### Preview a PR contract locally
-
-Save a GitHub pull request event as `event.json`. This minimal example produces a missing release note warning.
-
-```json
-{ "pull_request": { "title": "feat(core): add a preview", "body": "" } }
-```
-
-```sh
-ci-kit pr-contract --event event.json
-ci-kit pr-contract --event event.json --format json --enforce
-```
-
-The command reads the file offline. JSON includes `verdict` (`pass`, `fail` or `skip`), `skipped` (`bot` or null) and ordered `findings` with severity and title. Include `pull_request.user` and `pull_request.labels` to replay author exemptions and waivers. Warning mode exits 0. With `--enforce`, contract errors exit 1. An unreadable file, invalid JSON or a missing PR title exits 2.
-
-Only ci-kit validation compares the installed CLI with the [reusable workflow](../.github/workflows/pr-contract.yml). It replays fixtures and the toolkit's own PR event in both modes. Differences or unavailable comparisons produce a warning. The workflow retains its verdict and summary. Adoption requires a matching PR replay, no unexplained fixture differences and a separate delivery decision for consumers.
-
-### Preview Java build-tool detection
-
-Run `ci-kit java-build-tool --repo . --format json` in a Java component to preview
-`build-tool: auto` without executing a wrapper. An executable `gradlew`, a
-`build.gradle` file or a `build.gradle.kts` file selects `{"tool":"gradle"}`,
-even alongside `pom.xml`. Otherwise `pom.xml` selects `{"tool":"maven"}`.
-With no matching marker (including `mvnw` alone), the command prints
-`Could not detect Gradle or Maven` to stderr and exits 2.
-
-For compatibility with [#551](https://github.com/quokkify/ci-kit/pull/551),
-the Allure component upload path still defaults to `build/allure-results`
-when detection fails. This path does not select a build tool. The Java workflow
-remains authoritative. Toolkit validation warns if the preview differs on fixtures.
-
-### Preview the Node.js package manager
-
-Run `ci-kit node-package-manager --repo . --format json` in a Node.js component to preview the manager, Yarn generation and install strategy that [`node-ci.yml`](../.github/workflows/node-ci.yml) and [`actions/setup-node`](../actions/setup-node/action.yml) select, without running Corepack, a package manager or any project script. After input validation, a nonempty `--install-command` overrides even an explicit manager and selects npm with the `custom` strategy. Otherwise `--package-manager auto` selects pnpm for `pnpm-lock.yaml`, then Yarn for `yarn.lock`, then npm. npm uses `ci` with a package lock or shrinkwrap and `install` otherwise.
-
-```sh
-ci-kit node-package-manager --repo .
-ci-kit node-package-manager --repo . --package-manager pnpm --corepack-version 0.37.0
-```
-
-A v1 header anywhere in `yarn.lock` sets `classic` and selects `yarn install --frozen-lockfile`. A project pin such as `yarn@4.5.0` still determines `version` even with that lockfile. Without a pin or a Yarn version constraint, classic Yarn uses the activated default. Other Yarn projects and pnpm require a matching `packageManager` pin in `package.json`.
-
-`--install-dependencies false` models the composite action and leaves `strategy` null. Add `--cache-dependencies false` to skip preparation too. The npm version and enabled cache path are null because they depend on the runner. Input validation errors exit 2. Manifest and pin errors exit 1.
-
-For classic Yarn, the preview searches from `--repo` up through parent directories for a `packageManager` pin. It checks `devEngines.packageManager` in the selected manifest, including version constraints and `onFail`. An exact Yarn version there can supply a missing pin. If only a range such as `^4` is available, `version` is `null` because Corepack selects a release from the registry in CI. The preview still reports the manager and install strategy.
-
-Toolkit validation compares both YAML definitions with the preview using real Corepack and an isolated local registry. It reports differences as warnings.
+The reusable workflow still selects the matrix inline. Automatic runs also select the languages with a script generated from the TypeScript rules of this command, which runs on the Node.js of the runner image. A difference, a failure or a timeout of the script produces a `CodeQL shadow` warning. The script never supplies the matrix and cannot fail the job. Explicit overrides skip the comparison, checkout and installation.
 
 ### Repository options
 
@@ -232,7 +204,7 @@ jobs:
       publish-pages: false
 ```
 
-The report core keeps resolve, bounded download, read-only generation, and PR-comment write in separate jobs. Optional Pages publication is a separate `allure-pages.yml` reusable workflow with `contents: write`, called only by Pages-enabled generated workflows. A caller with Pages disabled requests no contents-write permission anywhere in its called graph. Zero matching artifacts warn and skip when `minimum-artifacts: 0`; a partial/expired/oversized contract fails closed. It resolves exactly one current open PR, suppresses stale source runs, and never publishes Pages for fork or Dependabot PRs. The workflow pins every action by full commit SHA and delegates report generation to the standalone `quokkify/allure-report-action`; callers remain responsible for project-specific config, categories, URLs, and the source artifact upload.
+The report core keeps resolve, bounded download, read-only generation, and PR-comment write in separate jobs. Optional Pages publication is a separate `allure-pages.yml` reusable workflow with `contents: write`, called only by Pages-enabled generated workflows. A caller with Pages disabled requests no contents-write permission anywhere in its called graph. Zero matching artifacts warn and skip when `minimum-artifacts: 0`; a partial/expired/oversized contract fails closed. It resolves exactly one open or merged PR, suppresses stale source runs, and never publishes Pages for fork or Dependabot PRs. The workflow pins every action by full commit SHA and delegates report generation to the standalone `quokkify/allure-report-action`; callers remain responsible for project-specific config, categories, URLs, and the source artifact upload.
 
 The caller permissions above are the maximum needed by the report core. Each child job uses its own scoped `github.token`: the generator receives only `actions: read` and `contents: read`, and the commenter receives `pull-requests: write`. New generated callers pass no token secret. The optional legacy `github-token` secret remains supported for existing callers, but a custom credential can retain broader permissions in every job; job permissions cannot attenuate that credential.
 
@@ -246,13 +218,15 @@ Install the `allure` module to generate `.github/allure/allurerc.mjs`, `.github/
 
 Repositories without language modules can still use the managed report workflow while retaining project-owned test orchestration. Configure the exact `allure_external_workflow_name` and `.github/workflows/...` path, a dedicated artifact-name prefix, and a minimum/maximum artifact count from 1 through 50. The source workflow must upload only Allure result bundles under that prefix; keep broader JUnit, logs, and build reports in separately named artifacts. Every selected bundle is subject to the same aggregate compressed/expanded limits and collision checks. Use `allure_categories_file` when the project owns an optional categories JSON file; the generated workflow verifies that the configured source workflow and categories file exist. External artifacts are many separate per-job bundles rather than one merged result set, so the extractor materializes each one into its own `.allure-input/source-artifacts/<artifact-name>/` subdirectory, adding an `allure-results/` level when the bundle was uploaded flat. Every job can therefore ship its own colocated `ci-env-fragment.properties`. The extractor rejects colliding paths only within one artifact, but the report action still flattens all jobs into one results directory and rejects same-named files whose content differs between jobs, such as `executor.json`, `environment.properties`, or `categories.json`; keep those identical or ship them from one job. The extractor also fails early, naming the artifact, when a bundle has no `allure-results` directory the report action would scan, keeps `*-result.json` or `*-container.json` outside it, or nests files below it, because the action reads only regular files directly under each `allure-results` directory. Because the report action reads that directory explicitly rather than through `auto`, every external bundle must carry the fragment at its results root with exactly one `Module` (or `<Prefix>.Module`) value; a bundle without one fails report generation. Artifact names `allure-results`, `allure-report`, `dist`, `node_modules`, and `venv` are rejected because the report action does not scan them as per-job sources; the same skipped names, plus `.git`, `.gradle`, `.idea`, and `.venv`, hide any `allure-results` directory below them. The report action receives that path as `source-artifacts-directory` alongside `results-directory: .allure-input/results`. The two directories must stay distinct: with both pointed at `results-directory`, nothing flattens the per-job trees and Allure reads zero tests from a directory that does hold results. Component mode keeps the single already-merged directory, because each component uploads exactly one bundle.
 
-The follow-up resolves the current open PR through GitHub's API, requires its repository and head SHA to match the exact source run, validates either the versioned component artifact naming contract or the configured external prefix/count contract, rejects expired artifacts, and suppresses stale runs and superseded attempts of the same run. Component artifact identities come from the source run, allowing reports during a component-ID migration without consulting the current template component inventory. Artifact download, collision-safe bounded merging, and Allure generation happen in a read-only job. Compressed bytes are streamed into `runner.temp`; central-directory, path, type, count, per-file, and aggregate expanded-size limits are verified before any archive member is extracted. Extraction also stays under `runner.temp`; only fully validated regular files are then copied into a symlink-checked isolated workspace directory. The Pages job applies the same bounded pre-extraction gate to the generated report artifact before publication. A separate narrowly privileged job forwards the compact comment generated by the trusted report builder, requires exactly one final marker, and updates only the trusted bot comment. It rechecks the current head and newest source run before posting; input artifact files are never executed as comment-generation scripts. Fork and Dependabot PRs receive that safe comment but never Pages publication.
+The follow-up resolves the open PR of the source branch through GitHub's API, or the merged one when none is open, because auto-merge closes a green PR before the report starts. A PR that was closed without a merge gets no report. It requires the PR's repository and head SHA to match the exact source run, validates either the versioned component artifact naming contract or the configured external prefix/count contract, rejects expired artifacts, and suppresses stale runs and superseded attempts of the same run. Component artifact identities come from the source run, allowing reports during a component-ID migration without consulting the current template component inventory. Artifact download, collision-safe bounded merging, and Allure generation happen in a read-only job. Compressed bytes are streamed into `runner.temp`; central-directory, path, type, count, per-file, and aggregate expanded-size limits are verified before any archive member is extracted. Extraction also stays under `runner.temp`; only fully validated regular files are then copied into a symlink-checked isolated workspace directory. The Pages job applies the same bounded pre-extraction gate to the generated report artifact before publication. A separate narrowly privileged job forwards the compact comment generated by the trusted report builder, requires exactly one final marker, and updates only the trusted bot comment. It rechecks the current head and newest source run before posting; input artifact files are never executed as comment-generation scripts. Fork and Dependabot PRs receive that safe comment but never Pages publication.
 
 Set `allure_publish_pages: true` only when the repository intentionally publishes reports, and provide the real `allure_pages_url` served by the repository. Only the separate Pages call receives `contents: write`; it independently rechecks the source workflow identity, current same-repository PR, newest source run and attempt, and the exact generated report artifact. It repeats freshness checks after bounded extraction immediately before publishing below `allure/pr-N` on `gh-pages`. Configure GitHub Pages to serve that branch/root and ensure repository Actions policy permits write tokens. Pages remains disabled by default.
 
+`allure_pages_keep` limits how many pull request reports stay on the Pages branch, and is asked only when `allure_publish_pages` is true. With `allure_pages_keep: 30` every publication keeps the 30 `allure/pr-N` directories that were published last, its own included, and removes the others; the links to the removed reports stop working. The default `0` removes nothing, and the generated workflow stays as it was. Git keeps removed reports in the history of `gh-pages`, so the branch still grows, only the published site does not. To set it in an installed module, run `copier update --defaults -a .copier-answers.allure.yml --vcs-ref <release> --data toolkit_version=<release> --data allure_pages_keep=30`, where `<release>` is the first toolkit release that includes this option. Do not leave out `toolkit_version`: with an older one the called Pages workflow does not define the `keep` input, and the generated workflow fails. Direct callers pass the same number as `keep` to `allure-pages.yml` or `allure-publisher.yml`; above `0` their destination directory has to end in `pr-N`. The Pages jobs of one repository run one at a time and wait for each other (up to 100 of them), so that two of them never remove old reports at once.
+
 `allure_pages_publisher` chooses how the Pages job publishes and is asked only when `allure_publish_pages` is true. The default `action` keeps the pinned `quokkify/gh-pages-subdir-action` step; the generated workflow is byte-for-byte what earlier versions rendered, and for a repository whose answers file has no such key, an update leaves the generated workflow unchanged and adds the line `allure_pages_publisher: action` to `.copier-answers.allure.yml`. `plugin` is opt-in: the Pages job publishes with the `allure-gh-pages publish` command from `@quokkify/allure-plugin-gh-pages`, whose version is pinned with its integrity hash in the toolkit and installed with `npm ci --ignore-scripts` from the toolkit lock file in a step that receives no token. With both publishers the report is still built without write access and published by a separate job after the same two freshness checks, and the job permissions are the same. In `plugin` mode the code that runs with the write token is `actions/setup-node` and the pinned npm package, instead of the action. To switch, run `copier update --defaults -a .copier-answers.allure.yml --vcs-ref <release> --data toolkit_version=<release> --data allure_pages_publisher=plugin`, where `<release>` is the first toolkit release that includes this option (check the changelog and release notes); on an older pinned template the answer is ignored, and with a `toolkit_version` that predates the option the called Pages workflow does not define the `publisher` input; GitHub treats an input passed to a reusable workflow that does not specify it as an error, so the generated workflow fails. Run the same command with `allure_pages_publisher=action` to roll back. The only difference in the generated workflow is one `publisher: plugin` input on the `pages` job.
 
-What stays the same with `plugin`: the commit author (`github-actions[bot]`) and message (`docs(pages): deploy <destination>`), sibling directories on the Pages branch are preserved, no retention pruning happens, and the branch is `gh-pages`. What differs from `action`:
+What stays the same with `plugin`: the commit author (`github-actions[bot]`) and message (`docs(pages): deploy <destination>`), sibling directories on the Pages branch are preserved, `keep` removes old reports in the same way, and the branch is `gh-pages`. What differs from `action`:
 
 - The destination below the Pages branch may only contain the characters `A-Z a-z 0-9 . _ -` in each path segment (the action accepted others, such as spaces). The generated `allure/pr-N` destination is unaffected.
 - A report directory that contains no files: the action publishes the empty directory, which deletes what was at the destination; the plugin command refuses and fails the job. A report directory that holds a symbolic link, another special file or a `.git` entry fails the job as well.
@@ -297,18 +271,22 @@ The repository also manages versions that are easy to miss with Renovate's built
   `uv pip compile` command recorded in their headers from `requirements/*.in`. Renovate's
   `pip-compile` manager bumps the `.in` pins together with `pyproject.toml` in one grouped PR,
   regenerates the locks, and refreshes transitive pins in its weekly lock file maintenance. Updates
-  to `requirements/fleet*` never automerge and wait seven days after a release.
-- The reusable release-flow workflows that mint the release App token (`release-branch.yml`,
-  `release-tag.yml`, `release-back-merge.yml`) install from the same two locks, read from the
-  toolkit checkout, and then the toolkit itself with `--no-deps --no-build-isolation`, so the
-  token never shares an interpreter with an unpinned package. The locks pin exactly the `ci_kit`
-  runtime dependencies, so they cover the release commands; `release-guard.yml` holds no token
-  and keeps the plain install.
+  to `requirements/fleet*` and `requirements/release*` never automerge and wait seven days after a
+  release.
+- The reusable release-flow workflows (`release-branch.yml`, `release-tag.yml`,
+  `release-back-merge.yml` and `release-guard.yml`) install `requirements/fleet-build.lock` and then
+  `requirements/release.lock`, read from the toolkit checkout, and then the toolkit itself with
+  `--no-deps --no-build-isolation`, so no release job runs an unpinned package. The release lock
+  holds the runtime dependencies of `pyproject.toml` without Copier, and their dependencies.
+  `scripts/validate.py` fails when `requirements/release.in` pins anything else, or when a
+  requirement of `requirements/release.lock` is not in `requirements/fleet.lock` with the same
+  version, marker and hashes. `tests/test_release_install.py` installs as the release jobs do,
+  fails when the installed packages are not exactly what `release.in` needs, and runs the release
+  suites there, so an import of something else fails on the paths that the suites run.
 - Toolkit release tags in Markdown and example YAML use the GitHub tags datasource.
 - The documented Compose health action release follows the same GitHub tag as the pinned action implementation.
 
 This keeps the version shown to readers consistent with the version executed by CI. Review the generated PR as usual; Renovate never automerges these changes.
-
 
 ## Action pins and project updates
 

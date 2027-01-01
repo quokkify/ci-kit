@@ -28,6 +28,11 @@ on:
         required: false
         default: action
         type: string
+      keep:
+        description: Newest pr-N report directories to keep next to the published one, itself included; 0 removes nothing. Above 0 the destination must end in pr-N.
+        required: false
+        default: 0
+        type: number
     secrets:
       github-token:
         description: Optional legacy token override; prefer scoped per-job github.token.
@@ -42,6 +47,10 @@ jobs:
     if: ${{ github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","neutral","timed_out"]'), github.event.workflow_run.conclusion) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One at a time: two publications that remove the same old report cannot be rebased onto each other.
+    concurrency:
+      group: allure-pages-branch
+      queue: max
     permissions:
       actions: read
       contents: write
@@ -78,7 +87,7 @@ jobs:
             repo: context.repo.repo,
             pull_number: prNumber,
           });
-          const sameHead = pull.state === "open" && pull.head?.sha === run.head_sha &&
+          const sameHead = (pull.state === "open" || Boolean(pull.merged_at)) && pull.head?.sha === run.head_sha &&
             pull.head?.repo?.full_name === run.head_repository?.full_name &&
             pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`;
           if (pull.head?.repo?.full_name !== pull.base?.repo?.full_name || pull.user?.login === "dependabot[bot]") {
@@ -179,7 +188,7 @@ jobs:
             repo: context.repo.repo,
             pull_number: prNumber,
           });
-          const sameHead = pull.state === "open" && pull.head?.sha === run.head_sha &&
+          const sameHead = (pull.state === "open" || Boolean(pull.merged_at)) && pull.head?.sha === run.head_sha &&
             pull.head?.repo?.full_name === run.head_repository?.full_name &&
             pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`;
           if (pull.head?.repo?.full_name !== pull.base?.repo?.full_name || pull.user?.login === "dependabot[bot]") {
@@ -235,10 +244,12 @@ jobs:
         token: ${{ secrets.github-token || github.token }}
         publish-dir: ${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}
         destination-dir: ${{ inputs.pages-destination-directory }}
+        retention-count: ${{ inputs.keep }}
     - name: Publish Allure HTML with the plugin command
       if: ${{ steps.freshness.outputs.fresh == 'true' && steps.publication.outputs.fresh == 'true' && inputs.publisher == 'plugin' }}
       env:
         GITHUB_TOKEN: ${{ secrets.github-token || github.token }}
         PUBLISH_DIR: ${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}
         DESTINATION_DIR: ${{ inputs.pages-destination-directory }}
-      run: .toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR"
+        KEEP: ${{ inputs.keep }}
+      run: .toolkit/tools/allure-gh-pages/node_modules/.bin/allure-gh-pages publish "$PUBLISH_DIR" --dir "$DESTINATION_DIR" --keep "$KEEP"

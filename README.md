@@ -80,7 +80,7 @@ permissions:
   contents: read
 jobs:
   python:
-    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v4.6.1
+    uses: quokkify/ci-kit/.github/workflows/python-ci.yml@v5.2.0
     with:
       python-version: "3.12"
       test-command: pytest
@@ -90,15 +90,15 @@ Use the independent [`Python`](examples/python-ci.yml), [`Node.js`](examples/nod
 
 ## Preview CI decisions locally with the CLI
 
-The toolkit also ships a local command, `ci-kit`. Its preview subcommands show, from a checkout and without running any build, what the toolkit workflows will decide: which Java build tool CI selects, which Node.js package manager and install strategy it uses, which languages CodeQL analyzes, and whether a pull request title and body satisfy the PR contract. The workflows stay authoritative: ci-kit's own validation compares their decisions with the CLI on fixtures, the automatic CodeQL selection is also compared in its runs, and a difference is reported as a warning.
+The toolkit also ships a local command, `ci-kit`. Its `codeql-languages` subcommand shows, from a checkout and without running any build, which languages the CodeQL workflow will analyze. The workflow stays authoritative: ci-kit's own validation compares its selection with a TypeScript copy of the same rules, and a difference is reported as a warning.
 
-Install the command from an exact released tag:
+Install the command from an exact released tag. Python 3.12 or newer is required:
 
 ```bash
 python -m pip install "git+https://github.com/quokkify/ci-kit@<release>"
 ```
 
-See [usage](docs/usage.md) for every preview subcommand, its inputs and exit codes.
+See [usage](docs/usage.md) for its inputs and exit codes.
 
 ## Documentation
 

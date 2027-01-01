@@ -38,7 +38,7 @@ def fixture() -> dict:
     return {
         'run': {'id': 41, 'run_attempt': 1, 'workflow_id': 7, 'name': 'Run tests',
                 'path': '.github/workflows/test.yml', 'event': 'pull_request', 'conclusion': 'success',
-                'head_sha': 'abc', 'head_repository': {'full_name': 'example/project'}},
+                'head_sha': 'abc', 'head_branch': 'topic', 'head_repository': {'full_name': 'example/project'}},
         'pull': {'number': 42, 'state': 'open', 'head': {'sha': 'abc', 'repo': {'full_name': 'example/project'}},
                  'base': {'repo': {'full_name': 'example/project'}}, 'user': {'login': 'author'}},
         'runs': [{'id': 41, 'run_attempt': 1}],
@@ -47,6 +47,11 @@ def fixture() -> dict:
         'body': 'Trusted compact report\n' + MARKER,
         'comments': [],
     }
+
+
+def merged(pull: dict) -> dict:
+    """The pull request as the API returns it once auto-merge has closed it."""
+    return {**copy.deepcopy(pull), 'state': 'closed', 'merged_at': '2026-12-31T21:35:04Z'}
 
 
 def execute(scripts: str | list[str], data: dict, mode: str = 'external', minimum: int = 1,
@@ -145,6 +150,27 @@ class AllureResolverRuntimeTests(TestCase):
                 self.assertNotEqual(result['outputs'].get('ready'), 'true')
                 self.assertFalse(any(item['operation'] == 'artifacts' for item in result['requests']))
 
+    def test_merged_pull_request_is_resolved(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        result = self.resolve(data)
+        self.assertEqual((result['outputs'].get('ready'), result['outputs'].get('pr-number')), ('true', '42'))
+        listed = next(item['params'] for item in result['requests'] if item['operation'] == 'pulls')
+        self.assertEqual(listed, {'owner': 'example', 'repo': 'project', 'state': 'all', 'head': 'example:topic', 'per_page': 100})
+
+    def test_open_pull_request_wins_over_a_merged_one_of_the_same_commit(self) -> None:
+        # A release: the commit was merged into dev, and the pull request into main is open.
+        data = fixture(); data['pulls'] = [merged(data['pull']), {**copy.deepcopy(data['pull']), 'number': 43}]
+        result = self.resolve(data)
+        self.assertEqual((result['outputs'].get('ready'), result['outputs'].get('pr-number')), ('true', '43'))
+
+    def test_two_merged_pull_requests_of_one_commit_are_ambiguous(self) -> None:
+        data = fixture(); data['pulls'] = [merged(data['pull']), {**merged(data['pull']), 'number': 43}]
+        self.assertNotEqual(self.resolve(data)['outputs'].get('ready'), 'true')
+
+    def test_closed_pull_request_without_a_merge_gets_nothing(self) -> None:
+        data = fixture(); data['pull'].update(state='closed', merged_at=None)
+        self.assertNotEqual(self.resolve(data)['outputs'].get('ready'), 'true')
+
     def test_external_empty_skip_and_partial_contract_failure(self) -> None:
         data = fixture(); data['artifacts'] = []
         self.assertEqual(self.resolve(data, minimum=2, skip_empty=True)['outputs']['ready'], 'false')
@@ -185,6 +211,30 @@ class AllureResolverRuntimeTests(TestCase):
 class AllurePublicationRuntimeTests(TestCase):
     def pages(self, data: dict) -> dict:
         return execute(script(PAGES['jobs']['pages'], 'freshness'), data)
+
+    def test_closed_pull_request_without_a_merge_is_not_published(self) -> None:
+        data = fixture(); data['pull'].update(state='closed', merged_at=None)
+        self.assertNotEqual(self.pages(data)['outputs'].get('fresh'), 'true')
+        self.assertEqual(execute(script(CORE['jobs']['comment'], 'Revalidate source freshness and update comment'), data)['posted'], [])
+
+    def test_merge_between_the_checks_does_not_stop_the_publication(self) -> None:
+        data = fixture(); data['pull_sequence'] = [data['pull'], merged(data['pull'])]
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'true'])
+
+    def test_pull_request_merged_before_the_first_check_is_published(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'true'])
+
+    def test_close_without_a_merge_between_the_checks_stops_the_publication(self) -> None:
+        data = fixture(); data['pull_sequence'] = [data['pull'], {**data['pull'], 'state': 'closed', 'merged_at': None}]
+        result = execute([script(PAGES['jobs']['pages'], 'freshness'), script(PAGES['jobs']['pages'], 'publication')], data)
+        self.assertEqual([phase['fresh'] for phase in result['phases']], ['true', 'false'])
+
+    def test_merged_pull_request_gets_the_comment(self) -> None:
+        data = fixture(); data['pull'] = merged(data['pull'])
+        self.assertEqual(len(execute(script(CORE['jobs']['comment'], 'Revalidate source freshness and update comment'), data)['posted']), 1)
 
     def test_pages_revalidate_exact_report_identity_and_current_same_repository_pr(self) -> None:
         result = self.pages(fixture())
@@ -529,6 +579,12 @@ class AllureConcurrencyTests(TestCase):
         for source in (CORE, yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())):
             self.assertTrue(source['concurrency']['cancel-in-progress'])
 
+    def test_publications_of_one_repository_wait_for_each_other(self) -> None:
+        # Regression guard: two publications that both remove the oldest report cannot be rebased onto each other.
+        job = PAGES['jobs']['pages']
+        self.assertEqual(job['concurrency'], {'group': 'allure-pages-branch', 'queue': 'max'})
+        self.assertNotEqual(job['concurrency']['group'], PAGES['concurrency']['group'])
+
 
 class AllureCallerContracts(TestCase):
     def test_generated_variants_delegate_exact_inputs_and_no_broad_token(self) -> None:
@@ -581,7 +637,7 @@ class AllureCallerContracts(TestCase):
         }
         with tempfile.TemporaryDirectory(prefix='allure-external-') as directory:
             source = Path(directory) / 'template-source'
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '.worktrees', '__pycache__'))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '.worktrees', '__pycache__', 'node_modules'))
             data = Path(directory) / 'answers.yml'
             data.write_text(yaml.safe_dump(answers))
             destination = Path(directory) / 'consumer'
@@ -648,7 +704,7 @@ class AllureCallerContracts(TestCase):
         self.assertIsNotNone(copier, 'Copier is a required release migration test dependency')
         with tempfile.TemporaryDirectory(prefix='allure-release-default-') as directory:
             source = Path(directory) / 'source'
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns('.git', '__pycache__', 'node_modules'))
             def git(args, cwd=source):
                 subprocess.run(['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', *args],
                                cwd=cwd, capture_output=True, text=True, check=True, timeout=30)
@@ -736,6 +792,13 @@ class AllurePagesPublisherInputTests(TestCase):
         spec = PAGES[True]['workflow_call']['inputs']['publisher']
         self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('string', 'action', False))
 
+    def test_keep_defaults_to_no_pruning_and_the_wrapper_forwards_it(self) -> None:
+        wrapper = yaml.safe_load((ROOT / '.github/workflows/allure-publisher.yml').read_text())
+        for workflow in (PAGES, wrapper):
+            spec = workflow[True]['workflow_call']['inputs']['keep']
+            self.assertEqual((spec['type'], spec['default'], spec.get('required', False)), ('number', 0, False))
+        self.assertEqual(wrapper['jobs']['pages']['with']['keep'], '${{ inputs.keep }}')
+
     def test_plugin_publisher_installs_from_the_toolkit_lock_without_a_token(self) -> None:
         install = PAGES_STEPS['Install pinned Pages publisher']
         self.assertEqual(install['working-directory'], '.toolkit/tools/allure-gh-pages')
@@ -743,12 +806,14 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertNotIn('env', install)
         self.assertNotIn('with', install)
         publish = PAGES_STEPS['Publish Allure HTML with the plugin command']
-        self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR'})
+        self.assertEqual(set(publish['env']), {'GITHUB_TOKEN', 'PUBLISH_DIR', 'DESTINATION_DIR', 'KEEP'})
         self.assertEqual(publish['env'], {
             'GITHUB_TOKEN': '${{ secrets.github-token || github.token }}',
             'PUBLISH_DIR': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
-            'DESTINATION_DIR': '${{ inputs.pages-destination-directory }}'})
+            'DESTINATION_DIR': '${{ inputs.pages-destination-directory }}',
+            'KEEP': '${{ inputs.keep }}'})
         self.assertNotIn('${{', publish['run'])
+        self.assertIn('--keep "$KEEP"', publish['run'])
         setup = PAGES_STEPS['Set up Node.js for the Pages publisher']
         self.assertRegex(setup['uses'], r'^actions/setup-node@[0-9a-f]{40}$')
         self.assertEqual(setup['with'], {'node-version': '>=22.18 <23', 'package-manager-cache': False})
@@ -772,7 +837,8 @@ class AllurePagesPublisherInputTests(TestCase):
         self.assertEqual(step['with'], {
             'token': '${{ secrets.github-token || github.token }}',
             'publish-dir': "${{ inputs.managed-pages-layout && 'allure-report' || 'allure-report/allure-report' }}",
-            'destination-dir': '${{ inputs.pages-destination-directory }}'})
+            'destination-dir': '${{ inputs.pages-destination-directory }}',
+            'retention-count': '${{ inputs.keep }}'})
 
     def test_only_the_publish_steps_sit_between_the_final_recheck_and_the_push(self) -> None:
         names = [step.get('name') for step in PAGES['jobs']['pages']['steps']]
@@ -923,6 +989,24 @@ class AllurePagesPublisherAnswerTests(TestCase):
             git(repo, 'add', '-A')
             git(repo, 'commit', '-q', '-m', f'switch to {target}')
         self.assertEqual((repo / CALLER).read_bytes(), original)
+
+    def test_keep_is_absent_from_the_caller_unless_it_is_set(self) -> None:
+        self.assertEqual(self.caller(allure_pages_keep='0'), DEFAULT_CALLER_GOLDEN.read_bytes())
+        for publisher in ('action', 'plugin'):
+            with self.subTest(publisher=publisher):
+                default = self.caller(allure_pages_publisher=publisher)
+                kept = self.caller(allure_pages_publisher=publisher, allure_pages_keep='30')
+                self.assertEqual(kept.decode().replace('      keep: 30\n', ''), default.decode())
+                self.assertEqual(yaml.safe_load(kept)['jobs']['pages']['with'],
+                                 {**yaml.safe_load(default)['jobs']['pages']['with'], 'keep': 30})
+
+    def test_invalid_keep_answer_is_rejected(self) -> None:
+        # Copier itself refuses a word where a number is asked, without naming the question.
+        for value, reason in (('-1', 'allure_pages_keep'), ('501', 'allure_pages_keep'), ('many', "invalid literal for int() with base 10: 'many'")):
+            with self.subTest(value=value):
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    render_tree(self.template, None, {**PAGES_DATA, 'allure_pages_keep': value})
+                self.assertIn(reason, raised.exception.stdout + raised.exception.stderr)
 
 
 if __name__ == '__main__':

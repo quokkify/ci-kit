@@ -98,7 +98,8 @@ means `branch`. Answers that still say another `release_flow`, or carry
 get one signal, `release-flow-unsupported` ([CIK-REL-016](errors/CIK-REL-016.md)).
 Branch-flow repositories get four release-flow signals, read at the default revision and recorded under
 `release_flow` in the JSON report: `default-branch-not-dev` (the default
-branch is not `dev`; run `scripts/migrate_release_flow.py`),
+branch is not `dev`; see
+[Move a repository to the release flow](security.md#move-a-repository-to-the-release-flow)),
 `main-not-ancestor-of-dev` (`main` is ahead of or diverged from `dev`, so a
 back-merge is pending), `stale-release-pull-request` (an open `release/*` PR
 into `main` older than 168 hours, one week) and

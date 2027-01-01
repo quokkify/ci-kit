@@ -20,7 +20,7 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "ci-kit",
     "GIT_COMMITTER_EMAIL": "ci-kit@example.com",
 }
-EXCLUDED = (".git", ".venv", ".superpowers", ".omc", "__pycache__")
+EXCLUDED = (".git", ".venv", ".superpowers", ".omc", "__pycache__", "node_modules")
 
 
 def run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:

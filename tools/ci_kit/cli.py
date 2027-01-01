@@ -62,53 +62,6 @@ def _plan(args: argparse.Namespace) -> int:
     return 1 if plan.findings else 0
 
 
-def _java_build_tool(args: argparse.Namespace) -> int:
-    from .java_build_tool import detect
-
-    tool = detect(args.repo)
-    if tool is None:
-        print("Could not detect Gradle or Maven", file=sys.stderr)
-        return 2
-    print(_compact({"tool": tool}))
-    return 0
-
-
-def _node_package_manager(args: argparse.Namespace) -> int:
-    from .node_package_manager import DecisionError, preview
-
-    def boolean(value: str | None) -> bool | str:
-        if value is None or value == "true":
-            return True
-        return False if value == "false" else value
-
-    try:
-        result = preview(
-            args.repo,
-            package_manager=args.package_manager,
-            install_command=args.install_command,
-            corepack_version=args.corepack_version,
-            cache_dependencies=boolean(args.cache_dependencies),
-            install_dependencies=boolean(args.install_dependencies),
-        )
-    except DecisionError as error:
-        print(error.message, file=sys.stderr)
-        return error.code
-    print(_compact(result))
-    return 0
-
-
-def _pr_contract(args: argparse.Namespace) -> int:
-    from .pr_contract import evaluate
-
-    try:
-        result = evaluate(json.loads(args.event.read_text(encoding="utf-8")), enforce=args.enforce)
-    except (OSError, ValueError, RecursionError):
-        print("ci-kit pr-contract: expected a readable pull request event", file=sys.stderr)
-        return 2
-    print(_compact(result))
-    return int(result["verdict"] == "fail")
-
-
 def _codeql_languages(args: argparse.Namespace) -> int:
     try:
         override = json.loads(args.override)
@@ -337,24 +290,6 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--template-src")
     plan.add_argument("--no-drift", action="store_true")
     plan.set_defaults(func=_plan)
-    java = sub.add_parser("java-build-tool", help="preview Java build-tool auto detection")
-    java.add_argument("--repo", type=Path, default=Path("."))
-    java.add_argument("--format", choices=["json"], default="json")
-    java.set_defaults(func=_java_build_tool)
-    node = sub.add_parser("node-package-manager", help="preview the Node.js package manager and install strategy")
-    node.add_argument("--repo", type=Path, default=Path("."))
-    node.add_argument("--format", choices=["json"], default="json")
-    node.add_argument("--package-manager", default="auto")
-    node.add_argument("--install-command", default="")
-    node.add_argument("--corepack-version", default="0.37.0")
-    node.add_argument("--cache-dependencies", default="true", help="true or false")
-    node.add_argument("--install-dependencies", default=None, help="true or false (setup-node input)")
-    node.set_defaults(func=_node_package_manager)
-    contract = sub.add_parser("pr-contract", help="preview PR contract findings from a local event")
-    contract.add_argument("--event", required=True, type=Path)
-    contract.add_argument("--format", choices=["json"], default="json")
-    contract.add_argument("--enforce", action="store_true", help="fail on contract errors")
-    contract.set_defaults(func=_pr_contract)
     languages = sub.add_parser("codeql-languages", help="print the CodeQL language array for a checkout")
     languages.add_argument("--repo", default=".")
     languages.add_argument("--base", help="full pull request base SHA available locally")

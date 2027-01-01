@@ -1,4 +1,4 @@
-"""Compare the installed preview with each Java workflow auto-detection block."""
+"""Compare the TypeScript preview with each Java workflow auto-detection block."""
 
 import json
 import os

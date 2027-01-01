@@ -314,10 +314,9 @@ it refuses when the checkout tracks the renderer's original path.
 **Reusable workflows** (ci-kit `.github/workflows/`). Each checks out the caller with
 `persist-credentials: false`, checks out the toolkit at `job.workflow_sha`, installs it
 with `python -I -m pip install` from `runner.temp`, mints an App token where needed, and runs
-one command. The three workflows that mint the App token install only hash-locked code: the
-fleet locks `requirements/fleet-build.lock` and `requirements/fleet.lock` with
-`--require-hashes --no-deps`, then the toolkit with `--no-deps --no-build-isolation`; the
-guard installs the toolkit plainly.
+one command. All four workflows install only hash-locked code: the locks
+`requirements/fleet-build.lock` and `requirements/release.lock` with
+`--require-hashes --no-deps --only-binary=:all:`, then the toolkit with `--no-deps --no-build-isolation`.
 
 | Workflow | Inputs | Secrets | Outputs | Command |
 |---|---|---|---|---|

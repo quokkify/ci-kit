@@ -1479,7 +1479,7 @@ class AllureTrustedCommentPropagationTests(unittest.TestCase):
             self.skipTest("copier is required for generated workflow regression coverage")
         with tempfile.TemporaryDirectory(prefix="allure-comment-workflow-") as temporary:
             source = Path(temporary) / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             destination = Path(temporary) / "fixture"
             subprocess.run(
                 [copier, "copy", "--defaults", "--data-file",
@@ -1533,7 +1533,7 @@ class AllureTrustedCommentPropagationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="allure-q4j-comment-") as temporary:
             source = Path(temporary) / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             destination = Path(temporary) / "q4j-fixture"
             subprocess.run(
                 [
@@ -2031,7 +2031,7 @@ const outputs = {};
 const failures = [];
 const warnings = [];
 const run = {name: process.env.SOURCE_WORKFLOW, path: input.source_path, head_repository: {full_name: "example/fork"}, head_sha: "abc", id: 1, workflow_id: 7};
-const pull = {number: 42, base: {repo: {full_name: "example/project"}}, head: {repo: {full_name: "example/fork"}, sha: "abc"}, user: {login: "author"}};
+const pull = {state: "open", number: 42, base: {repo: {full_name: "example/project"}}, head: {repo: {full_name: "example/fork"}, sha: "abc"}, user: {login: "author"}};
 const github = {
   rest: {pulls: {list: "pulls"}, actions: {listWorkflowRuns: "runs", listWorkflowRunArtifacts: "artifacts"}},
   paginate: async (operation) => operation === "pulls" ? [pull] : operation === "runs" ? [{id: 1}] : input.artifacts.map((name, id) => ({name, id: id + 1, expired: false, size_in_bytes: 1})),
@@ -2113,7 +2113,7 @@ main().then(() => console.log(JSON.stringify({outputs, failures, warnings}))).ca
             # Resolved: copier update rejects a destination reached through a symlinked temp dir (macOS /var).
             root = Path(temporary).resolve()
             source = root / "template-source"
-            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"))
             subprocess.run(["git", "init", "-q"], cwd=source, check=True)
             subprocess.run(["git", "add", "."], cwd=source, check=True)
             subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "template"], cwd=source, check=True)

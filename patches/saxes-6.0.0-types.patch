@@ -1,0 +1,27 @@
+--- a/saxes.d.ts
++++ b/saxes.d.ts
+@@ -45,3 +45,3 @@
+  */
+-export declare type OpenTagStartHandler<O> = (tag: StartTagForOptions<O>) => void;
++export declare type OpenTagStartHandler<O extends SaxesOptions> = (tag: StartTagForOptions<O>) => void;
+ export declare type AttributeEventForOptions<O extends SaxesOptions> = O extends {
+@@ -54,3 +54,3 @@
+  */
+-export declare type AttributeHandler<O> = (attribute: AttributeEventForOptions<O>) => void;
++export declare type AttributeHandler<O extends SaxesOptions> = (attribute: AttributeEventForOptions<O>) => void;
+ /**
+@@ -61,3 +61,3 @@
+  */
+-export declare type OpenTagHandler<O> = (tag: TagForOptions<O>) => void;
++export declare type OpenTagHandler<O extends SaxesOptions> = (tag: TagForOptions<O>) => void;
+ /**
+@@ -68,3 +68,3 @@
+  */
+-export declare type CloseTagHandler<O> = (tag: TagForOptions<O>) => void;
++export declare type CloseTagHandler<O extends SaxesOptions> = (tag: TagForOptions<O>) => void;
+ /**
+@@ -93,3 +93,3 @@
+ export declare type EventName = (typeof EVENTS)[number];
+-export declare type EventNameToHandler<O, N extends EventName> = {
++export declare type EventNameToHandler<O extends SaxesOptions, N extends EventName> = {
+     "xmldecl": XMLDeclHandler;

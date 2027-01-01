@@ -1,4 +1,4 @@
-"""Compare the installed preview against both Node CI definitions, advisory only."""
+"""Compare the TypeScript preview against both Node CI definitions, advisory only."""
 
 import base64
 import json

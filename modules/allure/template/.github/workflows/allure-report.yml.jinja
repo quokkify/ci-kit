@@ -52,4 +52,7 @@ jobs:
 {%- if allure_pages_publisher == 'plugin' %}
       publisher: plugin
 {%- endif %}
+{%- if allure_pages_keep %}
+      keep: {{ allure_pages_keep }}
+{%- endif %}
 {% endif -%}
