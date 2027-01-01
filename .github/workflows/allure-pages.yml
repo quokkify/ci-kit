@@ -78,7 +78,7 @@ jobs:
             repo: context.repo.repo,
             pull_number: prNumber,
           });
-          const sameHead = pull.state === "open" && pull.head?.sha === run.head_sha &&
+          const sameHead = (pull.state === "open" || Boolean(pull.merged_at)) && pull.head?.sha === run.head_sha &&
             pull.head?.repo?.full_name === run.head_repository?.full_name &&
             pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`;
           if (pull.head?.repo?.full_name !== pull.base?.repo?.full_name || pull.user?.login === "dependabot[bot]") {
@@ -179,7 +179,7 @@ jobs:
             repo: context.repo.repo,
             pull_number: prNumber,
           });
-          const sameHead = pull.state === "open" && pull.head?.sha === run.head_sha &&
+          const sameHead = (pull.state === "open" || Boolean(pull.merged_at)) && pull.head?.sha === run.head_sha &&
             pull.head?.repo?.full_name === run.head_repository?.full_name &&
             pull.base?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`;
           if (pull.head?.repo?.full_name !== pull.base?.repo?.full_name || pull.user?.login === "dependabot[bot]") {
